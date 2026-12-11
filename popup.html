@@ -2893,6 +2893,70 @@
       </div>
     </div>
 
+    <!-- allowlist -->
+    <style>
+      .ioc-item.known-good { opacity: 0.6; }
+      .ioc-item.known-good:hover, .ioc-item.known-good:focus-within { opacity: 0.9; }
+      .known-good-badge {
+        padding: 2px 6px; border-radius: 3px; font-size: 10px; font-weight: 600;
+        text-transform: uppercase; border: 1px solid var(--success-color);
+        color: var(--success-color); white-space: nowrap;
+      }
+      .known-good-reason {
+        font-size: 10px; color: var(--text-secondary); max-width: 220px;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      }
+      .allowlist-add-btn {
+        background: none; border: 1px solid var(--border-primary); border-radius: 4px;
+        color: var(--text-secondary); cursor: pointer; padding: 2px 6px; font-size: 11px;
+      }
+      .allowlist-add-btn:hover { color: var(--success-color); border-color: var(--success-color); }
+      #allowlistHideToggle.active { background: var(--button-active); color: var(--text-white); }
+      #allowlistErrors { color: var(--warning-color); }
+    </style>
+    <div class="settings-section" id="allowlistSection">
+      <div class="settings-section-header">
+        <i class="fa-solid fa-circle-check" aria-hidden="true"></i> Allowlist (known-good)
+      </div>
+      <div class="settings-section-body">
+        <p class="settings-hint">Matching IOCs stay in the results, muted and badged known-good with the reason. They are skipped by auto-enrich, the graph and Copy All / export unless you include them below. Use the check button on a result row to add it here.</p>
+        <div class="settings-row-inline">
+          <label class="settings-label" style="min-width:auto;">
+            <input type="checkbox" id="allowlistEnabled" checked> Mark known-good IOCs
+          </label>
+          <span class="settings-hint" id="allowlistStatus"></span>
+        </div>
+        <div class="settings-provider-grid" role="group" aria-label="Built-in allowlists">
+          <label><input type="checkbox" id="allowlistBuiltinPrivateIps" checked> Private / reserved IPs</label>
+          <label><input type="checkbox" id="allowlistBuiltinLocalNames" checked> localhost, .local, .internal, .corp, .lan</label>
+          <label title="microsoft.com, windowsupdate.com, google.com, gstatic.com, apple.com, Akamai, cloudflare.com, amazonaws.com (root only), github.com and a few more. Bare domains only: URLs on these sites and shared hosting (github.io, pages.dev, S3 buckets ...) are never suppressed."><input type="checkbox" id="allowlistBuiltinMajorInfra" checked> Major infrastructure domains</label>
+        </div>
+        <div>
+          <label class="settings-label-block" for="allowlistEntries">Your allowlist (one per line)</label>
+          <textarea id="allowlistEntries" class="snippet-content-input settings-input-mono" style="min-height:90px; width:100%;" spellcheck="false" placeholder="corp.example.com&#10;*.corp.example.com&#10;10.20.0.0/16&#10;2001:db8:1::/48&#10;d41d8cd98f00b204e9800998ecf8427e&#10;file:C:\Windows\System32\svchost.exe&#10;# comments start with #"></textarea>
+          <p class="settings-hint" style="margin-top:4px;">Exact domain, <code>*.domain</code> (domain and subdomains), IPv4/IPv6, CIDR, URL, hash, or <code>type:value</code> (e.g. <code>ip:</code>, <code>domain:</code>, <code>file:</code>). Wildcards on shared hosting are refused.</p>
+          <div id="allowlistErrors" class="settings-hint" role="status" hidden></div>
+        </div>
+        <div class="settings-row-inline">
+          <button id="allowlistSaveBtn" class="btn btn-primary btn-small">Save</button>
+          <button id="allowlistImportBtn" class="btn btn-secondary btn-small"><i class="fa-solid fa-file-import" aria-hidden="true"></i> Import</button>
+          <button id="allowlistExportBtn" class="btn btn-secondary btn-small"><i class="fa-solid fa-file-export" aria-hidden="true"></i> Export</button>
+          <input type="file" id="allowlistImportFile" aria-label="Allowlist file to import" accept=".txt,text/plain" hidden>
+        </div>
+        <div class="settings-row-inline">
+          <label class="settings-label" style="min-width:auto;">
+            <input type="checkbox" id="allowlistIncludeKnownGood"> Include known-good in Copy All and exports
+          </label>
+        </div>
+        <div class="settings-row-inline">
+          <label class="settings-label" style="min-width:auto;">
+            <input type="checkbox" id="allowlistGraphKnownGood"> Show known-good in the IOC graph
+          </label>
+        </div>
+      </div>
+    </div>
+    <!-- end allowlist -->
+
     <!-- 6. Storage -->
     <div class="settings-section">
       <div class="settings-section-header">
@@ -3070,6 +3134,7 @@
   
   <div id="floatResizeGrip" class="resize-grip" aria-hidden="true" title="Drag to resize"></div>
 
+  <script src="features/allowlist.js"></script>
   <script src="triage_prompt.js"></script>
   <script src="popup.js"></script>
 </body>

@@ -657,7 +657,8 @@ class SOCToolkit {
 
   groupEnrichableByType(iocs) {
     const groups = {};
-    for (const ioc of iocs || []) {
+    // Known-good (allowlisted) IOCs never go to auto/bulk enrichment.
+    for (const ioc of this._allowlistFilter(iocs || [])) {
       const type = this.normalizeEnrichType(ioc.category);
       if (!type) continue;
       // Providers only take web URLs; tcp://, smb://, s3:// ... stay manual.
@@ -1150,6 +1151,7 @@ class SOCToolkit {
     el('askAiBtn')?.addEventListener('click', () => this.askAi());
 
     el('enrichRemainingItem')?.addEventListener('click', () => this._enrichRemaining());
+    this._allowlistSetup();
 
     el('enrichmentPanelCloseBtn')?.addEventListener('click', () => {
       const panel = document.getElementById('enrichmentDetailPanel');
@@ -1635,9 +1637,10 @@ class SOCToolkit {
       const statusCell = stored
         ? this._renderRowStatusCellInner(stored)
         : (enrichType ? '<button class="row-enrich-btn" title="Enrich this IOC">Enrich</button>' : '');
+      const knownGood = this._allowlistMatch(ioc);
 
       htmlParts.push(`
-        <div class="ioc-item" data-value="${escapedValue}" data-type="${this.escapeHtml(categoryKey)}">
+        <div class="ioc-item${knownGood ? ' known-good' : ''}" data-value="${escapedValue}" data-type="${this.escapeHtml(categoryKey)}">
           <input type="checkbox" class="ioc-select" aria-label="Select ${escapedValue}" />
           <div style="flex: 1;">
             <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 4px;">
@@ -1645,8 +1648,10 @@ class SOCToolkit {
                 ${escapedValue}
               </div>
               <span class="ioc-type type-${this.escapeHtml(categoryKey)}">${this.escapeHtml(ioc.type || '')}</span>
+              ${this._allowlistBadgeHtml(knownGood)}
               <span class="row-status-cell">${statusCell}</span>
               <div class="ioc-actions" style="margin-left: auto; display: flex; gap: 4px;">
+                ${knownGood ? '' : '<button class="allowlist-add-btn" title="Add to allowlist (mark known-good)" aria-label="Add to allowlist"><i class="fa-solid fa-circle-check" aria-hidden="true"></i></button>'}
                 ${osintLinks.length ? '<button class="row-links-btn" title="Show OSINT links"><i class="fa-solid fa-link"></i> Links</button>' : ''}
                 <button class="defang-item-btn" title="Defang this IOC" aria-label="Defang this IOC"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i></button>
                 <button class="refang-item-btn" title="Refang this IOC" aria-label="Refang this IOC"><i class="fa-solid fa-link" aria-hidden="true"></i></button>
@@ -1678,6 +1683,7 @@ class SOCToolkit {
 
     // Add event listeners for results
     this.setupResultEventListeners();
+    this._allowlistAfterRender(iocs);
     this._syncExpandAllLinksState();
     this.applyIOCFilter();
 
@@ -1769,9 +1775,10 @@ class SOCToolkit {
   // --- New Helpers ---
   copyAllIOCs() {
     const values = Array.from(document.querySelectorAll('.ioc-item .ioc-value'))
+      .filter(el => this._allowlistKeepForExport(el))
       .map(el => el.textContent.trim());
     if (values.length === 0) {
-      this.showNotification('No IOCs to copy', 'error');
+      this.showNotification(this._allowlistEmptyExportMessage('No IOCs to copy'), 'error');
       return;
     }
     this.copyToClipboard(values.join('\n'));
@@ -1823,7 +1830,7 @@ class SOCToolkit {
       if (type === 'hash') return itemType === 'md5' || itemType === 'sha1' || itemType === 'sha256' || itemType === 'sha512';
       if (type === 'crypto') return itemType === 'bitcoin' || itemType === 'ethereum';
       return itemType === type.toLowerCase();
-    });
+    }).filter(item => this._allowlistKeepForExport(item));
 
     const values = items.map(item => item.querySelector('.ioc-value')?.textContent.trim()).filter(Boolean);
 
@@ -1975,7 +1982,9 @@ class SOCToolkit {
 
   exportIOCs(format = 'csv', rows = null) {
     // :not(.empty-state) — the no-results placeholder must not export as a blank row.
-    const items = rows || Array.from(document.querySelectorAll('.ioc-item:not(.empty-state)'));
+    // Selected-row exports are explicit; export-all skips known-good rows.
+    const items = rows || Array.from(document.querySelectorAll('.ioc-item:not(.empty-state)'))
+      .filter(item => this._allowlistKeepForExport(item));
     const iocs = items.map(item => {
       const value = item.querySelector('.ioc-value')?.textContent.trim() || '';
       const type = item.querySelector('.ioc-type')?.textContent.trim() || '';
@@ -1986,7 +1995,7 @@ class SOCToolkit {
     });
 
     if (iocs.length === 0) {
-      this.showNotification('No IOCs to export', 'error');
+      this.showNotification(this._allowlistEmptyExportMessage('No IOCs to export'), 'error');
       return;
     }
 
@@ -2194,7 +2203,7 @@ class SOCToolkit {
       const textMatch = query === ''
         || (item.querySelector('.ioc-value')?.textContent || '').toLowerCase().includes(query)
         || (item.querySelector('.ioc-type')?.textContent || '').toLowerCase().includes(query);
-      if (typeMatch && textMatch) {
+      if (typeMatch && textMatch && this._allowlistRowVisible(item)) {
         item.style.display = '';
         visibleCount++;
       } else {
@@ -4712,8 +4721,276 @@ class SOCToolkit {
 
   // === end popup ===
 
+  // === allowlist: known-good suppression ===
+  // Thin glue over features/allowlist.js (SocAllowlist). Matched IOCs are not
+  // removed: rows are marked known-good (muted + badge + reason) and kept out
+  // of auto/bulk enrichment, the graph and Copy All / export-all unless the
+  // matching toggle is on. Config lives in chrome.storage.local `allowlist`.
+  _allowlistApi() {
+    return typeof SocAllowlist !== 'undefined' ? SocAllowlist : null;
+  }
+
+  _allowlistCompiled() {
+    const api = this._allowlistApi();
+    if (!api) return null;
+    if (!this._allowlist) this._allowlist = api.compile(api.DEFAULTS);
+    return this._allowlist;
+  }
+
+  _allowlistConfig() {
+    const c = this._allowlistCompiled();
+    return c ? c.config : null;
+  }
+
+  _allowlistMatch(ioc) {
+    const c = this._allowlistCompiled();
+    return c ? c.match(ioc) : null;
+  }
+
+  _allowlistFilter(iocs) {
+    return (iocs || []).filter((ioc) => !this._allowlistMatch(ioc));
+  }
+
+  _allowlistGraphIocs(iocs) {
+    const cfg = this._allowlistConfig();
+    return cfg && cfg.graphKnownGood ? iocs : this._allowlistFilter(iocs);
+  }
+
+  _allowlistIsKnownGoodRow(row) {
+    return !!(row && row.classList && typeof row.classList.contains === 'function' && row.classList.contains('known-good'));
+  }
+
+  // Accepts a row (.ioc-item) or an element inside one.
+  _allowlistKeepForExport(el) {
+    const cfg = this._allowlistConfig();
+    if (!cfg || cfg.includeKnownGood || !el) return true;
+    const isRow = el.classList && typeof el.classList.contains === 'function' && el.classList.contains('ioc-item');
+    const row = isRow ? el : (typeof el.closest === 'function' ? el.closest('.ioc-item') : null);
+    return !this._allowlistIsKnownGoodRow(row);
+  }
+
+  _allowlistEmptyExportMessage(fallback) {
+    const cfg = this._allowlistConfig();
+    const kg = Array.from(document.querySelectorAll('.ioc-item.known-good')).length;
+    if (cfg && !cfg.includeKnownGood && kg > 0) {
+      return `${fallback}: only known-good IOCs (turn on "Include known-good" in Settings > Allowlist)`;
+    }
+    return fallback;
+  }
+
+  _allowlistRowVisible(item) {
+    const cfg = this._allowlistConfig();
+    return !(cfg && cfg.hideKnownGood && this._allowlistIsKnownGoodRow(item));
+  }
+
+  _allowlistBadgeHtml(match) {
+    if (!match) return '';
+    const reason = this.escapeHtml(match.reason);
+    return `<span class="known-good-badge" title="Known-good: ${reason}">known-good</span>` +
+      `<span class="known-good-reason">${reason}</span>`;
+  }
+
+  // Header toggle "Hide known-good (N)" and per-row "Add to allowlist".
+  _allowlistAfterRender(iocs) {
+    this._allowlistKnownGoodCount = (iocs || []).filter((ioc) => this._allowlistMatch(ioc)).length;
+    this._allowlistRefreshHeader();
+    document.querySelectorAll('.allowlist-add-btn').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+        this._allowlistAddFromRow(btn.closest('.ioc-item'));
+      });
+    });
+  }
+
+  _allowlistRefreshHeader() {
+    const btn = document.getElementById('allowlistHideToggle');
+    if (!btn) return;
+    const cfg = this._allowlistConfig();
+    const n = this._allowlistKnownGoodCount || 0;
+    const on = !!(cfg && cfg.hideKnownGood);
+    btn.hidden = n === 0;
+    btn.textContent = `Hide known-good (${n})`;
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    btn.classList.toggle('active', on);
+  }
+
+  _allowlistToggleHide() {
+    const cfg = this._allowlistConfig();
+    return cfg ? this._allowlistSave({ hideKnownGood: !cfg.hideKnownGood }) : Promise.resolve(false);
+  }
+
+  async _allowlistAddFromRow(item) {
+    const api = this._allowlistApi();
+    if (!api || !item) return;
+    const value = this.fangText(item.getAttribute('data-value') || '');
+    if (!value) return;
+    const known = (this.lastIOCs || []).find((ioc) => ioc.value === value);
+    const ioc = known || { value, category: item.getAttribute('data-type') || '', type: item.querySelector('.ioc-type')?.textContent || '' };
+    const line = api.entryForIoc(ioc);
+    if (!line) return;
+    const cfg = this._allowlistConfig();
+    const { entries, added } = api.mergeEntries(cfg.entries, line);
+    const ok = await this._allowlistSave({ entries });
+    if (ok) this.showNotification(added ? `Added ${line} to the allowlist` : `${line} is already in the allowlist`, 'success');
+  }
+
+  _allowlistSetup() {
+    const api = this._allowlistApi();
+    if (!api) return;
+    const el = (id) => document.getElementById(id);
+
+    // Results-header toggle, built here so popup.html keeps one allowlist block.
+    const controls = document.querySelector('#iocResults .ioc-controls') || document.querySelector('.ioc-controls');
+    if (controls && !el('allowlistHideToggle')) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = 'allowlistHideToggle';
+      btn.className = 'btn btn-small';
+      btn.title = 'Hide or show IOCs marked known-good by the allowlist';
+      btn.hidden = true;
+      btn.addEventListener('click', () => this._allowlistToggleHide());
+      controls.appendChild(btn);
+    }
+
+    const toggles = {
+      allowlistEnabled: (v) => ({ enabled: v }),
+      allowlistIncludeKnownGood: (v) => ({ includeKnownGood: v }),
+      allowlistGraphKnownGood: (v) => ({ graphKnownGood: v }),
+      allowlistBuiltinPrivateIps: (v) => ({ builtins: { privateIps: v } }),
+      allowlistBuiltinLocalNames: (v) => ({ builtins: { localNames: v } }),
+      allowlistBuiltinMajorInfra: (v) => ({ builtins: { majorInfra: v } }),
+    };
+    Object.entries(toggles).forEach(([id, patch]) => {
+      el(id)?.addEventListener('change', (e) => this._allowlistSave(patch(!!e.target.checked)));
+    });
+    el('allowlistSaveBtn')?.addEventListener('click', () => {
+      this._allowlistSave({ entries: el('allowlistEntries')?.value || '' }).then((ok) => {
+        if (ok) this.showNotification('Allowlist saved', 'success');
+      });
+    });
+    el('allowlistExportBtn')?.addEventListener('click', () => this._allowlistExport());
+    el('allowlistImportBtn')?.addEventListener('click', () => el('allowlistImportFile')?.click());
+    el('allowlistImportFile')?.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (file) this._allowlistImportFile(file);
+      e.target.value = '';
+    });
+
+    try {
+      chrome.storage.onChanged?.addListener((changes, area) => {
+        if (area === 'local' && changes && changes[api.STORAGE_KEY]) {
+          this._allowlistApply(changes[api.STORAGE_KEY].newValue);
+        }
+      });
+    } catch (e) { /* not available in every context */ }
+
+    this._allowlistLoad();
+  }
+
+  _allowlistLoad() {
+    const api = this._allowlistApi();
+    return new Promise((resolve) => {
+      try {
+        chrome.storage.local.get([api.STORAGE_KEY], (res) => {
+          this._allowlistApply(res && res[api.STORAGE_KEY]);
+          resolve();
+        });
+      } catch (e) {
+        console.warn('allowlist load failed:', e);
+        resolve();
+      }
+    });
+  }
+
+  // Compile a stored config, sync the settings card and re-mark the results.
+  _allowlistApply(stored) {
+    const api = this._allowlistApi();
+    if (!api) return;
+    const before = this._allowlist ? JSON.stringify(this._allowlist.config) : '';
+    this._allowlist = api.compile(stored);
+    this._allowlistRenderSettings();
+    if (JSON.stringify(this._allowlist.config) === before) return;
+    if (Array.isArray(this.lastIOCs) && this.lastIOCs.length) {
+      this.displayIOCResults(this.lastIOCs);
+    } else {
+      this._allowlistRefreshHeader();
+    }
+  }
+
+  async _allowlistSave(patch) {
+    const api = this._allowlistApi();
+    if (!api) return false;
+    const cur = this._allowlistConfig();
+    const next = api.normalizeConfig(Object.assign({}, cur, patch, {
+      builtins: Object.assign({}, cur.builtins, patch && patch.builtins),
+    }));
+    const ok = await this._storageSet({ [api.STORAGE_KEY]: next }, 'Failed to save the allowlist');
+    if (ok) this._allowlistApply(next);
+    return ok;
+  }
+
+  _allowlistRenderSettings() {
+    const c = this._allowlist;
+    if (!c) return;
+    const cfg = c.config;
+    const el = (id) => document.getElementById(id);
+    const setCheck = (id, v) => { const x = el(id); if (x) x.checked = !!v; };
+    setCheck('allowlistEnabled', cfg.enabled);
+    setCheck('allowlistIncludeKnownGood', cfg.includeKnownGood);
+    setCheck('allowlistGraphKnownGood', cfg.graphKnownGood);
+    setCheck('allowlistBuiltinPrivateIps', cfg.builtins.privateIps);
+    setCheck('allowlistBuiltinLocalNames', cfg.builtins.localNames);
+    setCheck('allowlistBuiltinMajorInfra', cfg.builtins.majorInfra);
+    const ta = el('allowlistEntries');
+    if (ta) ta.value = cfg.entries;
+    const errs = el('allowlistErrors');
+    if (errs) {
+      errs.hidden = c.errors.length === 0;
+      errs.textContent = c.errors.length
+        ? `${c.errors.length} line(s) ignored: ` + c.errors.slice(0, 5).map((e) => `line ${e.line} "${e.text}": ${e.reason}`).join('; ')
+        : '';
+    }
+    const status = el('allowlistStatus');
+    if (status) status.textContent = `${c.rules.length} entr${c.rules.length === 1 ? 'y' : 'ies'} active`;
+  }
+
+  _allowlistExport() {
+    const api = this._allowlistApi();
+    if (!api) return;
+    const blob = new Blob([api.exportText(this._allowlistConfig())], { type: 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `soc-allowlist-${new Date().toISOString().split('T')[0]}.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  _allowlistImportText(text) {
+    const api = this._allowlistApi();
+    if (!api) return Promise.resolve(0);
+    const { entries, added } = api.mergeEntries(this._allowlistConfig().entries, String(text || ''));
+    return this._allowlistSave({ entries }).then((ok) => {
+      if (ok) this.showNotification(`Imported ${added} allowlist entr${added === 1 ? 'y' : 'ies'}`, 'success');
+      return ok ? added : 0;
+    });
+  }
+
+  _allowlistImportFile(file) {
+    if (file.size > 1024 * 1024) {
+      this.showNotification('Allowlist file is too large (max 1 MB)', 'error');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = (ev) => this._allowlistImportText(ev.target && ev.target.result);
+    reader.onerror = () => this.showNotification('Could not read the allowlist file', 'error');
+    reader.readAsText(file);
+  }
+  // === end allowlist ===
+
   // === IOC Graph Visualization ===
   generateIOCGraph(iocs) {
+    iocs = this._allowlistGraphIocs(iocs);
     const graphContainer = document.getElementById('iocGraph');
     if (!graphContainer || !this.enableGraph) return;
 
