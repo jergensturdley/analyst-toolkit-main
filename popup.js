@@ -1170,6 +1170,7 @@ class SOCToolkit {
         this.exportIOCs(format);
       });
     });
+    this._fexportInit(); // f-export: per-format defang checkboxes
 
     document.querySelectorAll('#filterMenu .dropdown-item[data-filter]').forEach(item => {
       item.addEventListener('click', (e) => {
@@ -2023,7 +2024,13 @@ class SOCToolkit {
     let mime = 'text/plain';
     let ext = 'txt';
 
-    if (format === 'csv') {
+    // f-export: CSV/JSON/MD/STIX/MISP carry enrichment + the defang option.
+    const fx = this._fexportBuild(format, iocs);
+    if (fx) {
+      content = fx.content;
+      mime = fx.mime;
+      ext = fx.ext;
+    } else if (format === 'csv') {
       content = 'Value,Type\n' + iocs.map(i => `${toCsvCell(i.value)},${toCsvCell(i.type)}`).join('\n');
       mime = 'text/csv';
       ext = 'csv';
@@ -5046,6 +5053,71 @@ class SOCToolkit {
     reader.readAsText(file);
   }
   // === end allowlist ===
+
+  // === f-export: STIX 2.1 / MISP / enriched exports ===
+  // Builds CSV/JSON/MD/STIX/MISP through features/export_formats.js. Returns
+  // null for other formats (or when the module is missing) so exportIOCs
+  // keeps its own branches.
+  _fexportBuild(format, iocs) {
+    const X = globalThis.SocExport;
+    if (!X || !X.FORMATS[format]) return null;
+    const rows = iocs.map((i) => {
+      // Rows may show a defanged value; exports and enrichment use the live one.
+      const value = X.shouldDefang(i) ? this.fangText(i.value) : i.value;
+      const stored = this.enrichmentByIoc && this.enrichmentByIoc.get(value);
+      return { value, type: i.type, category: i.category, enrichment: stored ? stored.result : null };
+    });
+    return X.build(format, rows, {
+      defang: X.resolveDefang(format, this._fexportDefang),
+      csvCell: toCsvCell,
+    });
+  }
+
+  _fexportSetDefang(format, on) {
+    const X = globalThis.SocExport;
+    if (!X || !X.FORMATS[format]) return Promise.resolve(false);
+    this._fexportDefang = Object.assign({}, this._fexportDefang, { [format]: Boolean(on) });
+    const prefs = this._fexportDefang;
+    return new Promise((resolve) => {
+      // Read-modify-write: socSettings is shared with other settings writers.
+      chrome.storage.local.get(['socSettings'], (res) => {
+        const s = Object.assign({}, res && res.socSettings);
+        s.exportOptions = Object.assign({}, s.exportOptions, { defang: Object.assign({}, prefs) });
+        this._storageSet({ socSettings: s }, 'Failed to save the export option').then(resolve);
+      });
+    });
+  }
+
+  _fexportInit() {
+    const X = globalThis.SocExport;
+    this._fexportDefang = Object.assign({}, X ? X.DEFAULT_DEFANG : {});
+    const box = document.getElementById('exportDefangOptions');
+    // Toggling a checkbox must not close the Actions dropdown.
+    if (box) box.addEventListener('click', (e) => e.stopPropagation());
+    const inputs = () => Array.from((box && box.querySelectorAll('input[data-defang-format]')) || []);
+    const sync = () => inputs().forEach((input) => {
+      const fmt = input.getAttribute('data-defang-format');
+      input.checked = X ? X.resolveDefang(fmt, this._fexportDefang) : false;
+    });
+    inputs().forEach((input) => input.addEventListener('change', () => {
+      this._fexportSetDefang(input.getAttribute('data-defang-format'), input.checked);
+    }));
+    sync();
+    try {
+      chrome.storage.local.get(['socSettings'], (res) => {
+        const saved = res && res.socSettings && res.socSettings.exportOptions && res.socSettings.exportOptions.defang;
+        if (saved && typeof saved === 'object') {
+          for (const [fmt, on] of Object.entries(saved)) {
+            if (typeof on === 'boolean' && X && X.FORMATS[fmt]) this._fexportDefang[fmt] = on;
+          }
+        }
+        sync();
+      });
+    } catch (e) {
+      console.warn('export options load failed:', e);
+    }
+  }
+  // === end f-export ===
 
   // === IOC Graph Visualization ===
   generateIOCGraph(iocs) {

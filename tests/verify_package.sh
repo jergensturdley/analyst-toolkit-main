@@ -40,6 +40,7 @@ REQUIRED=(
   popup.html
   triage_prompt.js
   features/allowlist.js
+  features/export_formats.js
   regex_worker.js
   tlds.js
   vis-network.js

@@ -743,7 +743,8 @@ async function main() {
     for (const fmt of ['csv', 'json', 'md', 'md-links', 'obsidian']) {
       const rows = iocs.map((i) => exportRow(i.value, i.type, i.category));
       const out = await captureExport(() => toolkit.exportIOCs(fmt, rows));
-      assert.ok(out && out.includes('1.2.3.4'), fmt + ' export failed');
+      // CSV/MD defang network values by default (f-export).
+      assert.ok(out && (out.includes('1.2.3.4') || out.includes('1[.]2[.]3[.]4')), fmt + ' export failed');
     }
     // Graph: minimal vis stub; unknown groups must not throw.
     globals.vis = {
@@ -763,8 +764,16 @@ async function main() {
   });
 
   await test('contract: CSV export neutralizes formula injection', async () => {
-    const out = await captureExport(() => toolkit.exportIOCs('csv', [exportRow('=HYPERLINK("http://x")', 'URL', 'url'),
-      exportRow('+cmd', 'Domain', 'domain'), exportRow('@SUM(1)', 'Domain', 'domain'), exportRow('-2', 'Domain', 'domain')]));
+    // Guard the raw values: turn off the CSV defang default (f-export) here.
+    const prevDefang = toolkit._fexportDefang;
+    toolkit._fexportDefang = Object.assign({}, prevDefang, { csv: false });
+    let out;
+    try {
+      out = await captureExport(() => toolkit.exportIOCs('csv', [exportRow('=HYPERLINK("http://x")', 'URL', 'url'),
+        exportRow('+cmd', 'Domain', 'domain'), exportRow('@SUM(1)', 'Domain', 'domain'), exportRow('-2', 'Domain', 'domain')]));
+    } finally {
+      toolkit._fexportDefang = prevDefang;
+    }
     for (const cell of ['"\'=HYPERLINK(""http://x"")"', '"\'+cmd"', '"\'@SUM(1)"', '"\'-2"']) {
       assert.ok(out.includes(cell), 'missing guarded cell ' + cell + ' in ' + out);
     }

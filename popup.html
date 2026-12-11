@@ -2367,6 +2367,18 @@
             <button class="dropdown-item" data-export="obsidian">Obsidian Graph</button>
             <button class="dropdown-item" data-export="graph-png">Graph as PNG</button>
             <button class="dropdown-item" data-export="graph-svg">Graph as SVG</button>
+            <!-- f-export -->
+            <button class="dropdown-item" data-export="stix" title="STIX 2.1 bundle with enrichment verdicts">STIX 2.1 bundle</button>
+            <button class="dropdown-item" data-export="misp" title="MISP event JSON with enrichment comments">MISP event</button>
+            <div id="exportDefangOptions" role="group" aria-label="Defang values per export format" style="padding: 2px 10px 6px; font-size: 11px; color: var(--text-secondary);">
+              <span class="menu-group-label" style="padding-left: 0;">Defang values</span>
+              <label style="margin-right: 6px; white-space: nowrap;"><input type="checkbox" data-defang-format="csv"> CSV</label>
+              <label style="margin-right: 6px; white-space: nowrap;"><input type="checkbox" data-defang-format="md"> MD</label>
+              <label style="margin-right: 6px; white-space: nowrap;"><input type="checkbox" data-defang-format="json"> JSON</label>
+              <label style="margin-right: 6px; white-space: nowrap;"><input type="checkbox" data-defang-format="stix"> STIX</label>
+              <label style="white-space: nowrap;"><input type="checkbox" data-defang-format="misp"> MISP</label>
+            </div>
+            <!-- end f-export -->
           </div>
           <span class="menu-group-label">Filter</span>
           <div id="filterMenu">
@@ -3140,6 +3152,7 @@
 
   <script src="features/md5.js"></script>
   <script src="features/allowlist.js"></script>
+  <script src="features/export_formats.js"></script>
   <script src="triage_prompt.js"></script>
   <script src="popup.js"></script>
 </body>
