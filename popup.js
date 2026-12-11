@@ -238,7 +238,12 @@ class SOCToolkit {
     // Windows path / registry segments that legitimately contain spaces;
     // any other segment ends at whitespace (quote the path to keep spaces).
     const SPACED = 'Program Files \\(x86\\)|Program Files|Common Files|Windows NT|Windows Defender|Windows Mail|Windows Media Player|Windows PowerShell|Internet Explorer|Microsoft Office|Application Data|Local Settings|Documents and Settings|Start Menu|All Users|Default User|Image File Execution Options|Windows Error Reporting|Terminal Server Client|Group Policy|Application Support';
-    const WSEG = String.raw`(?:(?:${SPACED})(?![^\\/:*?"<>|\s])|[^\\/:*?"<>|\s]+)`;
+    // ';' ends an unquoted segment (cmd/PowerShell statement separator); a
+    // path opened by ' also ends at the next ' (WSEG_SQ), so the next quoted
+    // path in '<a>';'<b>' is not swallowed by the first match.
+    const WSEG = String.raw`(?:(?:${SPACED})(?![^\\/:*?"<>|\s;])|[^\\/:*?"<>|\s;]+)`;
+    const WSEG_SQ = String.raw`(?:(?:${SPACED})(?![^\\/:*?"'<>|\s;])|[^\\/:*?"'<>|\s;]+)`;
+    const WROOT = String.raw`(?:\b[A-Za-z]:\\|\\\\[\w$-][\w.$@-]*\\|%[A-Za-z_][\w()]*%\\)`;
     const RSEG = String.raw`(?:(?:${SPACED})(?![^\\\s"'<>|])|[^\\\s"'<>|]+)`;
     const RISKY_EXT = 'exe|dll|psm1|ps1|bat|cmd|vbs|vbe|jse|js|hta|lnk|scr|msi|iso|img|vhdx|vhd|docm|xlsm|pptm|one|jar|sh|elf|apk|dmg|pkg|app';
     const UNIX_ROOTS = 'tmp|var|etc|home|usr|opt|dev/shm|Library|Users|root|bin|sbin|lib|lib32|lib64|proc|private|Applications|System|srv|mnt|run|boot|Volumes|snap|media';
@@ -300,7 +305,7 @@ class SOCToolkit {
       labelledIntIp: /\b(?:ip|ip[_-]?addr(?:ess)?|addr(?:ess)?|host|src|dst|dest|source|destination|remote|client)["']?[ \t]*[:=][ \t]*["']?(0x[0-9a-f]{8}|\d{8,10})\b/gi,
       registry: new RegExp(String.raw`\b(?:HKLM|HKCU|HKCR|HKCC|HKU|HKEY_(?:LOCAL_MACHINE|CURRENT_USER|CLASSES_ROOT|USERS|CURRENT_CONFIG|PERFORMANCE_DATA)):?(?:\\${RSEG})+\\?`, 'gi'),
       namedPipe: /\\\\\.\\pipe\\[^\s"'<>|\\]+/gi,
-      winPath: new RegExp(String.raw`(?:\b[A-Za-z]:\\|\\\\[\w$-][\w.$@-]*\\|%[A-Za-z_][\w()]*%\\)(?:${WSEG}\\)*(?:${WSEG})?`, 'g'),
+      winPath: new RegExp(String.raw`(?:(?<=')${WROOT}(?:${WSEG_SQ}\\)*(?:${WSEG_SQ})?|${WROOT}(?:${WSEG}\\)*(?:${WSEG})?)`, 'g'),
       quotedPath: /(["'])((?:[A-Za-z]:\\|\\\\[\w$.-]|%[A-Za-z_][\w()]*%\\|(?:HKLM|HKCU|HKCR|HKCC|HKU|HKEY_[A-Z_]+):?\\|\/(?:Users|Library|home|opt|tmp|var|Applications|Volumes|private|usr|etc)\/)[^"'\r\n<>|]{1,259}?)\1/g,
       unixPath: new RegExp(String.raw`(?<![\w.~/\\:-])/(?:${UNIX_ROOTS})/[^\s"'<>|;&:\x60*?]+`, 'g'),
       filename: new RegExp(String.raw`(?<![\w.\\/%$@:-])\w[\w-]*(?:\.[\w-]+)*\.(?:${RISKY_EXT})(?![\w-]|\.[\w-])`, 'gi'),

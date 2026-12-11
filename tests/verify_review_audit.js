@@ -55,6 +55,22 @@ function test(name, fn) {
     assert.strictEqual(JSON.stringify(values(hit.iocs).slice(0, 2)), JSON.stringify(['http://45.137.21.9/a.ps1', '45.137.21.9']));
   });
 
+  await test('Windows paths in quote-separated cmdline statements are all extracted', () => {
+    const got = values(toolkit.extractIOCs(String.raw`$p='C:\Windows\Temp\a.ps1';$q='C:\Users\Public\b.dll';$r='C:\ProgramData\c.exe'`));
+    for (const v of [String.raw`C:\Windows\Temp\a.ps1`, String.raw`C:\Users\Public\b.dll`, String.raw`C:\ProgramData\c.exe`]) {
+      assert.ok(got.includes(v), `missing ${v}: ${got.join(' | ')}`);
+    }
+    const semi = values(toolkit.extractIOCs(String.raw`copy C:\a\b.dll C:\x;C:\c\d.dll`));
+    assert.ok(semi.includes(String.raw`C:\x`) && semi.includes(String.raw`C:\c\d.dll`), semi.join(' | '));
+    assert.ok(!semi.some((v) => v.includes(';')), 'no path may span a ; separator: ' + semi.join(' | '));
+  });
+
+  await test('unquoted Windows paths keep apostrophes and spaced segments', () => {
+    const got = values(toolkit.extractIOCs(String.raw`ran C:\Users\O'Brien\AppData\x.exe and C:\Program Files\Vendor\app.exe`));
+    assert.ok(got.includes(String.raw`C:\Users\O'Brien\AppData\x.exe`), got.join(' | '));
+    assert.ok(got.includes(String.raw`C:\Program Files\Vendor\app.exe`), got.join(' | '));
+  });
+
   // __MORE_TESTS__
 
   console.log('\nTest Summary:');
