@@ -997,6 +997,7 @@ class SOCToolkit {
     document.getElementById('resetConsentBtn')?.addEventListener('click', () => this.resetConsent());
     this._setupPrivacyControls();
     this._setupAskAiRedaction(); // f-redact
+    this._setupCases(); // f-cases
 
     // IOC Analysis buttons
     const el = (id) => document.getElementById(id);
@@ -5255,6 +5256,415 @@ class SOCToolkit {
     });
   }
   // === end f-redact ===
+
+  // === f-cases: named investigations ===
+  // Logic lives in features/investigations.js (globalThis.SocCases); this is
+  // storage I/O (key `investigations`) and UI glue for the IOC tab Cases card.
+  _setupCases() {
+    const C = globalThis.SocCases;
+    if (!C) return;
+    this._cases = [];
+    this._activeCaseId = null;
+    this._caseIncludeTouched = false;
+    this._casePendingEnriched = 0;
+    const el = (id) => document.getElementById(id);
+    el('caseSaveBtn')?.addEventListener('click', () => this._casesSave(false));
+    el('caseSaveNewBtn')?.addEventListener('click', () => this._casesSave(true));
+    el('caseIncludeInput')?.addEventListener('change', () => { this._caseIncludeTouched = true; });
+    el('casesCard')?.addEventListener('toggle', () => this._casesSyncInputDefault());
+    el('caseImportBtn')?.addEventListener('click', () => el('caseImportFile')?.click());
+    el('caseImportFile')?.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      if (file.size > C.LIMITS.maxImportBytes) {
+        this.showNotification(`Case file is too large (max ${Math.round(C.LIMITS.maxImportBytes / 1024)} KB)`, 'error');
+        e.target.value = '';
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = (ev) => { this._casesImportText(ev.target.result); e.target.value = ''; };
+      reader.readAsText(file);
+    });
+    el('caseCompareBtn')?.addEventListener('click', () => this._casesCompareSelected());
+    el('caseCompareCopyBtn')?.addEventListener('click', () => {
+      const out = el('caseCompareOutput');
+      if (out && out.textContent) this.copyToClipboard(out.textContent);
+    });
+    el('casesList')?.addEventListener('click', (e) => {
+      const btn = e.target && e.target.closest ? e.target.closest('button[data-case-action]') : null;
+      if (!btn) return;
+      const id = btn.dataset.caseId;
+      const action = btn.dataset.caseAction;
+      if (action === 'open') this._casesOpen(id);
+      else if (action === 'rename') this._casesStartRename(id);
+      else if (action === 'duplicate') this._casesDuplicate(id);
+      else if (action === 'export') this._casesExport(id);
+      else if (action === 'delete') this._casesDelete(id);
+      else if (action === 'timeline') this._casesToggleTimeline(id);
+    });
+    this._casesInstallHooks();
+    return this._casesLoad();
+  }
+
+  // Timeline hooks: wrap the instance methods so analyses and enrichments
+  // of the open case land on its timeline without touching those methods.
+  _casesInstallHooks() {
+    const analyze = this.analyzeIOCs;
+    this.analyzeIOCs = (...args) => {
+      const out = analyze.apply(this, args);
+      if (this._activeCaseId && Array.isArray(this.lastIOCs)) {
+        const n = this.lastIOCs.length;
+        this._casesTouch(this._activeCaseId, 'analyzed', `${n} IOC${n === 1 ? '' : 's'}`);
+      }
+      return out;
+    };
+    const record = this._recordEnrichment;
+    this._recordEnrichment = (...args) => {
+      const out = record.apply(this, args);
+      if (this._activeCaseId) {
+        this._casePendingEnriched++;
+        clearTimeout(this._caseEnrichTimer);
+        this._caseEnrichTimer = setTimeout(() => this._casesFlushEnriched(), 1500);
+      }
+      return out;
+    };
+    const clear = this.clearIOCs;
+    this.clearIOCs = (...args) => {
+      this._casesSetActive(null);
+      return clear.apply(this, args);
+    };
+  }
+
+  // Fold new enrichment summaries into the open case and log one event.
+  _casesFlushEnriched() {
+    const C = globalThis.SocCases;
+    const count = this._casePendingEnriched;
+    this._casePendingEnriched = 0;
+    const c = C.findCase(this._cases, this._activeCaseId);
+    if (!c || !count) return Promise.resolve(false);
+    const now = Date.now();
+    const enrichment = Object.assign({}, c.enrichment, C.summarizeEnrichment(this.enrichmentByIoc, c.iocs));
+    const next = C.appendEvent(Object.assign({}, c, { enrichment, updatedAt: now }), 'enriched', now, `${count} result${count === 1 ? '' : 's'}`);
+    return this._casesCommit(C.upsert(this._cases, next), 'Failed to update the case');
+  }
+
+  _casesLoad() {
+    const C = globalThis.SocCases;
+    return new Promise((resolve) => {
+      try {
+        chrome.storage.local.get([C.STORAGE_KEY], (res) => {
+          const err = chrome.runtime && chrome.runtime.lastError;
+          if (err) console.warn('Failed to load cases:', err.message || err);
+          this._cases = C.sortCases(C.normalizeStore(res && res[C.STORAGE_KEY]));
+          this._casesRender();
+          resolve(this._cases);
+        });
+      } catch (e) {
+        console.warn('Failed to load cases:', e);
+        resolve([]);
+      }
+    });
+  }
+
+  // Persist a { ok, cases, error } result from SocCases; caps and lastError
+  // surface as notifications. Resolves true when stored.
+  async _casesCommit(result, errorMessage) {
+    const C = globalThis.SocCases;
+    if (!result.ok) {
+      this.showNotification(result.error, 'error');
+      return false;
+    }
+    const ok = await this._storageSet({ [C.STORAGE_KEY]: C.toStore(result.cases) }, errorMessage || 'Failed to save cases');
+    if (ok) {
+      this._cases = result.cases;
+      this._casesRender();
+    }
+    return ok;
+  }
+
+  _casesSyncInputDefault() {
+    const box = document.getElementById('caseIncludeInput');
+    if (box && !this._caseIncludeTouched) box.checked = this.rememberInput !== false;
+    const hint = document.getElementById('caseInputHint');
+    if (hint) hint.hidden = this.rememberInput !== false;
+  }
+
+  // Raw input is saved only when the box is ticked. It defaults to the
+  // "Remember pasted input" setting, so with that off cases hold IOCs only.
+  _casesIncludeInput() {
+    this._casesSyncInputDefault();
+    const box = document.getElementById('caseIncludeInput');
+    return !!(box && box.checked);
+  }
+
+  _casesSnapshot() {
+    const input = document.getElementById('iocInput');
+    const el = (id) => document.getElementById(id);
+    return {
+      name: el('caseNameInput')?.value || '',
+      tags: el('caseTagsInput')?.value || '',
+      notes: el('caseNotesInput')?.value || '',
+      input: (input && input.value) || this.lastIOCInput || '',
+      includeInput: this._casesIncludeInput(),
+      iocs: Array.isArray(this.lastIOCs) ? this.lastIOCs : [],
+      enrichment: this.enrichmentByIoc,
+      now: Date.now(),
+    };
+  }
+
+  async _casesSave(asNew) {
+    const C = globalThis.SocCases;
+    const snap = this._casesSnapshot();
+    if (!snap.iocs.length && !(snap.includeInput && snap.input.trim())) {
+      this.showNotification('Nothing to save: analyze some input first', 'error');
+      return null;
+    }
+    const existing = !asNew && C.findCase(this._cases, this._activeCaseId);
+    const c = existing ? C.updateCase(existing, snap) : C.createCase(snap);
+    if (!existing && this._cases.some((x) => x.name === c.name)) {
+      // Same name as another case: keep both, distinguishable.
+      c.name = C.normalizeName(`${c.name} (${new Date(c.createdAt).toISOString().slice(11, 19)})`);
+    }
+    const ok = await this._casesCommit(C.upsert(this._cases, c), 'Failed to save the case');
+    if (!ok) return null;
+    this._casesSetActive(c.id);
+    this.showNotification(existing ? `Case "${c.name}" updated` : `Case "${c.name}" saved`, 'success');
+    return c;
+  }
+
+  _casesSetActive(id) {
+    this._activeCaseId = id || null;
+    const c = id ? globalThis.SocCases.findCase(this._cases, id) : null;
+    const label = document.getElementById('casesActiveLabel');
+    if (label) label.textContent = c ? `Open: ${this.truncateText(c.name, 30)}` : '';
+    const el = (x) => document.getElementById(x);
+    if (c) {
+      if (el('caseNameInput')) el('caseNameInput').value = c.name;
+      if (el('caseTagsInput')) el('caseTagsInput').value = c.tags.join(', ');
+      if (el('caseNotesInput')) el('caseNotesInput').value = c.notes;
+    }
+  }
+
+  // Restore a case into the IOC tab: input (if saved), results, enrichment chips.
+  _casesOpen(id) {
+    const C = globalThis.SocCases;
+    const c = C.findCase(this._cases, id);
+    if (!c) return false;
+    const input = document.getElementById('iocInput');
+    if (input) input.value = c.inputSaved ? c.input : '';
+    const iocs = c.iocs.map((i) => Object.assign({}, i, i.tags ? { tags: i.tags.slice() } : {}));
+    this._enrichmentRemainder = {};
+    this._refreshEnrichRemainingItem();
+    this._osintLinksCache.clear();
+    for (const [value, stored] of C.enrichmentToResults(c.enrichment)) {
+      if (!this.enrichmentByIoc.has(value)) this.enrichmentByIoc.set(value, stored);
+    }
+    this.lastIOCs = iocs;
+    this.lastIOCInput = c.inputSaved ? c.input.trim() : '';
+    this.clearGraph();
+    this.displayIOCResults(iocs);
+    this._persistAnalysis({ lastAnalysisResults: iocs, savedIOCInput: c.inputSaved ? c.input : '' });
+    this._caseIncludeTouched = true;
+    const box = document.getElementById('caseIncludeInput');
+    if (box) box.checked = c.inputSaved;
+    this._casesSetActive(c.id);
+    this.showNotification(`Opened case "${c.name}"`, 'success');
+    return true;
+  }
+
+  _casesStartRename(id) {
+    const c = globalThis.SocCases.findCase(this._cases, id);
+    const rowEl = Array.from(document.querySelectorAll('[data-case-row]')).find((r) => r.dataset.caseRow === id);
+    const row = rowEl && rowEl.querySelector('.case-name');
+    if (!c || !row) return;
+    const input = document.createElement('input');
+    input.className = 'settings-input';
+    input.value = c.name;
+    input.maxLength = globalThis.SocCases.LIMITS.maxNameLength;
+    input.setAttribute('aria-label', 'New case name');
+    let done = false;
+    const finish = (commit) => {
+      if (done) return;
+      done = true;
+      if (commit && input.value.trim() && input.value !== c.name) this._casesRename(id, input.value);
+      else this._casesRender();
+    };
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
+    });
+    input.addEventListener('blur', () => finish(true));
+    row.textContent = '';
+    row.appendChild(input);
+    input.focus();
+    input.select();
+  }
+
+  async _casesRename(id, name) {
+    const C = globalThis.SocCases;
+    const ok = await this._casesCommit(C.rename(this._cases, id, name, Date.now()), 'Failed to rename the case');
+    if (ok && id === this._activeCaseId) this._casesSetActive(id);
+    return ok;
+  }
+
+  async _casesDuplicate(id) {
+    const C = globalThis.SocCases;
+    const res = C.duplicate(this._cases, id, Date.now());
+    const ok = await this._casesCommit(res, 'Failed to duplicate the case');
+    if (ok) this.showNotification(`Duplicated as "${res.copy.name}"`, 'success');
+    return ok ? res.copy : null;
+  }
+
+  async _casesDelete(id) {
+    const C = globalThis.SocCases;
+    const { cases, removed } = C.remove(this._cases, id);
+    if (!removed) return false;
+    const ok = await this._casesCommit({ ok: true, cases, error: null }, 'Failed to delete the case');
+    if (!ok) return false;
+    if (this._activeCaseId === id) this._casesSetActive(null);
+    this._casesShowUndoDelete(removed);
+    return true;
+  }
+
+  _casesShowUndoDelete(removed) {
+    this._casesDismissUndo();
+    const toast = document.createElement('div');
+    toast.className = 'notification info persistent undo-toast';
+    toast.setAttribute('role', 'status');
+    const label = document.createElement('span');
+    label.textContent = `Case "${this.truncateText(removed.name, 30)}" deleted. `;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn btn-small undo-clear-btn';
+    btn.textContent = 'Undo';
+    btn.addEventListener('click', () => this._casesUndoDelete());
+    toast.appendChild(label);
+    toast.appendChild(btn);
+    document.body.appendChild(toast);
+    this._caseUndo = { toast, removed, timer: setTimeout(() => this._casesDismissUndo(), 8000) };
+  }
+
+  _casesDismissUndo() {
+    const u = this._caseUndo;
+    this._caseUndo = null;
+    if (!u) return;
+    clearTimeout(u.timer);
+    try { u.toast.remove(); } catch (e) {}
+  }
+
+  async _casesUndoDelete() {
+    const u = this._caseUndo;
+    this._casesDismissUndo();
+    if (!u) return false;
+    const ok = await this._casesCommit(globalThis.SocCases.restore(this._cases, u.removed), 'Failed to restore the case');
+    if (ok) this.showNotification(`Case "${u.removed.name}" restored`, 'success');
+    return ok;
+  }
+
+  _casesTouch(id, type, detail) {
+    const C = globalThis.SocCases;
+    if (!C.findCase(this._cases, id)) return Promise.resolve(false);
+    return this._casesCommit(C.touch(this._cases, id, type, Date.now(), detail), 'Failed to update the case');
+  }
+
+  async _casesExport(id) {
+    const C = globalThis.SocCases;
+    const c = C.findCase(this._cases, id);
+    if (!c) return null;
+    const json = C.exportCase(c, Date.now());
+    downloadFile(C.exportFilename(c), json);
+    await this._casesTouch(id, 'exported', 'JSON');
+    return json;
+  }
+
+  async _casesImportText(text) {
+    const C = globalThis.SocCases;
+    const res = C.parseImport(String(text ?? ''), { now: Date.now(), existing: this._cases });
+    if (!res.ok) {
+      this.showNotification(`Case import failed: ${res.error}`, 'error');
+      return null;
+    }
+    const ok = await this._casesCommit(C.upsert(this._cases, res.case), 'Failed to import the case');
+    if (!ok) return null;
+    this.showNotification(`Imported case "${res.case.name}"`, 'success');
+    return res.case;
+  }
+
+  _casesCompare(idA, idB) {
+    const C = globalThis.SocCases;
+    const a = C.findCase(this._cases, idA);
+    const b = C.findCase(this._cases, idB);
+    if (!a || !b) return null;
+    const result = C.compare(a, b);
+    return { result, text: C.formatComparison(result, a.name, b.name) };
+  }
+
+  _casesCompareSelected() {
+    const a = document.getElementById('caseCompareA')?.value;
+    const b = document.getElementById('caseCompareB')?.value;
+    if (!a || !b || a === b) {
+      this.showNotification('Pick two different cases to compare', 'error');
+      return null;
+    }
+    const cmp = this._casesCompare(a, b);
+    if (!cmp) return null;
+    const out = document.getElementById('caseCompareOutput');
+    if (out) { out.textContent = cmp.text; out.hidden = false; }
+    const copy = document.getElementById('caseCompareCopyBtn');
+    if (copy) copy.hidden = false;
+    return cmp;
+  }
+
+  _casesToggleTimeline(id) {
+    this._caseTimelineOpen = this._caseTimelineOpen === id ? null : id;
+    this._casesRender();
+  }
+
+  _casesRender() {
+    const C = globalThis.SocCases;
+    const list = document.getElementById('casesList');
+    const count = document.getElementById('casesCount');
+    if (count) count.textContent = `(${this._cases.length}/${C.LIMITS.maxCases})`;
+    this._casesSyncInputDefault();
+    if (list) {
+      if (!this._cases.length) {
+        list.innerHTML = '<div class="settings-hint">No saved cases. Analyze something, name it and press Save case.</div>';
+      } else {
+        const fmt = (t) => new Date(t).toISOString().slice(0, 16).replace('T', ' ');
+        const icon = { open: 'fa-folder-open', rename: 'fa-pen', duplicate: 'fa-clone', export: 'fa-file-export', timeline: 'fa-clock-rotate-left', delete: 'fa-trash' };
+        list.innerHTML = this._cases.map((c) => {
+          const id = this.escapeHtml(c.id);
+          const name = this.escapeHtml(c.name);
+          const buttons = ['open', 'rename', 'duplicate', 'export', 'timeline', 'delete'].map((a) =>
+            `<button type="button" class="btn btn-secondary btn-small btn-icon" data-case-action="${a}" data-case-id="${id}" title="${a[0].toUpperCase() + a.slice(1)} ${name}" aria-label="${a[0].toUpperCase() + a.slice(1)} ${name}"><i class="fa-solid ${icon[a]}" aria-hidden="true"></i></button>`).join('');
+          const tags = c.tags.length ? ` · ${c.tags.map((t) => this.escapeHtml(t)).join(', ')}` : '';
+          const active = c.id === this._activeCaseId ? ' <b>(open)</b>' : '';
+          const timeline = this._caseTimelineOpen === c.id
+            ? `<ol class="settings-hint case-timeline" style="margin:4px 0 0 18px;padding:0;">${c.events.map((e) =>
+              `<li>${this.escapeHtml(fmt(e.at))} ${this.escapeHtml(e.type)}${e.detail ? ': ' + this.escapeHtml(e.detail) : ''}</li>`).join('')}</ol>`
+            : '';
+          return `<div class="snippet-item" role="listitem" data-case-row="${id}" style="padding:6px 8px;">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <span class="case-name" style="font-weight:600;flex:1;min-width:100px;">${name}${active}</span>
+              <span style="display:flex;gap:3px;">${buttons}</span>
+            </div>
+            <div class="settings-hint">${c.iocs.length} IOC${c.iocs.length === 1 ? '' : 's'} · ${Object.keys(c.enrichment).length} enriched · ${c.inputSaved ? 'input saved' : 'IOCs only'} · updated ${this.escapeHtml(fmt(c.updatedAt))}${tags}</div>
+            ${c.notes ? `<div class="settings-hint" style="white-space:pre-wrap;">${this.escapeHtml(this.truncateText(c.notes, 160))}</div>` : ''}
+            ${timeline}
+          </div>`;
+        }).join('');
+      }
+    }
+    for (const selId of ['caseCompareA', 'caseCompareB']) {
+      const sel = document.getElementById(selId);
+      if (!sel) continue;
+      const prev = sel.value;
+      sel.innerHTML = this._cases.map((c) => `<option value="${this.escapeHtml(c.id)}">${this.escapeHtml(this.truncateText(c.name, 40))}</option>`).join('');
+      if (prev && this._cases.some((c) => c.id === prev)) sel.value = prev;
+      else if (selId === 'caseCompareB' && this._cases[1]) sel.value = this._cases[1].id;
+    }
+  }
+  // === end f-cases ===
 
   // === IOC Graph Visualization ===
   generateIOCGraph(iocs) {

@@ -2412,6 +2412,39 @@
       </span>
     </div>
 
+    <!-- f-cases -->
+    <details class="settings-section" id="casesCard">
+      <summary class="settings-section-header tool-card-summary">
+        <i class="fa-solid fa-folder-open" aria-hidden="true"></i> Cases <span id="casesCount" class="settings-hint">(0)</span>
+        <span id="casesActiveLabel" class="settings-hint" style="margin-left:auto;"></span>
+        <i class="fa-solid fa-chevron-down" aria-hidden="true" style="margin-left:0;"></i>
+      </summary>
+      <div class="settings-section-body" id="casesBody">
+        <div class="settings-row-inline">
+          <input id="caseNameInput" class="settings-input" maxlength="100" placeholder="Case name" aria-label="Case name">
+          <input id="caseTagsInput" class="settings-input" style="max-width:160px;" placeholder="tags, comma separated" aria-label="Case tags">
+        </div>
+        <textarea id="caseNotesInput" class="snippet-content-input" style="min-height:44px;" maxlength="4000" placeholder="Analyst notes (plain text)" aria-label="Case notes"></textarea>
+        <div class="settings-row-inline">
+          <label class="settings-radio"><input type="checkbox" id="caseIncludeInput"> Include pasted input</label>
+          <button id="caseSaveBtn" class="btn btn-primary btn-small"><i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Save case</button>
+          <button id="caseSaveNewBtn" class="btn btn-secondary btn-small" title="Save the current analysis as a new case"><i class="fa-solid fa-plus" aria-hidden="true"></i> Save as new</button>
+          <button id="caseImportBtn" class="btn btn-secondary btn-small"><i class="fa-solid fa-file-import" aria-hidden="true"></i> Import</button>
+          <input type="file" id="caseImportFile" accept="application/json,.json" style="display:none;" aria-label="Case JSON file">
+        </div>
+        <div id="caseInputHint" class="settings-hint" hidden>"Remember pasted input" is off, so cases save IOCs only unless you tick Include pasted input.</div>
+        <div id="casesList" class="settings-shortcuts-list" role="list" aria-label="Saved cases"></div>
+        <div class="settings-row-inline">
+          <select id="caseCompareA" class="settings-select" aria-label="First case to compare"></select>
+          <select id="caseCompareB" class="settings-select" aria-label="Second case to compare"></select>
+          <button id="caseCompareBtn" class="btn btn-secondary btn-small"><i class="fa-solid fa-code-compare" aria-hidden="true"></i> Compare</button>
+          <button id="caseCompareCopyBtn" class="btn btn-secondary btn-small" hidden><i class="fa-regular fa-copy" aria-hidden="true"></i> Copy</button>
+        </div>
+        <pre id="caseCompareOutput" class="file-hash-output" style="max-height:160px;" hidden></pre>
+      </div>
+    </details>
+    <!-- end f-cases -->
+
     <!-- prefixes input moved to Snippets tab -->
     
     <!-- IOC Statistics -->
@@ -3243,6 +3276,7 @@
   <script src="features/allowlist.js"></script>
   <script src="features/export_formats.js"></script>
   <script src="features/redaction.js"></script>
+  <script src="features/investigations.js"></script>
   <script src="triage_prompt.js"></script>
   <script src="popup.js"></script>
 </body>
