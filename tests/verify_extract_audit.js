@@ -342,6 +342,166 @@ async function main() {
     assert.ok(has(extract('Hostname=www.evil.com'), 'Domain', 'www.evil.com'));
   });
 
+  console.log('\n--- New types: network, cloud, exfil ---');
+
+  await test('Cloud: AWS key id, ARN, instance id, storage hosts tagged', () => {
+    const key = 'AKIA' + 'IOSFODNN7EXAMPLE';
+    const iocs = extract(`arn:aws:iam::123456789012:role/Admin, ${key} i-0abcd1234ef567890 https://mybucket.s3.amazonaws.com/x evil.blob.core.windows.net`);
+    assert.ok(iocs.some(i => i.type === 'AWS Access Key' && i.value === key && i.category === 'cloud'), show(iocs));
+    assert.ok(has(iocs, 'AWS ARN', 'arn:aws:iam::123456789012:role/Admin'), show(iocs));
+    assert.ok(has(iocs, 'AWS Instance ID', 'i-0abcd1234ef567890'), show(iocs));
+    eq(iocs.find(i => i.type === 'URL').tags, ['cloud-storage']);
+    eq(iocs.find(i => i.type === 'Domain' && i.value === 'evil.blob.core.windows.net').tags, ['cloud-storage']);
+  });
+
+  await test('Webhook / exfil endpoints are URL rows tagged exfil (with or without scheme)', () => {
+    const iocs = extract('t.me/badchannel discord.com/api/webhooks/123/abc https://api.telegram.org/bot123:ABC/sendMessage https://pastebin.com/raw/abcd transfer.sh/x/y abc.ngrok.io');
+    for (const v of ['https://t.me/badchannel', 'https://discord.com/api/webhooks/123/abc', 'https://api.telegram.org/bot123:ABC/sendMessage',
+      'https://pastebin.com/raw/abcd', 'https://transfer.sh/x/y']) {
+      const row = iocs.find(i => i.type === 'URL' && i.value === v);
+      assert.ok(row && row.tags.includes('exfil'), `${v} missing/untagged: ` + show(iocs));
+    }
+    assert.ok(!has(iocs, 'Domain', 't.me') && !has(iocs, 'Domain', 'discord.com'), show(iocs));
+    assert.ok(iocs.find(i => i.value === 'abc.ngrok.io').tags.includes('exfil'), show(iocs));
+  });
+
+  await test('Bare v3 onion, ASN (labelled / AS form, not AS400), CWE', () => {
+    const iocs = extract('duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion AS13335 ASN 9009 asn: AS15169 AS400 CWE-79');
+    assert.ok(iocs.some(i => i.type === 'Onion' && i.category === 'onion'), show(iocs));
+    eq(values(iocs, 'ASN'), ['AS13335', 'AS9009', 'AS15169'], show(iocs));
+    assert.ok(has(iocs, 'CWE', 'CWE-79'), show(iocs));
+  });
+
+  await test('Integer / hex / octal IPv4 forms normalize to dotted IPv4 with the original', () => {
+    for (const text of ['http://0x7f000001/x', 'http://2130706433/', 'http://0177.0.0.1/a', 'ip=0x7f000001', 'dst: 2130706433']) {
+      const row = extract(text).find(i => i.type === 'IPv4');
+      assert.ok(row && row.value === '127.0.0.1' && row.original && row.tags.includes('obfuscated-ip'), text + ' -> ' + JSON.stringify(row));
+    }
+    // Bare 10-digit numbers (epoch timestamps) stay out.
+    assert.ok(!extract('ts 1702252800').some(i => i.type === 'IPv4'));
+  });
+
+  console.log('\n--- New types: fingerprints, tokens, crypto ---');
+
+  await test('Hash-like types: SHA384, TLSH, ssdeep, JA4, cert thumbprint', () => {
+    const tlsh = 'T1' + 'A5B2C3D4E5F6071829304A5B6C7D8E9F0A1B2C3D4E5F60718293A4B5C6D7E8F9A0B1C2'.slice(0, 70);
+    const iocs = extract(`sha384 ${'b'.repeat(96)} tlsh ${tlsh} ssdeep 3072:Z3z1y2xWYp/9H7v1k:Z3zA JA4=t13d1516h2_8daaf6152771_b0da82dd1658 Thumbprint: 3D:5A:9E:8C:B4:5D:E3:0E:65:4E:15:AC:0F:7E:3A:69:89:8A:2E:94 12:34:56`);
+    assert.ok(has(iocs, 'SHA384', 'b'.repeat(96)), show(iocs));
+    assert.ok(has(iocs, 'TLSH', tlsh), show(iocs));
+    assert.ok(has(iocs, 'ssdeep', '3072:Z3z1y2xWYp/9H7v1k:Z3zA'), show(iocs));
+    assert.ok(has(iocs, 'JA4', 't13d1516h2_8daaf6152771_b0da82dd1658'), show(iocs));
+    assert.ok(has(iocs, 'Cert Thumbprint', '3d5a9e8cb45de30e654e15ac0f7e3a69898a2e94'), show(iocs));
+    assert.ok(!iocs.some(i => i.type === 'MAC'), 'thumbprint bytes are not MACs: ' + show(iocs));
+    assert.ok(['SHA384', 'TLSH', 'ssdeep', 'JA4', 'Cert Thumbprint'].every(t => iocs.find(i => i.type === t).category === 'fingerprint'));
+  });
+
+  await test('JWT and labelled User-Agent', () => {
+    const jwt = ['eyJhbGciOiJIUzI1NiJ9', 'eyJzdWIiOiIxMjM0NTY3ODkwIn0', 'dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U'].join('.');
+    const iocs = extract(`Authorization: Bearer ${jwt}\nUser-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) python-requests/2.31 JA3=e7d705a3286e19ea42f587b344ee6865`);
+    assert.ok(iocs.some(i => i.type === 'JWT' && i.value === jwt && i.category === 'token'), show(iocs));
+    assert.ok(has(iocs, 'User-Agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) python-requests/2.31'), show(iocs));
+  });
+
+  await test('Crypto: XMR, LTC, TRX, BCH; Base58Check rejects typo addresses', () => {
+    const iocs = extract('XMR 44AFFq5kSiGBoZ4NMDwYtN18obc8AemS33DBLWs3H7otXft3XjrpDtQGv7SqSsaBYBb98uNbr2VBBEt7f2wfn3RVGQBEP3A LTC LdP8Qox1VAhCzLJNqrr74YovaWYyNBUWvL TRX TNPeeaaFB7K9cmo4uQpcU32zGK8G1NYqeL BCH bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a');
+    assert.ok(has(iocs, 'Monero', '44AFFq5kSiGBoZ4NMDwYtN18obc8AemS33DBLWs3H7otXft3XjrpDtQGv7SqSsaBYBb98uNbr2VBBEt7f2wfn3RVGQBEP3A'), show(iocs));
+    assert.ok(has(iocs, 'Litecoin', 'LdP8Qox1VAhCzLJNqrr74YovaWYyNBUWvL'), show(iocs));
+    assert.ok(has(iocs, 'Tron', 'TNPeeaaFB7K9cmo4uQpcU32zGK8G1NYqeL'), show(iocs));
+    assert.ok(has(iocs, 'Bitcoin Cash', 'bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a'), show(iocs));
+    assert.ok(iocs.every(i => i.category === 'crypto'), show(iocs));
+    const typo = extract('3J98t1WpEZ73CNmYviecrnyiWrnqRhWNLy and 1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNb');
+    assert.ok(!typo.some(i => i.type === 'Bitcoin'), 'bad checksum accepted: ' + show(typo));
+  });
+
+  await test('internal SHA-256 matches node crypto', () => {
+    for (const s of ['', 'abc', 'a'.repeat(55), 'a'.repeat(56), 'a'.repeat(64), 'a'.repeat(200)]) {
+      const got = Buffer.from(toolkit._sha256(Buffer.from(s))).toString('hex');
+      const want = nodeCrypto.createHash('sha256').update(s).digest('hex');
+      assert.strictEqual(got, want, `len ${s.length}`);
+    }
+  });
+
+  console.log('\n--- Contracts: enrichment, categories, links, rendering ---');
+
+  const sample = [
+    'C:\\x\\y.exe /tmp/a/b HKLM\\Software\\x \\\\.\\pipe\\p S-1-5-21-1-2-3-4 {3F2504E0-4F89-11D3-9A0C-0305E82C3301}',
+    '10.0.0.0/8 1.2.3.4:443 AS13335 CWE-79 ' + 'AKIA' + 'IOSFODNN7EXAMPLE',
+    'JA3=e7d705a3286e19ea42f587b344ee6865 duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion',
+    'User=bob Hostname=ws01 User-Agent: curl/8.0 run.bat',
+  ].join('\n');
+
+  await test('extractIOCs keeps the {type, value, category} contract for every row', () => {
+    const iocs = extract(sample);
+    assert.ok(iocs.length >= 15, show(iocs));
+    for (const i of iocs) {
+      assert.ok(typeof i.type === 'string' && typeof i.value === 'string' && typeof i.category === 'string', JSON.stringify(i));
+    }
+  });
+
+  await test('new categories are never auto-enriched', () => {
+    const iocs = extract(sample);
+    const groups = toolkit.groupEnrichableByType(iocs);
+    eq(Object.keys(groups), ['ip'], JSON.stringify(groups));
+    eq(groups.ip, ['1.2.3.4'], JSON.stringify(groups));
+    for (const c of ['network', 'file', 'registry', 'host', 'identity', 'cloud', 'fingerprint', 'onion', 'asn', 'cwe', 'guid', 'token', 'useragent']) {
+      assert.strictEqual(toolkit.normalizeEnrichType(c), null, c);
+    }
+  });
+
+  await test('inferCategoryFromType maps new type labels (Named Pipe is not ip)', () => {
+    const table = { 'Named Pipe': 'file', 'IP:Port': 'network', 'CIDR': 'network', 'Registry Key': 'registry', 'Windows Path': 'file',
+      'Unix Path': 'file', 'Filename': 'file', 'FilePath': 'file', 'SID': 'identity', 'Username': 'identity', 'Hostname': 'host',
+      'GUID': 'guid', 'JWT': 'token', 'AWS ARN': 'cloud', 'JA3': 'fingerprint', 'TLSH': 'fingerprint', 'Onion': 'onion', 'ASN': 'asn',
+      'CWE': 'cwe', 'MITRE Tactic': 'mitre', 'Litecoin': 'crypto', 'User-Agent': 'useragent', 'IPv4': 'ip', 'URL': 'url', 'Domain': 'domain' };
+    for (const [type, cat] of Object.entries(table)) assert.strictEqual(toolkit.inferCategoryFromType(type), cat, type);
+  });
+
+  await test('OSINT links for new categories; secrets get no VirusTotal search', () => {
+    toolkit._osintLinksCache.clear();
+    const names = (v, c) => toolkit.generateOSINTLinks(v, c).map(l => l.name);
+    eq(names('AKIA' + 'IOSFODNN7EXAMPLE', 'cloud'), []);
+    eq(names('eyJx.eyJy.z', 'token'), []);
+    const tactic = toolkit.generateOSINTLinks('TA0001', 'mitre').find(l => l.name === 'MITRE ATT&CK');
+    assert.strictEqual(tactic.url, 'https://attack.mitre.org/tactics/TA0001/');
+    assert.strictEqual(toolkit.generateOSINTLinks('G0016', 'mitre').find(l => l.name === 'MITRE ATT&CK').url, 'https://attack.mitre.org/groups/G0016/');
+    assert.strictEqual(toolkit.generateOSINTLinks('S0154', 'mitre').find(l => l.name === 'MITRE ATT&CK').url, 'https://attack.mitre.org/software/S0154/');
+    assert.strictEqual(toolkit.generateOSINTLinks('T1059.001', 'mitre').find(l => l.name === 'MITRE ATT&CK').url, 'https://attack.mitre.org/techniques/T1059/001/');
+    assert.ok(toolkit.generateOSINTLinks('185.220.101.0/24', 'network').some(l => l.url === 'https://bgp.he.net/net/185.220.101.0/24'));
+    assert.ok(toolkit.generateOSINTLinks('1.2.3.4:443', 'network').some(l => l.url === 'https://www.shodan.io/host/1.2.3.4'));
+    assert.ok(toolkit.generateOSINTLinks('AS13335', 'asn').some(l => l.url === 'https://bgp.he.net/AS13335'));
+    assert.ok(toolkit.generateOSINTLinks('CWE-79', 'cwe').some(l => l.url === 'https://cwe.mitre.org/data/definitions/79.html'));
+    assert.ok(toolkit.generateOSINTLinks('e7d705a3286e19ea42f587b344ee6865', 'fingerprint').some(l => l.name === 'SSLBL JA3'));
+    assert.ok(toolkit.generateOSINTLinks('TNPeeaaFB7K9cmo4uQpcU32zGK8G1NYqeL', 'crypto').some(l => l.name === 'Tronscan'));
+    assert.ok(toolkit.generateOSINTLinks('bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq', 'crypto').some(l => l.name === 'Blockchain.com'));
+    assert.ok(names('x.onion', 'onion').includes('Ahmia'));
+  });
+
+  await test('displayIOCResults renders new categories without errors', () => {
+    const results = document.getElementById('iocResults');
+    const list = document.getElementById('ioc-list-stub');
+    results.__setQuerySelector('.ioc-list', list);
+    document.__setQuerySelector('.ioc-count', document.getElementById('iocCount'));
+    document.__setQuerySelectorAll('.ioc-item', []);
+    const prevGraph = toolkit.enableGraph;
+    toolkit.enableGraph = false;
+    try {
+      const iocs = extract(sample);
+      toolkit.displayIOCResults(iocs);
+      for (const cat of ['network', 'file', 'registry', 'identity', 'cloud', 'fingerprint', 'onion', 'asn']) {
+        assert.ok(list.innerHTML.includes(`data-type="${cat}"`), cat + ' row missing');
+      }
+      const stats = document.getElementById('iocStats').innerHTML;
+      assert.ok(stats.includes('Registry') && stats.includes('Fingerprints'), stats);
+      // Only the one enrichable row (IPv4 1.2.3.4) gets an Enrich button.
+      const buttons = (list.innerHTML.match(/class="row-enrich-btn"/g) || []).length;
+      assert.strictEqual(buttons, 1, 'enrich buttons: ' + buttons);
+    } finally {
+      results.__setQuerySelector('.ioc-list', null);
+      document.__setQuerySelector('.ioc-count', null);
+      toolkit.enableGraph = prevGraph;
+    }
+  });
+
   console.log('\n========================================');
   console.log('Test Summary:');
   console.log(`  Passed: ${passed}`);

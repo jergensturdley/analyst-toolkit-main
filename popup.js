@@ -232,6 +232,7 @@ class SOCToolkit {
       // isValidIPv6 gates out MACs, ports, timestamps and trivial "::".
       ipv6: /(?<![0-9A-Fa-f:.])(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{0,4}){1,7}|::(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,6})?)(?:\.\d{1,3}){0,3}(?:%[0-9A-Za-z]+)?(?![0-9A-Fa-f:])/g,
       cve: /\bCVE-\d{4}-\d{4,7}\b/gi,
+      cwe: /\bCWE-\d{1,4}\b/gi,
       // ATT&CK techniques are T1xxx (EX-9); tactics/software/groups are
       // uppercase-only so prose like "s1234" never matches.
       mitre: /\bT1\d{3}(?:\.\d{3})?\b/gi,
@@ -239,6 +240,10 @@ class SOCToolkit {
       mitreSoftware: /\bS\d{4}\b/g,
       mitreGroup: /\bG\d{4}\b/g,
       btc: /\b(?:[13][a-km-zA-HJ-NP-Z1-9]{25,34}|bc1[a-z0-9]{39,59})\b/g,
+      ltc: /\b(?:[LM][a-km-zA-HJ-NP-Z1-9]{26,33}|ltc1[a-z0-9]{39,59})\b/g,
+      bch: /\bbitcoincash:[qp][02-9ac-hj-np-z]{41}\b/gi,
+      trx: /\bT[1-9A-HJ-NP-Za-km-z]{33}\b/g,
+      xmr: /\b[48][0-9AB][1-9A-HJ-NP-Za-km-z]{93}(?:[1-9A-HJ-NP-Za-km-z]{11})?\b/g,
       eth: /\b0x[a-fA-F0-9]{40}\b/g,
       mac: /\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b/g,
       // Chrome/Edge store extension IDs: exactly 32 chars, [a-p] only. The
@@ -254,17 +259,33 @@ class SOCToolkit {
       md5: /\b[a-f0-9]{32}\b/gi,
       sha1: /\b[a-f0-9]{40}\b/gi,
       sha256: /\b[a-f0-9]{64}\b/gi,
+      sha384: /\b[a-f0-9]{96}\b/gi,
       sha512: /\b[a-f0-9]{128}\b/gi,
+      tlsh: /\bT1[0-9A-F]{70}\b/gi,
+      ssdeep: /\b(\d{1,10}):([A-Za-z0-9/+]{3,64}):([A-Za-z0-9/+]{3,64})(?![A-Za-z0-9/+:])/g,
       ja3: /\b(ja3s?)(?:[\s_-]*(?:hash|fingerprint|digest|md5))?["']?[ \t]*[:=]?[ \t]*["']?([0-9a-f]{32})\b/gi,
+      ja4: /\b[tqd][0-9a-z]{2}[di]\d{4}[0-9a-z]{2}_[0-9a-f]{12}_[0-9a-f]{12}\b/gi,
+      certThumbprint: /\b(?:thumbprint|cert(?:ificate)?[\s_-]*(?:sha-?1|sha-?256|hash|fingerprint|thumbprint)|sha-?(?:1|256)[\s_-]*fingerprint)["']?[ \t]*[:=]?[ \t]*["']?((?:[0-9a-f]{2}:){31}[0-9a-f]{2}|(?:[0-9a-f]{2}:){19}[0-9a-f]{2}|[0-9a-f]{64}|[0-9a-f]{40})\b/gi,
+      jwt: /\beyJ[A-Za-z0-9_-]{5,}\.eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/g,
+      awsAccessKey: /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g,
+      awsArn: /\barn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:(?:\d{12})?:[^\s"'<>,;]+/g,
+      awsInstanceId: /\bi-[0-9a-f]{17}\b/g,
       sid: /\bS-1-5-21-\d{1,10}-\d{1,10}-\d{1,10}(?:-\d{1,10})?\b/g,
       guid: /(?:\{[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b)/gi,
+      onion: /(?<![\w.-])[a-z2-7]{56}\.onion\b/gi,
+      // Bare AS numbers only in the AS<digits> form (not AS400); otherwise labelled.
+      asn: /\b(?:AS(?!400\b)(\d{1,10})|[Aa][Ss][Nn]["']?[\s:#=]*(?:AS)?(\d{1,10}))\b/g,
+      userAgent: /\b(?:user[-_ ]?agent|cs\(user-agent\)|http_user_agent)["']?[ \t]*[:=][ \t]*(?:"([^"\r\n]{3,512})"|([^\r\n]{3,512}))/gi,
       kvField: /\b(SubjectUserName|TargetUserName|UserName|User|AccountName|ComputerName|Computer|HostName|DeviceName|WorkstationName|ParentImage|Image|NewProcessName|ParentProcessName|TargetFilename)["']?[ \t]*(?:=|:(?=[ \t]*["']))[ \t]*(?:"([^"\r\n]{1,260})"|'([^'\r\n]{1,260})'|([^\s,;"'<>|]{1,260}))/gi,
+      labelledIntIp: /\b(?:ip|ip[_-]?addr(?:ess)?|addr(?:ess)?|host|src|dst|dest|source|destination|remote|client)["']?[ \t]*[:=][ \t]*["']?(0x[0-9a-f]{8}|\d{8,10})\b/gi,
       registry: new RegExp(String.raw`\b(?:HKLM|HKCU|HKCR|HKCC|HKU|HKEY_(?:LOCAL_MACHINE|CURRENT_USER|CLASSES_ROOT|USERS|CURRENT_CONFIG|PERFORMANCE_DATA)):?(?:\\${RSEG})+\\?`, 'gi'),
       namedPipe: /\\\\\.\\pipe\\[^\s"'<>|\\]+/gi,
       winPath: new RegExp(String.raw`(?:\b[A-Za-z]:\\|\\\\[\w$-][\w.$@-]*\\|%[A-Za-z_][\w()]*%\\)(?:${WSEG}\\)*(?:${WSEG})?`, 'g'),
       quotedPath: /(["'])((?:[A-Za-z]:\\|\\\\[\w$.-]|%[A-Za-z_][\w()]*%\\|(?:HKLM|HKCU|HKCR|HKCC|HKU|HKEY_[A-Z_]+):?\\|\/(?:Users|Library|home|opt|tmp|var|Applications|Volumes|private|usr|etc)\/)[^"'\r\n<>|]{1,259}?)\1/g,
       unixPath: new RegExp(String.raw`(?<![\w.~/\\:-])/(?:${UNIX_ROOTS})/[^\s"'<>|;&:\x60*?]+`, 'g'),
       filename: new RegExp(String.raw`(?<![\w.\\/%$@:-])\w[\w-]*(?:\.[\w-]+)*\.(?:${RISKY_EXT})(?![\w-]|\.[\w-])`, 'gi'),
+      // Scheme-less webhook / exfil endpoints (emitted as https:// URLs, tag exfil).
+      exfilBare: /(?<![\w.\/@:-])(?:discord(?:app)?\.com\/api\/webhooks\/|api\.telegram\.org\/bot|t\.me\/|telegram\.me\/|pastebin\.com\/|transfer\.sh\/|[a-z0-9-]+\.ngrok(?:-free)?\.(?:io|app|dev)\/)[^\s"<>`\\^{}|]*/gi
     };
 
     // Regex tester presets reuse the extraction patterns above (plus a JWT
@@ -3036,6 +3057,23 @@ class SOCToolkit {
           this._addResult(results, 'Extension ID', seg, 'extension');
         }
       }
+      // Integer / hex / octal hosts (http://0x7f000001/) -> dotted IPv4.
+      const numericIp = this._normalizeNumericHost(parsed.host);
+      if (numericIp) {
+        results.push({ type: 'IPv4', value: numericIp, category: 'ip', original: parsed.host, tags: ['obfuscated-ip'] });
+      }
+    }
+    // Scheme-less webhook / exfil endpoints (t.me/x, discord.com/api/webhooks/...).
+    for (const m of text.matchAll(this.patterns.exfilBare)) {
+      if (this._inSpans(ctx.spans.url, m.index)) continue;
+      const raw = this._cutUrl(text, m.index, m[0]);
+      if (/\/$/.test(raw) && !/ngrok/i.test(raw)) continue;
+      const parsed = this._parseUrl('https://' + raw);
+      if (!parsed) continue;
+      this._addSpan(ctx, 'url', m.index, m.index + raw.length);
+      ctx.hosts.add(parsed.host);
+      const tags = parsed.tags.includes('exfil') ? parsed.tags : parsed.tags.concat('exfil');
+      results.push({ type: 'URL', value: parsed.value, category: 'url', original: raw, tags });
     }
   }
 
@@ -3246,7 +3284,11 @@ class SOCToolkit {
     this._iocTable = [
       { type: 'Hostname', category: 'host', re: P.kvField, validate: (m, ctx) => this._validateKvField(m, ctx) },
       { type: 'JA3', category: 'fingerprint', re: P.ja3, validate: m => ({ type: m[1].toLowerCase() === 'ja3s' ? 'JA3S' : 'JA3', value: m[2].toLowerCase() }) },
+      { type: 'Cert Thumbprint', category: 'fingerprint', re: P.certThumbprint, mark: 'thumbprint', validate: m => ({ value: m[1].replace(/:/g, '').toLowerCase() }) },
+      { type: 'User-Agent', category: 'useragent', re: P.userAgent, validate: m => this._cleanUserAgent(m[1] || m[2]) },
+      { type: 'ASN', category: 'asn', re: P.asn, validate: m => this._validateAsn(m[1] || m[2]) },
       { type: 'IPv4', category: 'ip', re: P.ipv4, validate: (m, ctx) => this._validateIPv4Match(m, ctx) },
+      { type: 'IPv4', category: 'ip', re: P.labelledIntIp, validate: m => this._validateLabelledIntIp(m[1]) },
       { type: 'IPv6', category: 'ip', re: P.ipv6, validate: (m, ctx) => this._validateIPv6Match(m, ctx) },
       // EX-5: an email inside a URL authority is userinfo, not a mailbox.
       { type: 'Email', category: 'email', re: P.email, skip: ['auth'], validate: (m, ctx) => {
@@ -3254,14 +3296,23 @@ class SOCToolkit {
         return { value: m[0] };
       } },
       { type: 'CVE', category: 'cve', re: P.cve, norm: up },
+      { type: 'CWE', category: 'cwe', re: P.cwe, norm: up },
       { type: 'MITRE', category: 'mitre', re: P.mitre, norm: up },
       { type: 'MITRE Tactic', category: 'mitre', re: P.mitreTactic },
       { type: 'MITRE Software', category: 'mitre', re: P.mitreSoftware },
       { type: 'MITRE Group', category: 'mitre', re: P.mitreGroup },
-      { type: 'Bitcoin', category: 'crypto', re: P.btc },
+      { type: 'Bitcoin', category: 'crypto', re: P.btc, validate: m => (m[0].startsWith('bc1') || [0, 5].includes(this._base58CheckVersion(m[0]))) ? { value: m[0] } : null },
+      { type: 'Litecoin', category: 'crypto', re: P.ltc, validate: m => (m[0].startsWith('ltc1') || [48, 50].includes(this._base58CheckVersion(m[0]))) ? { value: m[0] } : null },
+      { type: 'Bitcoin Cash', category: 'crypto', re: P.bch, norm: low },
+      { type: 'Tron', category: 'crypto', re: P.trx, validate: m => this._base58CheckVersion(m[0]) === 0x41 ? { value: m[0] } : null },
+      { type: 'Monero', category: 'crypto', re: P.xmr },
       { type: 'Ethereum', category: 'crypto', re: P.eth, norm: low },
-      { type: 'MAC', category: 'mac', re: P.mac, norm: up },
+      { type: 'MAC', category: 'mac', re: P.mac, skip: ['thumbprint'], norm: up },
       { type: 'Extension ID', category: 'extension', re: P.extensionId },
+      { type: 'JWT', category: 'token', re: P.jwt },
+      { type: 'AWS Access Key', category: 'cloud', re: P.awsAccessKey },
+      { type: 'AWS ARN', category: 'cloud', re: P.awsArn, validate: m => ({ value: this._trimTrailing(m[0]) }) },
+      { type: 'AWS Instance ID', category: 'cloud', re: P.awsInstanceId },
       { type: 'SID', category: 'identity', re: P.sid },
       { type: 'GUID', category: 'guid', re: P.guid, norm: up },
       { type: 'Windows Path', category: 'file', re: P.quotedPath, skip: ['url'], mark: 'quoted', validate: m => this._validateQuotedPath(m[2]) },
@@ -3270,10 +3321,16 @@ class SOCToolkit {
       { type: 'Windows Path', category: 'file', re: P.winPath, skip: ['quoted', 'url'], validate: (m, ctx) => this._validatePathMatch(m, ctx) },
       { type: 'Unix Path', category: 'file', re: P.unixPath, skip: ['quoted', 'url'], validate: (m, ctx) => this._validatePathMatch(m, ctx) },
       { type: 'Filename', category: 'file', re: P.filename, skip: ['quoted', 'url'], validate: m => this._validateFilename(m[0]) },
+      { type: 'TLSH', category: 'fingerprint', re: P.tlsh, norm: up },
+      { type: 'ssdeep', category: 'fingerprint', re: P.ssdeep, validate: m => this._validateSsdeep(m) },
+      { type: 'JA4', category: 'fingerprint', re: P.ja4, norm: low },
       { type: 'SHA512', category: 'hash', re: P.sha512, norm: low },
+      // SHA384 has no hash-lookup provider; kept out of the enrichable 'hash' category.
+      { type: 'SHA384', category: 'fingerprint', re: P.sha384, norm: low },
       { type: 'SHA256', category: 'hash', re: P.sha256, norm: low },
       { type: 'SHA1', category: 'hash', re: P.sha1, norm: low },
       { type: 'MD5', category: 'hash', re: P.md5, norm: low },
+      { type: 'Onion', category: 'onion', re: P.onion, skip: ['url'], norm: low },
     ];
     return this._iocTable;
   }
@@ -3421,6 +3478,26 @@ class SOCToolkit {
     }
   }
 
+  // http://0x7f000001/, http://2130706433/, http://0177.0.0.1/ -> dotted IPv4.
+  _normalizeNumericHost(host) {
+    if (!host || !/^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+)){0,3}$/i.test(host)) return null;
+    if (this.isValidIP(host)) return null; // already canonical dotted-decimal
+    try {
+      const h = new URL(`http://${host}/`).hostname;
+      return /^\d+\.\d+\.\d+\.\d+$/.test(h) && this.isValidIP(h) ? h : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // ip=0x7f000001 / dst: 2130706433 (labelled only; bare integers are too noisy).
+  _validateLabelledIntIp(raw) {
+    const n = /^0x/i.test(raw) ? parseInt(raw.slice(2), 16) : Number(raw);
+    if (!Number.isFinite(n) || n < 0 || n > 0xffffffff) return null;
+    const ip = [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.');
+    return this.isValidIP(ip) ? { value: ip, original: raw, tags: ['obfuscated-ip'] } : null;
+  }
+
   _validateIPv4Match(m, ctx) {
     const v = m[0];
     const i = m.index;
@@ -3456,6 +3533,21 @@ class SOCToolkit {
       return { type: 'CIDR', category: 'network', value: `${v.toLowerCase()}/${Number(cidr[1])}` };
     }
     return { value: v.toLowerCase() };
+  }
+
+  _validateAsn(digits) {
+    const n = Number(digits);
+    if (!Number.isFinite(n) || n < 1 || n > 4294967295) return null;
+    return { value: `AS${n}` };
+  }
+
+  _cleanUserAgent(raw) {
+    if (!raw) return null;
+    // Unquoted values end at the next key=value field or a tab.
+    let v = raw.split(/\t|\s+[A-Za-z_][\w.-]*=/)[0].trim();
+    v = v.replace(/["',;]+$/, '').trim();
+    if (v.length < 3 || !/[A-Za-z]/.test(v)) return null;
+    return { value: v };
   }
 
   // Hostname= / User= / Image= style alert fields -> Hostname / Username / FilePath.
@@ -3537,6 +3629,83 @@ class SOCToolkit {
     // .sh / .app / .one are also TLDs: only a filename-looking stem counts.
     if (['sh', 'app', 'one'].includes(ext) && !(labels.length === 2 && (this._looksLikeFilenameStem(labels[0]) || labels[0].includes('_')))) return null;
     return { value: v };
+  }
+
+  _validateSsdeep(m) {
+    const block = Number(m[1]);
+    const unit = block / 3;
+    // Block sizes are 3 * 2^n; chunk must carry letters (rules out timestamps).
+    if (!Number.isInteger(unit) || unit < 1 || (unit & (unit - 1)) !== 0) return null;
+    if (m[2].length < 6 || !/[A-Za-z]/.test(m[2])) return null;
+    return { value: m[0] };
+  }
+
+  // Base58Check (BTC/LTC legacy, TRX): version byte, or -1 when the
+  // checksum fails. Cuts random base58-shaped false positives.
+  _base58CheckVersion(addr) {
+    const alphabet = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+    const bytes = [];
+    for (const ch of addr) {
+      let carry = alphabet.indexOf(ch);
+      if (carry < 0) return -1;
+      for (let j = 0; j < bytes.length; j++) {
+        carry += bytes[j] * 58;
+        bytes[j] = carry & 0xff;
+        carry >>= 8;
+      }
+      while (carry) { bytes.push(carry & 0xff); carry >>= 8; }
+    }
+    for (const ch of addr) { if (ch === '1') bytes.push(0); else break; }
+    const data = Uint8Array.from(bytes.reverse());
+    if (data.length !== 25) return -1;
+    const payload = data.slice(0, 21);
+    const check = this._sha256(this._sha256(payload));
+    for (let i = 0; i < 4; i++) if (check[i] !== data[21 + i]) return -1;
+    return data[0];
+  }
+
+  // Synchronous SHA-256 (crypto.subtle is async; extraction is sync).
+  _sha256(data) {
+    const K = this._sha256K || (this._sha256K = Uint32Array.from([
+      0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+      0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+      0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+      0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+      0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+      0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+      0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+      0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+    ]));
+    const len = data.length;
+    const total = ((len + 9 + 63) >> 6) << 6;
+    const buf = new Uint8Array(total);
+    buf.set(data);
+    buf[len] = 0x80;
+    const dv = new DataView(buf.buffer);
+    dv.setUint32(total - 4, (len * 8) >>> 0);
+    dv.setUint32(total - 8, Math.floor((len * 8) / 0x100000000));
+    const H = Uint32Array.from([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
+    const W = new Uint32Array(64);
+    const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+    for (let off = 0; off < total; off += 64) {
+      for (let i = 0; i < 16; i++) W[i] = dv.getUint32(off + i * 4);
+      for (let i = 16; i < 64; i++) {
+        const s0 = rotr(W[i - 15], 7) ^ rotr(W[i - 15], 18) ^ (W[i - 15] >>> 3);
+        const s1 = rotr(W[i - 2], 17) ^ rotr(W[i - 2], 19) ^ (W[i - 2] >>> 10);
+        W[i] = (W[i - 16] + s0 + W[i - 7] + s1) | 0;
+      }
+      let a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+      for (let i = 0; i < 64; i++) {
+        const t1 = (h + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + K[i] + W[i]) | 0;
+        const t2 = ((rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+        h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+      }
+      H[0] += a; H[1] += b; H[2] += c; H[3] += d; H[4] += e; H[5] += f; H[6] += g; H[7] += h;
+    }
+    const out = new Uint8Array(32);
+    const odv = new DataView(out.buffer);
+    for (let i = 0; i < 8; i++) odv.setUint32(i * 4, H[i]);
+    return out;
   }
   // === end extract ===
 
@@ -3996,6 +4165,7 @@ class SOCToolkit {
         url:            { color: { background: cssVar('--type-url-border',        '#8b5cf6'), border: cssVar('--type-url-border',        '#7c3aed') } },
         email:          { color: { background: cssVar('--type-email-border',      '#f59e0b'), border: cssVar('--type-email-border',      '#d97706') } },
         hash:           { color: { background: cssVar('--type-hash-border',       '#ef4444'), border: cssVar('--type-hash-border',       '#dc2626') } },
+        asn:            { color: { background: cssVar('--type-ip-text',           '#14b8a6'), border: cssVar('--type-ip-border',         '#0d9488') } },
         geo:            { color: { background: cssVar('--osint-link-color',       '#38bdf8'), border: cssVar('--button-active',          '#0ea5e9') } },
         reputation:     { color: { background: cssVar('--type-hash-border',       '#f43f5e'), border: cssVar('--danger-color',           '#be123c') } },
         classification: { color: { background: cssVar('--type-mitre-border',      '#a855f7'), border: cssVar('--type-mitre-border',      '#7c3aed') } },

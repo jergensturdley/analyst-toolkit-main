@@ -275,7 +275,7 @@ async function main() {
   });
 
   await test('Detect Bitcoin P2SH Address', () => {
-    const iocs = toolkit.extractIOCs('Payment to 3J98t1WpEZ73CNmYviecrnyiWrnqRhWNLy');
+    const iocs = toolkit.extractIOCs('Payment to 3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy');
     assert.ok(iocs.find(i => i.type === 'Bitcoin'), 'Bitcoin P2SH address not detected');
   });
 
