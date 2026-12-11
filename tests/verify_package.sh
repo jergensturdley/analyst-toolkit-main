@@ -39,6 +39,7 @@ REQUIRED=(
   popup.js
   popup.html
   triage_prompt.js
+  features/osint_templates.js
   regex_worker.js
   tlds.js
   vis-network.js
