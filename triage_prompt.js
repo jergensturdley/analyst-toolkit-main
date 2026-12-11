@@ -77,8 +77,9 @@
       `${open}\n${body}\n${close}`;
   }
 
-  function buildDefaultIocTable(grouped, display) {
+  function buildDefaultIocTable(grouped, display, skipLinks) {
     const show = typeof display === 'function' ? display : (v) => v;
+    const noLink = typeof skipLinks === 'function' ? skipLinks : () => false;
     const labelMap = {
       ip: 'IP Addresses', network: 'IP:Port and CIDR', domain: 'Domains', onion: 'Onion Services',
       url: 'URLs', hostname: 'Hostnames',
@@ -106,13 +107,15 @@
     for (const key of Object.keys(labelMap)) {
       const values = grouped[key] || [];
       if (!values.length) continue;
-      const rows = values.map(v => `| \`${show(v, key)}\` | ${linkMap[key](v)} |`).join('\n');
+      const rows = values.map(v => `| \`${show(v, key)}\` | ${noLink(v) ? '—' : linkMap[key](v)} |`).join('\n');
       sections.push(`**${labelMap[key]}**\n| Indicator | Links |\n|-----------|-------|\n${rows}\n`);
     }
     return sections.join('\n');
   }
 
-  // options: { defang = true, maxContext = 2000, fenceId }
+  // options: { defang = true, maxContext = 2000, fenceId, skipLinks }
+  // skipLinks(value) -> true renders '—' instead of lookup links (redaction
+  // placeholders such as IP_1 have nothing to look up).
   // Returns { prompt, truncatedChars, fenceId }. Indicators are defanged by
   // default; the pasted context is fenced with a random id, marked untrusted,
   // and truncated with a visible marker instead of being dropped.
@@ -125,7 +128,7 @@
       const key = TABLE_SECTION[i && i.category] || 'other';
       (grouped[key] = grouped[key] || []).push(i.value);
     }
-    const table = buildDefaultIocTable(grouped, display);
+    const table = buildDefaultIocTable(grouped, display, opts.skipLinks);
     const fmtIocs = iocs.map(i => `[${i.category}]: ${display(i.value, i.category)}`).join('\n');
 
     let context = typeof rawInput === 'string' ? rawInput : (rawInput == null ? '' : String(rawInput));

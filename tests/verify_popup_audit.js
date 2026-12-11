@@ -578,12 +578,22 @@ async function main() {
     toolkit.lastIOCs = [{ category: 'domain', value: 'evil.com', type: 'Domain' }];
     toolkit.lastIOCInput = 'beacon to evil[.]com ' + 'y'.repeat(2100);
     toolkit.askAiSendLive = false;
-    const notes = await withNotes(toolkit, () => toolkit.askAi());
+    // f-redact: Ask AI now waits on the prompt preview; confirm Copy & open.
+    const confirmPreview = (fn) => () => {
+      const p = fn();
+      const modal = document.getElementById('askAiPreviewModal');
+      const tick = () => (modal.style.display === 'flex'
+        ? document.getElementById('askAiPreviewCopyOpenBtn')._listeners.click()
+        : setTimeout(tick, 1));
+      tick();
+      return p;
+    };
+    const notes = await withNotes(toolkit, confirmPreview(() => toolkit.askAi()));
     assert.ok(copied.includes('evil[.]com') && !/[^/]evil\.com/.test(copied.replace(/virustotal\.com\/gui\/domain\/evil\.com/g, '')), 'defanged by default');
     assert.ok(/truncated/.test(notes.join(' ')), 'truncation must be notified: ' + notes.join(' | '));
     toolkit.askAiSendLive = true;
     toolkit.lastIOCInput = 'beacon to evil[.]com';
-    await withNotes(toolkit, () => toolkit.askAi());
+    await withNotes(toolkit, confirmPreview(() => toolkit.askAi()));
     assert.ok(copied.includes('beacon to evil.com'), 'live mode refangs the context');
     toolkit.askAiSendLive = false;
     toolkit.lastIOCs = null;

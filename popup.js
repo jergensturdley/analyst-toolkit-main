@@ -996,6 +996,7 @@ class SOCToolkit {
     // Privacy & Consent — reset prompts
     document.getElementById('resetConsentBtn')?.addEventListener('click', () => this.resetConsent());
     this._setupPrivacyControls();
+    this._setupAskAiRedaction(); // f-redact
 
     // IOC Analysis buttons
     const el = (id) => document.getElementById(id);
@@ -1813,8 +1814,11 @@ class SOCToolkit {
     // truncated with a visible marker rather than dropped (UI-7).
     const live = this.askAiSendLive === true;
     const raw = this.lastIOCInput || '';
-    const { prompt, truncatedChars } = TriagePrompt.buildTriagePromptInfo(
-      iocs, live ? this.fangText(raw) : raw, cfg.promptTemplate, { defang: !live });
+    // f-redact: redaction + preview of the exact prompt before anything is
+    // copied; Cancel copies nothing and opens nothing.
+    const choice = await this._askAiPreview(iocs, live ? this.fangText(raw) : raw, cfg.promptTemplate, live);
+    if (!choice) return;
+    const { prompt, truncatedChars } = choice;
     // Await the clipboard write before opening the tab. Opening a new tab blurs
     // the popup, which then closes and can abort an in-flight clipboard write —
     // leaving the user on the AI site with nothing to paste.
@@ -1828,7 +1832,7 @@ class SOCToolkit {
     } catch (e) {
       this.showNotification('Could not copy prompt — clipboard blocked', 'error');
     }
-    chrome.tabs.create({ url: cfg.targetUrl });
+    if (choice.open) chrome.tabs.create({ url: cfg.targetUrl });
   }
 
   // Quick copy methods for specific IOC types
@@ -5118,6 +5122,139 @@ class SOCToolkit {
     }
   }
   // === end f-export ===
+
+  // === f-redact: Ask AI redaction + prompt preview ===
+  _loadAskAiRedactionDefaults() {
+    return new Promise((resolve) => {
+      const R = globalThis.SocRedact;
+      try {
+        chrome.storage.local.get([R.STORAGE_KEY], (res) => resolve(R.normalizeOptions(res && res[R.STORAGE_KEY])));
+      } catch (e) {
+        resolve(R.normalizeOptions(null));
+      }
+    });
+  }
+
+  _setupAskAiRedaction() {
+    const R = globalThis.SocRedact;
+    if (!R) return;
+    // The modal lives inside the Settings block of popup.html; re-parent it so
+    // it is visible from every tab.
+    const modal = document.getElementById('askAiPreviewModal');
+    try { if (modal && document.body && modal.parentElement !== document.body) document.body.appendChild(modal); } catch (e) {}
+    this._loadAskAiRedactionDefaults().then((opts) => {
+      for (const c of R.CLASSES) {
+        const box = document.getElementById(`askAiRedactDefault_${c}`);
+        if (!box) continue;
+        box.checked = opts[c];
+        box.addEventListener('change', async () => {
+          const cur = await this._loadAskAiRedactionDefaults();
+          cur[c] = !!box.checked;
+          const ok = await this._storageSet({ [R.STORAGE_KEY]: cur }, 'Could not save redaction defaults');
+          if (ok) this.showNotification('Ask AI redaction defaults saved', 'success');
+        });
+      }
+    });
+  }
+
+  // Shows the redacted prompt and resolves { prompt, truncatedChars, open }
+  // for Copy / Copy & open, or null on Cancel / Esc. The placeholder mapping
+  // is rendered here only; it never enters the prompt or storage.
+  async _askAiPreview(iocs, raw, template, live) {
+    const R = globalThis.SocRedact;
+    const modal = document.getElementById('askAiPreviewModal');
+    const text = document.getElementById('askAiPreviewText');
+    if (!R || !modal || !text) {
+      this.showNotification('Ask AI preview unavailable', 'error');
+      return null;
+    }
+    const opts = await this._loadAskAiRedactionDefaults();
+    const el = (id) => document.getElementById(id);
+    const copyBtn = el('askAiPreviewCopyBtn');
+    const openBtn = el('askAiPreviewCopyOpenBtn');
+    const ack = el('askAiRedactSecretAck');
+    const labels = { secrets: 'secret', usernames: 'user', internalIps: 'internal IP', internalHosts: 'internal host', emails: 'email' };
+    let current = null;
+
+    const render = () => {
+      const r = R.redactAll(iocs, raw, opts);
+      const info = TriagePrompt.buildTriagePromptInfo(r.iocs, r.raw, template, { defang: !live, skipLinks: R.isPlaceholder });
+      current = { prompt: info.prompt, truncatedChars: info.truncatedChars };
+      text.value = info.prompt;
+      for (const c of R.CLASSES) {
+        const n = el(`askAiRedact_${c}Count`);
+        if (n) n.textContent = r.detected[c] ? `(${r.detected[c]} found)` : '';
+      }
+      // Secrets can only go out unredacted after an explicit acknowledgment.
+      const unredacted = !opts.secrets ? r.detected.secrets : 0;
+      const warn = el('askAiRedactSecretWarning');
+      if (warn) warn.style.display = unredacted ? 'block' : 'none';
+      const warnText = el('askAiRedactSecretWarningText');
+      if (warnText) {
+        warnText.textContent = unredacted
+          ? `Warning: ${unredacted} secret${unredacted === 1 ? '' : 's'} (keys, tokens, passwords) will be sent unredacted.`
+          : '';
+      }
+      const blocked = unredacted > 0 && !(ack && ack.checked);
+      for (const b of [copyBtn, openBtn]) if (b) b.disabled = blocked;
+      const parts = R.CLASSES.filter((c) => r.counts[c]).map((c) => `${r.counts[c]} ${labels[c]}${r.counts[c] === 1 ? '' : 's'}`);
+      let summary = parts.length ? `Redacted: ${parts.join(', ')}.` : 'Nothing redacted.';
+      if (info.truncatedChars > 0) summary += ` Alert text truncated (${info.truncatedChars} chars left out).`;
+      const sum = el('askAiPreviewSummary');
+      if (sum) sum.textContent = summary;
+      const map = el('askAiRedactMapping');
+      if (map) {
+        map.innerHTML = r.mapping.length
+          ? '<table style="width:100%; border-collapse:collapse;"><thead><tr><th style="text-align:left;">Placeholder</th><th style="text-align:left;">Original</th></tr></thead><tbody>' +
+            r.mapping.map((m) => `<tr><td><code>${this.escapeHtml(m.placeholder)}</code></td><td><code>${this.escapeHtml(m.original)}</code></td></tr>`).join('') +
+            '</tbody></table>'
+          : '<span>No placeholders.</span>';
+      }
+    };
+
+    return new Promise((resolve) => {
+      const boxes = R.CLASSES.map((c) => [c, el(`askAiRedact_${c}`)]).filter(([, b]) => b);
+      const onToggle = (c, b) => () => {
+        opts[c] = !!b.checked;
+        if (c === 'secrets' && ack) ack.checked = false;
+        render();
+      };
+      const toggleHandlers = boxes.map(([c, b]) => { b.checked = opts[c]; const h = onToggle(c, b); b.addEventListener('change', h); return [b, h]; });
+      if (ack) ack.checked = false;
+      const onAck = () => render();
+      const previousFocus = document.activeElement;
+      const finish = (decision) => {
+        try { modal.style.display = 'none'; } catch (e) {}
+        for (const [b, h] of toggleHandlers) b.removeEventListener('change', h);
+        if (ack) ack.removeEventListener('change', onAck);
+        for (const [b, h] of buttons) if (b) b.removeEventListener('click', h);
+        document.removeEventListener('keydown', onKey, true);
+        try { if (previousFocus && typeof previousFocus.focus === 'function') previousFocus.focus(); } catch (e) {}
+        // The mapping is display-only; drop it with the dialog.
+        const map = el('askAiRedactMapping');
+        if (map) map.innerHTML = '';
+        resolve(decision);
+      };
+      const pick = (open) => () => {
+        if ((copyBtn && copyBtn.disabled) || !current) return;
+        finish(Object.assign({ open }, current));
+      };
+      const cancel = () => finish(null);
+      const buttons = [[copyBtn, pick(false)], [openBtn, pick(true)], [el('askAiPreviewCancelBtn'), cancel], [el('askAiPreviewCloseBtn'), cancel]];
+      const onKey = (ev) => {
+        // Capture phase: no global shortcut (Esc-clear, Alt+digit) acts behind the dialog.
+        ev.stopPropagation();
+        if (ev.key === 'Escape') { ev.preventDefault(); cancel(); }
+      };
+      for (const [b, h] of buttons) if (b) b.addEventListener('click', h);
+      if (ack) ack.addEventListener('change', onAck);
+      document.addEventListener('keydown', onKey, true);
+      render();
+      modal.style.display = 'flex';
+      try { (el('askAiPreviewCancelBtn') || text).focus(); } catch (e) {}
+    });
+  }
+  // === end f-redact ===
 
   // === IOC Graph Visualization ===
   generateIOCGraph(iocs) {
