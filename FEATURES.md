@@ -222,10 +222,13 @@ Individual buttons for:
 
 ## 🧰 Tools
 
+Domain enrichment includes two keyless sources (toggle in Settings > Enrichment Providers): **RDAP** (registration date, domain age, registrar, status, nameservers via rdap.org; domains registered under 30 days ago are tagged `newly-registered`) and **DNS** (current A/AAAA/MX/NS/TXT over DNS-over-HTTPS, Cloudflare with Google fallback). Resolved IPs are added to the graph linked to the domain; they are not enriched until you right-click one and choose "Enrich IP", and private answers are never enriched.
+
 Every card collapses to its header and drag-resizes via its bottom grip; both states are remembered between sessions.
 
 ### File Hash Analysis
-- Select a local file and compute its SHA-1 / SHA-256 (nothing leaves the browser)
+- Select a local file and compute its MD5 / SHA-1 / SHA-256 (nothing leaves the browser). MD5 is a bundled pure-JS implementation (`features/md5.js`, Web Crypto has no MD5) that hashes the file buffer in chunks without copying it; it is for lookups, not integrity
+- Files over 500 MB show a warning: hashing reads the whole file into memory
 - Copy the hashes straight into a ticket or the IOC input
 
 ### Transform Workbench

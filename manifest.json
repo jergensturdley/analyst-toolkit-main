@@ -26,7 +26,10 @@
     "https://urlhaus-api.abuse.ch/*",
     "https://mb-api.abuse.ch/*",
     "https://crt.sh/*",
-    "https://checkurl.phishtank.com/*"
+    "https://checkurl.phishtank.com/*",
+    "https://rdap.org/*",
+    "https://cloudflare-dns.com/*",
+    "https://dns.google/*"
   ],
 
   "background": {

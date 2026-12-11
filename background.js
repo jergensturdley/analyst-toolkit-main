@@ -56,7 +56,11 @@ const RATE_LIMITS = {
   // abuse.ch publishes no hard number; stay well under its fair-use guidance.
   malwarebazaar: { requests: 1000, window: 24 * 60 * 60 * 1000, backoff: 60 * 1000 },
   // crt.sh is a shared community service that throttles aggressively.
-  crtsh: { requests: 60, window: 60 * 60 * 1000, backoff: 5 * 60 * 1000 }
+  crtsh: { requests: 60, window: 60 * 60 * 1000, backoff: 5 * 60 * 1000 },
+  // rdap.org (Cloudflare) allows 10 requests per 10 s per client.
+  rdap: { requests: 10, window: 10 * 1000, backoff: 60 * 1000 },
+  // DoH (Cloudflare, Google fallback): 5 queries per domain.
+  dns: { requests: 1000, window: 60 * 60 * 1000, backoff: 60 * 1000 }
 };
 
 const MAX_RATE_LIMIT_PROVIDERS = 1000;
@@ -1499,6 +1503,272 @@ async function fetchCRTsh(domain) {
   }
 }
 
+// === f-enrich ===
+// RDAP registration data and DNS-over-HTTPS resolution for domains. Both are
+// keyless and wired into runDomainAgent. Each also keeps its own per-source
+// cache entry (agent2_<rdap|dns>_domain_<d>, same prune/caps as the agent
+// cache) so a domain whose aggregate is short-TTL (e.g. VirusTotal key
+// missing) does not re-query RDAP every 10 minutes.
+//
+// RDAP: one host permission (rdap.org). rdap.org answers 302 to the
+// authoritative registry RDAP server (rdap.verisign.com, rdap.nominet.uk,
+// pubapi.registry.google, ...). Those servers send
+// `Access-Control-Allow-Origin: *` (RFC 7480 section 5.6), so the redirected
+// request succeeds as a plain CORS fetch without a host permission per
+// registry. A registry that omits CORS surfaces as NETWORK_ERROR.
+const RDAP_BASE = 'https://rdap.org/domain/';
+const RDAP_MAX_LOOKUPS = 4;              // own name + up to 3 parent names
+const NEWLY_REGISTERED_DAYS = 30;
+const DNS_CACHE_TTL_MS = 60 * 60 * 1000; // DNS answers change; 1 hour
+const DOH_RESOLVERS = [
+  { host: 'cloudflare-dns.com', url: (name, type) => `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(name)}&type=${type}` },
+  { host: 'dns.google', url: (name, type) => `https://dns.google/resolve?name=${encodeURIComponent(name)}&type=${type}` }
+];
+const DOH_TYPES = { A: 1, AAAA: 28, MX: 15, NS: 2, TXT: 16 };
+
+function rdapVcardName(entity) {
+  const card = entity && Array.isArray(entity.vcardArray) ? entity.vcardArray[1] : null;
+  if (!Array.isArray(card)) return null;
+  for (const prop of card) {
+    if (Array.isArray(prop) && prop[0] === 'fn' && typeof prop[3] === 'string' && prop[3].trim()) return prop[3].trim();
+  }
+  return null;
+}
+
+// Pure: RDAP domain object -> normalized data. `now` injectable for tests.
+function parseRdapDomain(json, now = Date.now()) {
+  const events = Array.isArray(json && json.events) ? json.events : [];
+  const eventDate = (action) => {
+    const ev = events.find((e) => e && String(e.eventAction || '').toLowerCase() === action);
+    const t = ev ? Date.parse(ev.eventDate) : NaN;
+    return Number.isFinite(t) ? new Date(t).toISOString() : null;
+  };
+  const registered = eventDate('registration');
+  const entities = Array.isArray(json && json.entities) ? json.entities : [];
+  const registrarEntity = entities.find((e) => e && Array.isArray(e.roles) && e.roles.includes('registrar'));
+  const registrar = registrarEntity ? (rdapVcardName(registrarEntity) || registrarEntity.handle || null) : null;
+  const nameservers = (Array.isArray(json && json.nameservers) ? json.nameservers : [])
+    .map((ns) => String((ns && ns.ldhName) || '').toLowerCase().replace(/\.$/, ''))
+    .filter(Boolean);
+  const status = (Array.isArray(json && json.status) ? json.status : []).map(String);
+  let ageDays = null;
+  if (registered) ageDays = Math.max(0, Math.floor((now - Date.parse(registered)) / 86400000));
+  // Key order = display order (the source card shows the first six).
+  return {
+    registered,
+    ageDays,
+    newlyRegistered: ageDays !== null && ageDays < NEWLY_REGISTERED_DAYS,
+    registrar,
+    status,
+    nameservers,
+    expires: eventDate('expiration'),
+    lastChanged: eventDate('last changed')
+  };
+}
+
+// Parent names to try when a subdomain 404s: a.b.example.com -> b.example.com
+// -> example.com. Never goes below two labels.
+function rdapCandidates(domain) {
+  const labels = String(domain).split('.');
+  const out = [];
+  for (let i = 0; i <= labels.length - 2 && out.length < RDAP_MAX_LOOKUPS; i++) {
+    out.push(labels.slice(i).join('.'));
+  }
+  return out;
+}
+
+async function fetchRdap(domain) {
+  const apiUrl = `${RDAP_BASE}${encodeURIComponent(domain)}`;
+  const cached = await getCachedAgentResult('rdap', 'domain', domain);
+  if (cached) return cached;
+  const meta = () => ({ ttlSeconds: CACHE_TTL.domain / 1000, fetchedAt: Date.now() });
+  try {
+    for (const name of rdapCandidates(domain)) {
+      if (!(await rateLimiter.acquire('rdap'))) {
+        return rateLimitedSource('rdap', 'RDAP', { apiUrl });
+      }
+      const url = `${RDAP_BASE}${encodeURIComponent(name)}`;
+      let resp;
+      try {
+        resp = await fetchWithBackoff(url, {
+          headers: { Accept: 'application/rdap+json, application/json' },
+          credentials: 'omit',
+          redirect: 'follow'
+        });
+      } catch (err) {
+        if (err && err.status === 404) continue; // not registered under this name; try parent
+        throw err;
+      }
+      const json = await resp.json();
+      if (!json || typeof json !== 'object' || Array.isArray(json)) {
+        const e = new Error('RDAP response is not a domain object');
+        e.code = 'PARSE_ERROR';
+        throw e;
+      }
+      const data = parseRdapDomain(json);
+      if (name !== domain) data.queriedDomain = name;
+      const source = {
+        provider: 'rdap',
+        displayName: 'RDAP',
+        status: 'success',
+        cached: false,
+        data,
+        nodes: [],
+        edges: [],
+        apiUrl: url,
+        errorMessage: null,
+        errorCode: null,
+        metadata: meta()
+      };
+      await setCachedAgentResult('rdap', 'domain', domain, source);
+      return source;
+    }
+    const none = sourceError('rdap', 'RDAP', 'NO_DATA', { apiUrl, metadata: meta(), errorMessage: 'No RDAP record (TLD without RDAP or name not registered)' });
+    await setCachedAgentResult('rdap', 'domain', domain, none);
+    return none;
+  } catch (err) {
+    // Keyless: a 401/403 is the service refusing the client (bot filter,
+    // abuse block), not a bad API key.
+    if (err && (err.status === 401 || err.status === 403)) {
+      return sourceError('rdap', 'RDAP', 'UNKNOWN_ERROR', { apiUrl, errorMessage: `RDAP server refused the request (HTTP ${err.status})` });
+    }
+    return sourceError('rdap', 'RDAP', err, { apiUrl });
+  }
+}
+
+// DoH JSON TXT data comes quoted ("v=spf1 -all"), possibly as several
+// character-strings; dns.google sends it unquoted.
+function dohRecordValue(type, data) {
+  let v = String(data == null ? '' : data);
+  if (type === 'TXT' && v.startsWith('"')) {
+    const parts = [];
+    v.replace(/"((?:[^"\\]|\\.)*)"/g, (_, s) => { parts.push(s.replace(/\\(.)/g, '$1')); return ''; });
+    v = parts.join('');
+  } else if (type !== 'TXT') {
+    // Drop the FQDN root dot, but keep a null MX ("0 .", RFC 7505) intact.
+    v = v.replace(/([^\s.])\.$/, '$1');
+  }
+  return v;
+}
+
+// One DoH query, Cloudflare first then Google. Resolves
+// { records, resolver } or throws the last error. Status 3 (NXDOMAIN) is an
+// answer (no records); other non-zero rcodes count as a resolver failure.
+async function dohQuery(name, type, chargedFirst) {
+  let lastErr = null;
+  for (let i = 0; i < DOH_RESOLVERS.length; i++) {
+    const resolver = DOH_RESOLVERS[i];
+    if (!(i === 0 && chargedFirst) && !(await rateLimiter.acquire('dns'))) {
+      const e = new Error('DNS rate limit reached');
+      e.status = 429;
+      throw lastErr || e;
+    }
+    try {
+      const resp = await fetchWithBackoff(resolver.url(name, type), {
+        headers: { accept: 'application/dns-json' },
+        credentials: 'omit'
+      }, 2);
+      const json = await resp.json();
+      const rcode = Number(json && json.Status);
+      if (rcode !== 0 && rcode !== 3) {
+        const e = new Error(`DNS rcode ${rcode} from ${resolver.host}`);
+        e.status = 503;
+        throw e;
+      }
+      const answers = Array.isArray(json.Answer) ? json.Answer : [];
+      const records = answers
+        .filter((a) => a && Number(a.type) === DOH_TYPES[type])
+        .map((a) => dohRecordValue(type, a.data))
+        .filter(Boolean);
+      return { records: Array.from(new Set(records)), resolver: resolver.host, nxdomain: rcode === 3 };
+    } catch (err) {
+      if (err && err.name === 'SyntaxError') err.code = 'PARSE_ERROR';
+      lastErr = err;
+    }
+  }
+  throw lastErr;
+}
+
+async function fetchDnsResolution(domain) {
+  const apiUrl = DOH_RESOLVERS[0].url(domain, 'A');
+  const cached = await getCachedAgentResult('dns', 'domain', domain);
+  if (cached) return cached;
+  const types = Object.keys(DOH_TYPES);
+  try {
+    // One slot per query to the primary resolver; fallbacks charge their own.
+    if (!(await rateLimiter.acquire('dns', types.length))) {
+      return rateLimitedSource('dns', 'DNS', { apiUrl });
+    }
+    const settled = await Promise.allSettled(types.map((t) => dohQuery(domain, t, true)));
+    const data = { a: [], aaaa: [], mx: [], ns: [], txt: [], resolver: null, nxdomain: false };
+    const failures = [];
+    settled.forEach((r, i) => {
+      const key = types[i].toLowerCase();
+      if (r.status === 'fulfilled') {
+        data[key] = r.value.records;
+        data.resolver = data.resolver && data.resolver !== r.value.resolver ? 'mixed' : r.value.resolver;
+        if (r.value.nxdomain) data.nxdomain = true;
+      } else {
+        failures.push({ type: types[i], err: r.reason });
+      }
+    });
+    if (failures.length === types.length) throw failures[0].err;
+    if (failures.length) data.failedTypes = failures.map((f) => f.type);
+    const nodes = [];
+    const edges = [];
+    for (const ip of data.a.concat(data.aaaa)) {
+      if (!isValidIP(ip)) continue;
+      // Private answers (split-horizon, rebinding, sinkholes) are shown but
+      // flagged; runAgent refuses to enrich them (PRIVATE_IP).
+      const priv = isPrivateIP(ip);
+      nodes.push({ id: ip, label: ip, type: 'ip', properties: { source: 'dns', private: priv } });
+      edges.push({
+        id: `edge_${domain}_dns_${ip.replace(/[.:]/g, '_')}`,
+        from: domain,
+        to: ip,
+        label: 'resolves-to',
+        properties: { source: priv ? 'dns (private IP, not enriched)' : 'dns' }
+      });
+    }
+    const hasRecords = types.some((t) => data[t.toLowerCase()].length);
+    const source = {
+      provider: 'dns',
+      displayName: 'DNS',
+      status: hasRecords ? 'success' : 'no_data',
+      cached: false,
+      data,
+      nodes,
+      edges,
+      apiUrl,
+      errorMessage: failures.length ? `Lookup failed for ${data.failedTypes.join(', ')}` : null,
+      errorCode: null,
+      metadata: { ttlSeconds: DNS_CACHE_TTL_MS / 1000, fetchedAt: Date.now() }
+    };
+    if (!failures.length) await setCachedAgentResult('dns', 'domain', domain, source, DNS_CACHE_TTL_MS);
+    return source;
+  } catch (err) {
+    return sourceError('dns', 'DNS', err, { apiUrl });
+  }
+}
+
+// Adds RDAP age and current DNS facts to a domain summary (mutates + returns).
+function fenrichAugmentDomainSummary(summary, sources) {
+  const rdap = sources.find((s) => s && s.provider === 'rdap' && s.status === 'success');
+  const dns = sources.find((s) => s && s.provider === 'dns' && s.status === 'success');
+  if (rdap && rdap.data) {
+    summary.domainAgeDays = rdap.data.ageDays;
+    summary.registered = rdap.data.registered;
+    summary.newlyRegistered = rdap.data.newlyRegistered === true;
+    if (summary.newlyRegistered) summary.tags.push('newly-registered');
+  }
+  if (dns && dns.data) {
+    summary.currentIPs = (dns.data.a || []).length + (dns.data.aaaa || []).length;
+    if (summary.currentIPs > 0) summary.tags.push(`DNS:${summary.currentIPs}`);
+  }
+  return summary;
+}
+// === end f-enrich ===
+
 async function runHashAgent(hash, options = {}) {
   const [keys, providerPrefs] = await Promise.all([
     new Promise((resolve) => chrome.storage.local.get(['virustotalApiKey', 'abusechApiKey'], resolve)),
@@ -1552,7 +1822,9 @@ async function runDomainAgent(domain, options = {}) {
 
   const tasks = [
     isEnabled('virustotal') ? fetchVirusTotalDomain(domain, keys.virustotalApiKey) : Promise.resolve(null),
-    isEnabled('crtsh')      ? fetchCRTsh(domain)                                   : Promise.resolve(null)
+    isEnabled('crtsh')      ? fetchCRTsh(domain)                                   : Promise.resolve(null),
+    isEnabled('rdap')       ? fetchRdap(domain)                                    : Promise.resolve(null),
+    isEnabled('dns')        ? fetchDnsResolution(domain)                           : Promise.resolve(null)
   ];
 
   const settledResults = await Promise.allSettled(tasks);
@@ -1567,7 +1839,7 @@ async function runDomainAgent(domain, options = {}) {
     sources.flatMap((s) => (Array.isArray(s.edges) ? s.edges : []))
   );
 
-  const summary = buildDomainSummary(sources);
+  const summary = fenrichAugmentDomainSummary(buildDomainSummary(sources), sources);
 
   return {
     ioc: domain,
