@@ -101,6 +101,9 @@ async function main() {
 
   const kit = await loadPopupToolkit(ROOT);
   const { toolkit, document, storage, globals } = kit;
+  // freshInstance() rebinds document/element listeners in its context; keep
+  // those tests on their own harness so `kit` listeners stay intact.
+  const scratchKit = await loadPopupToolkit(ROOT);
 
   // ---------------------------------------------------------------- UI-1
   console.log('--- UI-1: init survives bad stored data ---');
@@ -155,7 +158,7 @@ async function main() {
     console.error = (...a) => logged.push(a.join(' '));
     let inst;
     try {
-      inst = await freshInstance(kit, {
+      inst = await freshInstance(scratchKit, {
         displaySnippets() { throw new Error('boom'); },
         checkPendingAnalysis() { this.__pendingRan = true; },
       });
@@ -172,22 +175,23 @@ async function main() {
   await test('UI-2 context-menu analysis sees the full TLD list', async () => {
     const fullTlds = toolkit.tlds; // harness seeds the real tlds.js
     assert.ok(fullTlds.size > 100);
-    const origSend = globals.chrome.runtime.sendMessage;
-    globals.chrome.runtime.sendMessage = async (msg) => (msg && msg.action === 'getPendingAnalysis'
+    const sg = scratchKit.globals;
+    const origSend = sg.chrome.runtime.sendMessage;
+    sg.chrome.runtime.sendMessage = async (msg) => (msg && msg.action === 'getPendingAnalysis'
       ? { text: 'evil.xyz login.top a.online b.club c.com d.shop' }
       : null);
     let inst;
     try {
-      inst = await freshInstance(kit, {
+      inst = await freshInstance(scratchKit, {
         // Stand-in for the dynamic import('./tlds.js'), which the vm cannot run.
         async loadTlds() { await sleep(5); this.tlds = fullTlds; },
       });
     } finally {
-      globals.chrome.runtime.sendMessage = origSend;
+      sg.chrome.runtime.sendMessage = origSend;
     }
     const values = JSON.stringify((inst.lastIOCs || []).map((i) => i.value).sort());
     assert.strictEqual(values, JSON.stringify(['a.online', 'b.club', 'c.com', 'd.shop', 'evil.xyz', 'login.top']));
-    document.getElementById('iocInput').value = '';
+    scratchKit.document.getElementById('iocInput').value = '';
   });
 
   // ---------------------------------------------------------------- UI-3 / UI-10
@@ -250,6 +254,200 @@ async function main() {
 
   toolkit._terminateRegexWorker();
   delete globals.Worker;
+
+  // ---------------------------------------------------------------- UI-4
+  console.log('\n--- UI-4: consent modal keyboard ---');
+
+  const consentEls = () => ({
+    modal: document.getElementById('consentModal'),
+    allow: document.getElementById('consentAllowBtn'),
+    deny: document.getElementById('consentDenyBtn'),
+    close: document.getElementById('consentCloseBtn'),
+  });
+  // Stub focus() so document.activeElement follows it like a browser.
+  for (const el of Object.values(consentEls())) {
+    el.focus = () => { document.activeElement = el; };
+  }
+  const consentKey = (key, extra = {}) => {
+    const ev = Object.assign({ key, prevented: false, stopped: false,
+      preventDefault() { this.prevented = true; }, stopPropagation() { this.stopped = true; } }, extra);
+    // The modal registers its keydown in the capture phase; the harness
+    // document keeps one listener per type, so it is the current one.
+    document._listeners.keydown(ev);
+    return ev;
+  };
+
+  await test('UI-4 Cancel has default focus and Enter on it denies', async () => {
+    const opener = { focused: 0, focus() { this.focused++; document.activeElement = this; } };
+    document.activeElement = opener;
+    const globalKeydown = document._listeners.keydown;
+    const p = toolkit._showConsentModal('askAi');
+    const { deny, modal } = consentEls();
+    assert.strictEqual(document.activeElement, deny, 'Cancel must get default focus');
+    const ev = consentKey('Enter');
+    assert.strictEqual(await p, false, 'Enter on Cancel must deny');
+    assert.ok(ev.stopped, 'Enter must not reach global handlers');
+    assert.strictEqual(modal.style.display, 'none');
+    assert.strictEqual(opener.focused, 1, 'focus must return to the opener');
+    document._listeners.keydown = globalKeydown;
+  });
+
+  await test('UI-4 Enter grants only when Allow is focused; Escape denies', async () => {
+    const globalKeydown = document._listeners.keydown;
+    const { allow } = consentEls();
+    let p = toolkit._showConsentModal('enrichment');
+    const capture = document._listeners.keydown;
+    allow.focus();
+    consentKey('Enter');
+    assert.strictEqual(await p, true, 'Enter on Allow grants');
+    document._listeners.keydown = globalKeydown;
+    p = toolkit._showConsentModal('enrichment');
+    consentKey('Escape');
+    assert.strictEqual(await p, false, 'Escape denies');
+    document._listeners.keydown = globalKeydown;
+    assert.ok(capture);
+  });
+
+  await test('UI-4 Tab is trapped inside the dialog', async () => {
+    const globalKeydown = document._listeners.keydown;
+    const { allow, deny, close } = consentEls();
+    const p = toolkit._showConsentModal('askAi');
+    const order = [];
+    for (let i = 0; i < 4; i++) { consentKey('Tab'); order.push(document.activeElement); }
+    assert.strictEqual(order[0], allow, 'Tab from Cancel goes to Allow');
+    assert.strictEqual(order[1], close, 'wraps to the close button');
+    assert.strictEqual(order[2], deny);
+    consentKey('Tab', { shiftKey: true });
+    assert.strictEqual(document.activeElement, deny, 'Shift+Tab goes back');
+    assert.ok(consentKey('Tab').prevented, 'Tab default must be prevented');
+    consentKey('Escape');
+    await p;
+    document._listeners.keydown = globalKeydown;
+  });
+
+  // ---------------------------------------------------------------- UI-5
+  console.log('\n--- UI-5: Escape only clears when nothing else claims it ---');
+  const keydown = document._listeners.keydown;
+
+  await test('UI-5 Escape already handled (defaultPrevented) does not clear', () => {
+    let cleared = 0;
+    const orig = toolkit.clearIOCs;
+    toolkit.clearIOCs = () => { cleared++; };
+    try { keydown({ key: 'Escape', defaultPrevented: true }); } finally { toolkit.clearIOCs = orig; }
+    assert.strictEqual(cleared, 0);
+  });
+
+  await test('UI-5 Escape closes an open dropdown / editor / graph menu first', () => {
+    let cleared = 0;
+    const orig = toolkit.clearIOCs;
+    toolkit.clearIOCs = () => { cleared++; };
+    try {
+      const dd = { classList: { _on: true, remove() { this._on = false; } } };
+      document.__setQuerySelectorAll('.dropdown.open', [dd]);
+      keydown({ key: 'Escape' });
+      document.__setQuerySelectorAll('.dropdown.open', []);
+      assert.strictEqual(dd.classList._on, false, 'dropdown must close');
+
+      const editor = document.getElementById('snippetEditor');
+      editor.style.display = 'block';
+      keydown({ key: 'Escape' });
+      assert.strictEqual(editor.style.display, 'none', 'snippet editor must close');
+
+      const menu = document.getElementById('graphNodeContextMenu');
+      let removed = false;
+      menu.parentElement = { removeChild() { removed = true; menu.parentElement = null; } };
+      keydown({ key: 'Escape' });
+      assert.ok(removed, 'graph context menu must close');
+    } finally {
+      toolkit.clearIOCs = orig;
+    }
+    assert.strictEqual(cleared, 0, 'nothing may be cleared while an overlay was open');
+  });
+
+  await test('UI-5 graph context menu claims its Escape', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'popup.js'), 'utf8');
+    const i = src.indexOf("this.iocGraph.on('oncontext'");
+    const body = src.slice(i, src.indexOf('detectIOCRelationships(iocs) {', i));
+    assert.ok(/e\.key === 'Escape'\)\s*\{[^}]*e\.stopPropagation\(\)/.test(body),
+      'menu keydown must stopPropagation on Escape');
+  });
+
+  await test('UI-5 unclaimed Escape clears and Undo restores input and results', () => {
+    toolkit.autoEnrich = false;
+    toolkit.enableGraph = false;
+    const input = document.getElementById('iocInput');
+    input.value = 'hxxp://evil[.]com/x 1.2.3.4';
+    toolkit.analyzeIOCs();
+    const before = toolkit.lastIOCs.length;
+    assert.ok(before >= 2);
+    keydown({ key: 'Escape' });
+    assert.strictEqual(input.value, '', 'input cleared');
+    assert.strictEqual(toolkit.lastIOCs, null, 'results cleared');
+    assert.ok(toolkit._undoToast, 'undo toast shown');
+    assert.ok(toolkit._undoTimer, 'undo toast must expire');
+    assert.strictEqual(toolkit._undoClear(), true);
+    assert.strictEqual(input.value, 'hxxp://evil[.]com/x 1.2.3.4', 'input restored');
+    assert.strictEqual(toolkit.lastIOCs.length, before, 'results restored');
+    assert.strictEqual(toolkit._undoToast, null, 'toast dismissed after undo');
+    toolkit.clearIOCs();
+    toolkit._dismissUndoClear();
+  });
+
+  // ---------------------------------------------------------------- UI-9
+  console.log('\n--- UI-9: Ctrl/Cmd+Enter ---');
+
+  await test('UI-9 Ctrl+Enter in another textarea does not analyze the IOC box', () => {
+    let analyzed = 0;
+    let transformed = 0;
+    const oa = toolkit.analyzeIOCs; const ot = toolkit.runTextTool;
+    toolkit.analyzeIOCs = () => { analyzed++; };
+    toolkit.runTextTool = () => { transformed++; };
+    try {
+      keydown({ key: 'Enter', ctrlKey: true, target: { id: 'regexTextInput', matches: () => true }, preventDefault() {} });
+      keydown({ key: 'Enter', ctrlKey: true, target: { id: 'askAiPromptTemplate', matches: () => true }, preventDefault() {} });
+      keydown({ key: 'Enter', ctrlKey: true, target: { id: '', matches: () => false }, preventDefault() {} });
+      assert.strictEqual(analyzed, 0, 'only the IOC input may trigger analysis');
+      keydown({ key: 'Enter', metaKey: true, target: { id: 'transformInput', matches: () => true }, preventDefault() {} });
+      assert.strictEqual(transformed, 1, 'Cmd+Enter runs the transform from its own textarea');
+      keydown({ key: 'Enter', metaKey: true, target: { id: 'iocInput', matches: () => true }, preventDefault() {} });
+      keydown({ key: 'Enter', ctrlKey: true, target: { id: 'iocInput', matches: () => true }, preventDefault() {} });
+      assert.strictEqual(analyzed, 2, 'Ctrl+Enter and Cmd+Enter analyze from the IOC input');
+    } finally {
+      toolkit.analyzeIOCs = oa; toolkit.runTextTool = ot;
+    }
+  });
+
+  // ---------------------------------------------------------------- UI-13
+  console.log('\n--- UI-13: tabs ---');
+
+  await test('UI-13 Alt+digit uses e.code (macOS Option yields other characters)', () => {
+    keydown({ altKey: true, key: '™', code: 'Digit2', target: { matches: () => false }, preventDefault() {} });
+    assert.strictEqual(toolkit.currentTab, 'tools', 'Option+2 (™) must open the tools tab');
+    keydown({ altKey: true, key: '¡', code: 'Digit1', target: { matches: () => false }, preventDefault() {} });
+    assert.strictEqual(toolkit.currentTab, 'ioc');
+  });
+
+  await test('UI-13 switchTab updates aria-selected and tabindex', () => {
+    const mk = (tab) => {
+      const el = { dataset: { tab }, _a: {}, classList: { toggle() {} },
+        setAttribute(k, v) { this._a[k] = String(v); }, focus() {} };
+      return el;
+    };
+    const tabs = ['ioc', 'tools', 'snippets', 'settings'].map(mk);
+    document.__setQuerySelectorAll('.tab-btn', tabs);
+    try {
+      toolkit.switchTab('snippets');
+      assert.strictEqual(tabs[2]._a['aria-selected'], 'true');
+      assert.strictEqual(tabs[2]._a.tabindex, '0');
+      assert.strictEqual(tabs[0]._a['aria-selected'], 'false');
+      assert.strictEqual(tabs[0]._a.tabindex, '-1');
+      toolkit._onTabKeydown({ key: 'ArrowRight', preventDefault() {} }, tabs[2]);
+      assert.strictEqual(toolkit.currentTab, 'settings', 'ArrowRight moves to the next tab');
+    } finally {
+      document.__setQuerySelectorAll('.tab-btn', []);
+      toolkit.switchTab('ioc');
+    }
+  });
 
   console.log('\nTest Summary:');
   console.log('  Passed:', passed);

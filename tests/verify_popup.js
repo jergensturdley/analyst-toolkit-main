@@ -580,6 +580,9 @@ async function main() {
     let cleared = 0;
     const originalClear = toolkit.clearIOCs;
     toolkit.clearIOCs = () => { cleared++; };
+    // An earlier test leaves the PDNS cache modal open; Escape would close
+    // that first (overlay precedence, audit UI-5).
+    document.getElementById('pdnsAsnCacheModal').style.display = 'none';
     try {
       keydown({ key: 'Escape' });
     } finally {

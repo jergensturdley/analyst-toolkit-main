@@ -1137,6 +1137,20 @@
       background: var(--danger-color);
       color: var(--text-white);
     }
+
+    .notification.info {
+      background: var(--bg-accent);
+      color: var(--text-primary);
+      border: 1px solid var(--border-primary);
+    }
+
+    .notification.undo-toast {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      top: auto;
+      bottom: 10px;
+    }
     
     @keyframes slideIn {
       from {
@@ -2272,19 +2286,19 @@
   </div>
 
   <div class="tab-nav" role="tablist">
-    <button class="tab-btn active" data-tab="ioc" role="tab" aria-selected="true" aria-controls="ioc-tab">
+    <button class="tab-btn active" data-tab="ioc" role="tab" aria-selected="true" tabindex="0" aria-controls="ioc-tab">
       <i class="fa-solid fa-search" aria-hidden="true"></i>
       IOC Analysis
     </button>
-    <button class="tab-btn" data-tab="tools" role="tab" aria-selected="false" aria-controls="tools-tab">
+    <button class="tab-btn" data-tab="tools" role="tab" aria-selected="false" tabindex="-1" aria-controls="tools-tab">
       <i class="fa-solid fa-screwdriver-wrench" aria-hidden="true"></i>
       Tools
     </button>
-    <button class="tab-btn" data-tab="snippets" role="tab" aria-selected="false" aria-controls="snippets-tab">
+    <button class="tab-btn" data-tab="snippets" role="tab" aria-selected="false" tabindex="-1" aria-controls="snippets-tab">
       <i class="fa-solid fa-code" aria-hidden="true"></i>
       Snippets
     </button>
-    <button class="tab-btn" data-tab="settings" role="tab" aria-selected="false" aria-controls="settings-tab">
+    <button class="tab-btn" data-tab="settings" role="tab" aria-selected="false" tabindex="-1" aria-controls="settings-tab">
       <i class="fa-solid fa-cog" aria-hidden="true"></i>
       Settings
     </button>

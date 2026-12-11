@@ -717,28 +717,50 @@ class SOCToolkit {
           '<p>You can disable specific providers in Settings &gt; Enrichment Providers.</p>'
         ].join('');
       }
+      // Focus returns to whatever opened the dialog (UI-4).
+      const previousFocus = document.activeElement;
+      const focusables = [close, deny, allow].filter(Boolean);
       const cleanup = (decision) => {
         try { modal.style.display = 'none'; } catch (e) {}
         try { allow.removeEventListener('click', allowHandler); } catch (e) {}
         try { deny.removeEventListener('click', denyHandler); } catch (e) {}
         try { close && close.removeEventListener('click', denyHandler); } catch (e) {}
         document.removeEventListener('keydown', keyHandler, true);
+        try { if (previousFocus && typeof previousFocus.focus === 'function') previousFocus.focus(); } catch (e) {}
         resolve(decision);
       };
       const allowHandler = () => cleanup(true);
       const denyHandler = () => cleanup(false);
       const keyHandler = (ev) => {
-        // stopPropagation so the global Escape handler (which clears IOC input)
-        // does not also fire when the user dismisses this modal with Escape.
-        if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); cleanup(false); }
-        else if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); cleanup(true); }
+        // Capture phase + stopPropagation: while the dialog is open no global
+        // shortcut (Escape-clear, Ctrl+Enter, Alt+digit) may act behind it.
+        if (ev.key === 'Escape') {
+          ev.preventDefault(); ev.stopPropagation(); cleanup(false);
+        } else if (ev.key === 'Enter' || ev.key === ' ') {
+          // Only the focused button acts. Enter on Cancel (or anywhere else)
+          // must never grant consent (UI-4).
+          ev.preventDefault(); ev.stopPropagation();
+          const active = document.activeElement;
+          if (active === allow) cleanup(true);
+          else if (active === deny || active === close) cleanup(false);
+        } else if (ev.key === 'Tab') {
+          // Focus trap: cycle through the dialog's own buttons.
+          ev.preventDefault(); ev.stopPropagation();
+          const i = focusables.indexOf(document.activeElement);
+          const n = focusables.length;
+          const next = ev.shiftKey ? (i <= 0 ? n - 1 : i - 1) : (i < 0 || i >= n - 1 ? 0 : i + 1);
+          try { focusables[next].focus(); } catch (e) {}
+        } else {
+          ev.stopPropagation();
+        }
       };
       allow.addEventListener('click', allowHandler);
       deny.addEventListener('click', denyHandler);
       if (close) close.addEventListener('click', denyHandler);
       document.addEventListener('keydown', keyHandler, true);
       modal.style.display = 'flex';
-      try { allow.focus(); } catch (e) {}
+      // Safer default: Cancel has focus, so a stray Enter declines.
+      try { deny.focus(); } catch (e) {}
     });
   }
 
@@ -774,6 +796,8 @@ class SOCToolkit {
         this.switchTab(btn.dataset.tab);
         if (btn.dataset.tab === 'settings') this._refreshConsentStatus();
       });
+      // Roving tabindex (UI-13): arrows move between tabs.
+      btn.addEventListener('keydown', (e) => this._onTabKeydown(e, btn));
     });
 
     // Privacy & Consent — reset prompts
@@ -886,8 +910,11 @@ class SOCToolkit {
 
     // Keyboard shortcuts
     document.addEventListener('keydown', (e) => {
-      if (e.ctrlKey && e.key === 'Enter') this.analyzeIOCs();
-      if (e.key === 'Escape') this.handleEscapeKey();
+      // Ctrl/Cmd+Enter acts on the focused field only (UI-9).
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') this._handleCtrlEnter(e);
+      // A modal, menu or editor that handled Escape marks it defaultPrevented
+      // (UI-5); only an unclaimed Escape reaches the clear / close path.
+      if (e.key === 'Escape' && !e.defaultPrevented) this.handleEscapeKey();
       // Show keyboard shortcuts with ?
       if (e.key === '?' && !e.target.matches?.('input, textarea')) {
         e.preventDefault();
@@ -895,10 +922,10 @@ class SOCToolkit {
       }
       // Quick navigation with numbers
       if (e.altKey && !e.target.matches?.('input, textarea')) {
-        if (e.key === '1') { e.preventDefault(); this.switchTab('ioc'); }
-        if (e.key === '2') { e.preventDefault(); this.switchTab('tools'); }
-        if (e.key === '3') { e.preventDefault(); this.switchTab('snippets'); }
-        if (e.key === '4') { e.preventDefault(); this.switchTab('settings'); }
+        // e.code, not e.key: on macOS Option+1 yields '¡' (UI-13).
+        const digit = this._altDigit(e);
+        const tab = { 1: 'ioc', 2: 'tools', 3: 'snippets', 4: 'settings' }[digit];
+        if (tab) { e.preventDefault(); this.switchTab(tab); }
       }
     });
 
@@ -1311,7 +1338,11 @@ class SOCToolkit {
 
   switchTab(tabName) {
     document.querySelectorAll('.tab-btn').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.tab === tabName);
+      const active = btn.dataset.tab === tabName;
+      btn.classList.toggle('active', active);
+      // Keep the ARIA tab state in step with the visual state (UI-13).
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      btn.setAttribute('tabindex', active ? '0' : '-1');
     });
 
     let targetId;
@@ -1602,22 +1633,15 @@ class SOCToolkit {
     }
   }
 
-  // Esc in the toolbar popup clears the analysis; in the floating window it
-  // closes the window unless a modal is open (the consent modal handles its
-  // own Esc through a capture listener).
+  // Esc closes the topmost open overlay (menu, dropdown, modal, editor)
+  // first (UI-5). Only an Esc nothing else claimed clears the analysis in the
+  // toolbar popup (with an Undo toast) or closes the floating window.
   handleEscapeKey() {
+    if (this._closeTopOverlay()) return;
     if (!this.floatMode) {
-      this.clearIOCs();
-      this.hideKeyboardShortcuts();
+      this._clearWithUndo();
       return;
     }
-    const shortcuts = document.getElementById('keyboardShortcutsModal');
-    if (shortcuts && shortcuts.style.display === 'flex') {
-      this.hideKeyboardShortcuts();
-      return;
-    }
-    const consent = document.getElementById('consentModal');
-    if (consent && consent.style.display === 'flex') return;
     this.closeWindow();
   }
 
@@ -3637,6 +3661,161 @@ class SOCToolkit {
     }
   }
 
+  // e.code based Alt+digit (UI-13); e.key fallback for synthetic events.
+  _altDigit(e) {
+    const m = /^(?:Digit|Numpad)([1-9])$/.exec((e && e.code) || '');
+    if (m) return m[1];
+    return e && /^[1-9]$/.test(e.key) ? e.key : null;
+  }
+
+  // WAI-ARIA tabs: Left/Right/Home/End move focus and selection.
+  _onTabKeydown(e, btn) {
+    const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
+    if (!keys.includes(e.key)) return;
+    const tabs = Array.from(document.querySelectorAll('.tab-btn'));
+    const i = tabs.indexOf(btn);
+    if (i < 0 || !tabs.length) return;
+    let next = i;
+    if (e.key === 'ArrowLeft') next = (i - 1 + tabs.length) % tabs.length;
+    else if (e.key === 'ArrowRight') next = (i + 1) % tabs.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = tabs.length - 1;
+    e.preventDefault();
+    this.switchTab(tabs[next].dataset.tab);
+    try { tabs[next].focus(); } catch (err) {}
+  }
+
+  // Ctrl/Cmd+Enter triggers the primary action of the focused field only
+  // (UI-9). Fields without a primary button do nothing.
+  _handleCtrlEnter(e) {
+    const id = e && e.target && e.target.id;
+    const actions = {
+      iocInput: () => this.analyzeIOCs(),
+      transformInput: () => this.runTextTool(),
+      cmdLineInput: () => this.runCommandLineTool(),
+      urlUnfurlInput: () => this.renderUrlUnfurl(),
+      snippetNameInput: () => this.saveSnippetFromEditor(),
+      snippetContentInput: () => this.saveSnippetFromEditor(),
+      osintNameInput: () => this.saveCustomOsintSource(),
+      osintUrlInput: () => this.saveCustomOsintSource()
+    };
+    const fn = id && actions[id];
+    if (!fn) return false;
+    if (typeof e.preventDefault === 'function') e.preventDefault();
+    fn();
+    return true;
+  }
+
+  // Close the topmost open overlay; true when Escape was consumed (UI-5).
+  _closeTopOverlay() {
+    const shown = (id, display) => {
+      const el = document.getElementById(id);
+      return el && el.style && el.style.display === display ? el : null;
+    };
+    // The consent dialog handles its own Escape (capture listener).
+    if (shown('consentModal', 'flex')) return true;
+    const menu = document.getElementById('graphNodeContextMenu');
+    if (menu && menu.parentElement) {
+      menu.parentElement.removeChild(menu);
+      return true;
+    }
+    const dropdowns = Array.from(document.querySelectorAll('.dropdown.open') || []);
+    if (dropdowns.length) {
+      dropdowns.forEach((d) => d.classList.remove('open'));
+      return true;
+    }
+    if (shown('keyboardShortcutsModal', 'flex')) { this.hideKeyboardShortcuts(); return true; }
+    const cache = shown('pdnsAsnCacheModal', 'flex');
+    if (cache) { cache.style.display = 'none'; return true; }
+    if (shown('snippetEditor', 'block')) { this.closeSnippetEditor(); return true; }
+    if (shown('osintEditor', 'block')) { this.closeOsintEditor(); return true; }
+    return false;
+  }
+
+  // Escape-clear with an ~8 s Undo toast that restores input and results.
+  _clearWithUndo() {
+    const input = document.getElementById('iocInput');
+    const snapshot = {
+      input: input ? input.value : '',
+      iocs: Array.isArray(this.lastIOCs) ? this.lastIOCs : null,
+      rawInput: this.lastIOCInput || ''
+    };
+    this.clearIOCs();
+    if (snapshot.input || (snapshot.iocs && snapshot.iocs.length)) this._showUndoClear(snapshot);
+  }
+
+  _showUndoClear(snapshot) {
+    this._dismissUndoClear();
+    this._undoSnapshot = snapshot;
+    const toast = document.createElement('div');
+    toast.className = 'notification info persistent undo-toast';
+    toast.setAttribute('role', 'status');
+    const label = document.createElement('span');
+    label.textContent = 'Analysis cleared. ';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn btn-small undo-clear-btn';
+    btn.textContent = 'Undo';
+    btn.addEventListener('click', () => this._undoClear());
+    toast.appendChild(label);
+    toast.appendChild(btn);
+    document.body.appendChild(toast);
+    this._undoToast = toast;
+    this._undoTimer = setTimeout(() => this._dismissUndoClear(), 8000);
+  }
+
+  _dismissUndoClear() {
+    clearTimeout(this._undoTimer);
+    this._undoTimer = null;
+    if (this._undoToast) {
+      try { this._undoToast.remove(); } catch (e) {}
+    }
+    this._undoToast = null;
+    this._undoSnapshot = null;
+  }
+
+  _undoClear() {
+    const snap = this._undoSnapshot;
+    this._dismissUndoClear();
+    if (!snap) return false;
+    const input = document.getElementById('iocInput');
+    if (input) input.value = snap.input;
+    this.lastIOCs = snap.iocs;
+    this.lastIOCInput = snap.rawInput;
+    if (snap.iocs && snap.iocs.length) this.displayIOCResults(snap.iocs);
+    this._persistAnalysis({ savedIOCInput: snap.input, lastAnalysisResults: snap.iocs || [] });
+    this.showNotification('Analysis restored', 'success');
+    return true;
+  }
+
+  // Persist the analyst's input / results; lastError checked (UI-6, UI-14).
+  _persistAnalysis(fields) {
+    this._storageSet(fields, 'Failed to save the analysis');
+  }
+
+  // chrome.storage.local.set with a lastError check (UI-14). Resolves true on
+  // success. Errors are logged and, when a message is given, shown.
+  _storageSet(payload, errorMessage) {
+    return new Promise((resolve) => {
+      try {
+        chrome.storage.local.set(payload, () => {
+          const err = chrome.runtime && chrome.runtime.lastError;
+          if (err) {
+            console.warn('storage.set failed:', err.message || err);
+            if (errorMessage) this.showNotification(`${errorMessage}: ${err.message || err}`, 'error');
+            resolve(false);
+            return;
+          }
+          resolve(true);
+        });
+      } catch (e) {
+        console.warn('storage.set threw:', e);
+        if (errorMessage) this.showNotification(errorMessage, 'error');
+        resolve(false);
+      }
+    });
+  }
+
   // === end popup ===
 
   // === IOC Graph Visualization ===
@@ -3962,7 +4141,11 @@ class SOCToolkit {
           if (e.key === 'ArrowDown') { e.preventDefault(); focusItem(focusedIndex + 1); }
           else if (e.key === 'ArrowUp') { e.preventDefault(); focusItem(focusedIndex - 1); }
           else if (e.key === 'Enter') { e.preventDefault(); itemsEls[focusedIndex].click(); }
-          else if (e.key === 'Escape') { this._removeGraphContextIfExists(); }
+          else if (e.key === 'Escape') {
+            // Claim the Escape so the global handler does not also clear the analysis (UI-5).
+            e.preventDefault(); e.stopPropagation();
+            this._removeGraphContextIfExists();
+          }
         };
         menu.addEventListener('keydown', keyHandler);
 
