@@ -11,7 +11,7 @@
 #
 # Refuses to run on a dirty tree (committed CSS / WIP would be packaged).
 # Excludes dev artifacts (.codegraph, .claude, .superpowers, tests, docs/superpowers,
-# CLAUDE.md, docs/PRIVACY.md, docs/STORE_LISTING.md, scripts, tools, etc).
+# CLAUDE.md, docs/PRIVACY.md, STORE_LISTING.md, scripts, tools, etc).
 
 set -euo pipefail
 
