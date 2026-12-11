@@ -238,7 +238,12 @@ class SOCToolkit {
     // Windows path / registry segments that legitimately contain spaces;
     // any other segment ends at whitespace (quote the path to keep spaces).
     const SPACED = 'Program Files \\(x86\\)|Program Files|Common Files|Windows NT|Windows Defender|Windows Mail|Windows Media Player|Windows PowerShell|Internet Explorer|Microsoft Office|Application Data|Local Settings|Documents and Settings|Start Menu|All Users|Default User|Image File Execution Options|Windows Error Reporting|Terminal Server Client|Group Policy|Application Support';
-    const WSEG = String.raw`(?:(?:${SPACED})(?![^\\/:*?"<>|\s])|[^\\/:*?"<>|\s]+)`;
+    // ';' ends an unquoted segment (cmd/PowerShell statement separator); a
+    // path opened by ' also ends at the next ' (WSEG_SQ), so the next quoted
+    // path in '<a>';'<b>' is not swallowed by the first match.
+    const WSEG = String.raw`(?:(?:${SPACED})(?![^\\/:*?"<>|\s;])|[^\\/:*?"<>|\s;]+)`;
+    const WSEG_SQ = String.raw`(?:(?:${SPACED})(?![^\\/:*?"'<>|\s;])|[^\\/:*?"'<>|\s;]+)`;
+    const WROOT = String.raw`(?:\b[A-Za-z]:\\|\\\\[\w$-][\w.$@-]*\\|%[A-Za-z_][\w()]*%\\)`;
     const RSEG = String.raw`(?:(?:${SPACED})(?![^\\\s"'<>|])|[^\\\s"'<>|]+)`;
     const RISKY_EXT = 'exe|dll|psm1|ps1|bat|cmd|vbs|vbe|jse|js|hta|lnk|scr|msi|iso|img|vhdx|vhd|docm|xlsm|pptm|one|jar|sh|elf|apk|dmg|pkg|app';
     const UNIX_ROOTS = 'tmp|var|etc|home|usr|opt|dev/shm|Library|Users|root|bin|sbin|lib|lib32|lib64|proc|private|Applications|System|srv|mnt|run|boot|Volumes|snap|media';
@@ -300,7 +305,7 @@ class SOCToolkit {
       labelledIntIp: /\b(?:ip|ip[_-]?addr(?:ess)?|addr(?:ess)?|host|src|dst|dest|source|destination|remote|client)["']?[ \t]*[:=][ \t]*["']?(0x[0-9a-f]{8}|\d{8,10})\b/gi,
       registry: new RegExp(String.raw`\b(?:HKLM|HKCU|HKCR|HKCC|HKU|HKEY_(?:LOCAL_MACHINE|CURRENT_USER|CLASSES_ROOT|USERS|CURRENT_CONFIG|PERFORMANCE_DATA)):?(?:\\${RSEG})+\\?`, 'gi'),
       namedPipe: /\\\\\.\\pipe\\[^\s"'<>|\\]+/gi,
-      winPath: new RegExp(String.raw`(?:\b[A-Za-z]:\\|\\\\[\w$-][\w.$@-]*\\|%[A-Za-z_][\w()]*%\\)(?:${WSEG}\\)*(?:${WSEG})?`, 'g'),
+      winPath: new RegExp(String.raw`(?:(?<=')${WROOT}(?:${WSEG_SQ}\\)*(?:${WSEG_SQ})?|${WROOT}(?:${WSEG}\\)*(?:${WSEG})?)`, 'g'),
       quotedPath: /(["'])((?:[A-Za-z]:\\|\\\\[\w$.-]|%[A-Za-z_][\w()]*%\\|(?:HKLM|HKCU|HKCR|HKCC|HKU|HKEY_[A-Z_]+):?\\|\/(?:Users|Library|home|opt|tmp|var|Applications|Volumes|private|usr|etc)\/)[^"'\r\n<>|]{1,259}?)\1/g,
       unixPath: new RegExp(String.raw`(?<![\w.~/\\:-])/(?:${UNIX_ROOTS})/[^\s"'<>|;&:\x60*?]+`, 'g'),
       filename: new RegExp(String.raw`(?<![\w.\\/%$@:-])\w[\w-]*(?:\.[\w-]+)*\.(?:${RISKY_EXT})(?![\w-]|\.[\w-])`, 'gi'),
@@ -1630,7 +1635,11 @@ class SOCToolkit {
       const categoryKey = String(ioc.category || 'unknown').toLowerCase();
       const osintLinks = this.generateOSINTLinks(ioc.value, ioc.category);
       const escapedValue = this.escapeHtml(ioc.value);
-      const enrichType = this.normalizeEnrichType(ioc.category);
+      // Providers only take web URLs (see groupEnrichableByType): no Enrich
+      // button for tcp://, ftp://, s3:// ... the background rejects them.
+      const enrichType = this.normalizeEnrichType(ioc.category) === 'url' && !/^https?:\/\//i.test(String(ioc.value || ''))
+        ? null
+        : this.normalizeEnrichType(ioc.category);
       const stored = this.enrichmentByIoc.get(ioc.value);
       const statusCell = stored
         ? this._renderRowStatusCellInner(stored)
@@ -1816,6 +1825,10 @@ class SOCToolkit {
   // Quick copy methods for specific IOC types
   copyIOCsByType(type) {
     const items = Array.from(document.querySelectorAll('.ioc-item')).filter(item => {
+      // Rows carry their category in data-type; matching on it covers every
+      // type label in the category (Litecoin, Monero, MITRE Tactic, ...).
+      const category = item.dataset && item.dataset.type;
+      if (category) return category === type.toLowerCase();
       const typeEl = item.querySelector('.ioc-type');
       if (!typeEl) return false;
       const itemType = typeEl.textContent.toLowerCase();
@@ -4702,7 +4715,9 @@ class SOCToolkit {
         const display = typeof v === 'object' ? JSON.stringify(v) : String(v);
         return `<span class="source-data-line"><b>${this.escapeHtml(k)}:</b> ${this.escapeHtml(display.slice(0, 120))}</span>`;
       }).join('');
-    const candidates = [res.apiUrl, data.reportUrl, data.resultUrl, data.result];
+    // background's normalizeUrlscanResult puts the human report page in
+    // data.scanLink; apiUrl is the JSON API endpoint, last resort only.
+    const candidates = [data.scanLink, data.reportUrl, data.resultUrl, data.result, res.apiUrl];
     const link = candidates.find((u) => typeof u === 'string' && u.startsWith('https://'));
     const linkHtml = link
       ? `<a class="source-link" href="${this.escapeHtml(link)}" target="_blank" rel="noopener noreferrer"><i class="fa-solid fa-arrow-up-right-from-square"></i> Scan result</a>`
@@ -4889,7 +4904,7 @@ class SOCToolkit {
           items.push({ id: 'open-vt', label: 'Open in VirusTotal' });
           items.push({ id: 'open-cyberchef', label: 'Open in CyberChef' });
         } else if (node.group === 'url') {
-          items.push({ id: 'url-agent-enrich', label: 'Enrich URL (Agents)' });
+          if (/^https?:\/\//i.test(this.getNodeValue(node))) items.push({ id: 'url-agent-enrich', label: 'Enrich URL (Agents)' });
           items.push({ id: 'open-vt', label: 'Open in VirusTotal' });
           items.push({ id: 'open-cyberchef', label: 'Open in CyberChef' });
         } else {
@@ -5067,10 +5082,20 @@ class SOCToolkit {
       else if (ioc.category === 'email') emailIOCs.push(ioc);
     }
 
+    // Exact host match (or a parent domain), never a substring: since EX-2
+    // keeps evil.com next to https://notevil.com/x, a substring test drew a
+    // false edge between them in the graph and the Obsidian export.
+    const hostMatches = (host, domain) => {
+      const h = String(host || '').toLowerCase();
+      const d = String(domain || '').toLowerCase();
+      return !!h && !!d && (h === d || h.endsWith('.' + d));
+    };
+
     // URL to domain relationships
     for (const url of urlIOCs) {
+      const parsed = this._parseUrl(String(url.value));
       for (const domain of domainIOCs) {
-        if (url.value.includes(domain.value)) {
+        if (parsed && hostMatches(parsed.host, domain.value)) {
           relationships.push({
             source: url.value,
             target: domain.value,
@@ -5082,8 +5107,9 @@ class SOCToolkit {
 
     // Email to domain relationships
     for (const email of emailIOCs) {
+      const emailHost = String(email.value).slice(String(email.value).lastIndexOf('@') + 1);
       for (const domain of domainIOCs) {
-        if (email.value.includes(domain.value)) {
+        if (hostMatches(emailHost, domain.value)) {
           relationships.push({
             source: email.value,
             target: domain.value,
@@ -5737,7 +5763,11 @@ class SOCToolkit {
     const out = document.getElementById('urlUnfurlResults');
     if (!inputEl || !out) return;
     // Refang first so defanged indicators still extract, matching the IOC input.
-    const urls = this.fangText(inputEl.value).match(this.patterns.url) || [];
+    // patterns.url is only a candidate; extractIOCs trims trailing
+    // punctuation, quotes and userinfo the same way the IOC tab does.
+    const urls = this.extractIOCs(this.fangText(inputEl.value))
+      .filter((ioc) => ioc.category === 'url')
+      .map((ioc) => ioc.value);
     const row = (label, value) => `<div class="settings-shortcut-row"><span>${this.escapeHtml(label)}</span><span>${this.escapeHtml(value)}</span></div>`;
     out.innerHTML = row('URLs found', String(urls.length)) +
       urls.map(u => row('', u)).join('');
@@ -5856,7 +5886,14 @@ class SOCToolkit {
       // at a window around the match, not just the matched text. Long
       // matches (a 100 KB blob) are clipped so the pivot stays cheap.
       const window = src.slice(Math.max(0, m.index - 80), m.index + Math.min(m[0].length, 400) + 80);
-      const hitIocs = this.extractIOCs(window).slice(0, 5);
+      // Network indicators are the pivot; paths/filenames only fill the
+      // remaining slots (sort is stable, so source order holds per rank).
+      const rank = { url: 0, ip: 1, domain: 2, network: 3, email: 4, onion: 5, hash: 6 };
+      const hitIocs = this.extractIOCs(window)
+        .map((ioc, i) => ({ ioc, i, r: rank[ioc.category] ?? 9 }))
+        .sort((a, b) => a.r - b.r || a.i - b.i)
+        .slice(0, 5)
+        .map((x) => x.ioc);
       matched.push({ ...rule, snippet: m[0].slice(0, 120), iocs: hitIocs });
     }
     return { text, findings, matched };

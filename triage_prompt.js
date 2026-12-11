@@ -19,8 +19,15 @@
   }
 
   // Categories whose values are live, clickable network indicators. Only
-  // these are defanged; hashes, CVEs and ATT&CK ids carry no risk.
-  const DEFANG_CATEGORIES = { ip: 1, domain: 1, url: 1, email: 1, hostname: 1 };
+  // these are defanged; hashes, CVEs, ATT&CK ids, paths and tokens carry no
+  // link risk (and a defanged JWT or key would no longer be the real value).
+  const DEFANG_CATEGORIES = { ip: 1, domain: 1, url: 1, email: 1, hostname: 1, host: 1, network: 1, onion: 1 };
+  // IOC category -> table section. Anything else (file paths, registry,
+  // cloud ids, tokens, ...) goes to "Other Indicators", never "Hostnames".
+  const TABLE_SECTION = {
+    ip: 'ip', network: 'network', domain: 'domain', onion: 'onion', url: 'url', hostname: 'hostname', host: 'hostname',
+    hash: 'hash', email: 'email', cve: 'cve', mitre: 'mitre', crypto: 'crypto', mac: 'mac'
+  };
   const CONTEXT_LIMIT = 2000;
 
   function defangValue(value) {
@@ -73,9 +80,11 @@
   function buildDefaultIocTable(grouped, display) {
     const show = typeof display === 'function' ? display : (v) => v;
     const labelMap = {
-      ip: 'IP Addresses', domain: 'Domains', url: 'URLs', hostname: 'Hostnames',
+      ip: 'IP Addresses', network: 'IP:Port and CIDR', domain: 'Domains', onion: 'Onion Services',
+      url: 'URLs', hostname: 'Hostnames',
       hash: 'File Hashes', email: 'Email Addresses', cve: 'CVEs',
-      mitre: 'MITRE Techniques', crypto: 'Crypto Addresses', mac: 'MAC Addresses'
+      mitre: 'MITRE Techniques', crypto: 'Crypto Addresses', mac: 'MAC Addresses',
+      other: 'Other Indicators'
     };
     const vtIp    = v => `[VirusTotal](https://www.virustotal.com/gui/ip-address/${encodeURIComponent(v)}) · [AbuseIPDB](https://www.abuseipdb.com/check/${encodeURIComponent(v)})`;
     const vtDom   = v => `[VirusTotal](https://www.virustotal.com/gui/domain/${encodeURIComponent(v)})`;
@@ -83,10 +92,15 @@
     const vtHash  = v => `[VirusTotal](https://www.virustotal.com/gui/file/${v})`;
     const noLinks = () => '—';
     const cveLinks    = v => `[NVD](https://nvd.nist.gov/vuln/detail/${v}) · [MITRE CVE](https://cve.mitre.org/cgi-bin/cvename.cgi?name=${v})`;
-    const mitreLinks  = v => `[ATT&CK](https://attack.mitre.org/techniques/${v.replace('.', '/')})`;
+    const mitreLinks  = (v) => {
+      const id = String(v).toUpperCase();
+      const kind = /^TA\d{4}$/.test(id) ? 'tactics' : /^S\d{4}$/.test(id) ? 'software' : /^G\d{4}$/.test(id) ? 'groups' : 'techniques';
+      return `[ATT&CK](https://attack.mitre.org/${kind}/${id.replace('.', '/')})`;
+    };
     const linkMap = {
       ip: vtIp, domain: vtDom, url: vtUrl, hostname: noLinks, hash: vtHash,
-      email: noLinks, cve: cveLinks, mitre: mitreLinks, crypto: noLinks, mac: noLinks
+      email: noLinks, cve: cveLinks, mitre: mitreLinks, crypto: noLinks, mac: noLinks,
+      network: noLinks, onion: noLinks, other: noLinks
     };
     const sections = [];
     for (const key of Object.keys(labelMap)) {
@@ -108,7 +122,7 @@
     const display = (v, category) => (opts.defang && DEFANG_CATEGORIES[category] ? defangValue(v) : String(v));
     const grouped = {};
     for (const i of iocs) {
-      const key = i.category in { ip:1, domain:1, url:1, hostname:1, hash:1, email:1, cve:1, mitre:1, crypto:1, mac:1 } ? i.category : 'hostname';
+      const key = TABLE_SECTION[i && i.category] || 'other';
       (grouped[key] = grouped[key] || []).push(i.value);
     }
     const table = buildDefaultIocTable(grouped, display);
