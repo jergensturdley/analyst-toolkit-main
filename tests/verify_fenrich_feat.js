@@ -408,7 +408,7 @@ function dohAnswers(name, type) {
   // --------------------------------------------------------------- popup
   await test('Popup: popup.html loads features/md5.js before triage_prompt.js', async () => {
     const html = fs.readFileSync(path.join(ROOT, 'popup.html'), 'utf8');
-    assert.ok(html.includes('<script src="features/md5.js"></script>\n  <script src="triage_prompt.js"></script>'));
+    assert.ok((html.indexOf('<script src="features/md5.js"></script>') > 0 && html.indexOf('<script src="features/md5.js"></script>') < html.indexOf('<script src="triage_prompt.js"></script>')));
     const { globals } = await loadPopupToolkit(ROOT);
     assert.strictEqual(require('vm').runInContext('typeof SocMD5', globals), 'object');
   });

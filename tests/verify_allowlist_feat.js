@@ -258,7 +258,9 @@ async function main() {
 
   await test('popup.html loads features/allowlist.js right before triage_prompt.js', () => {
     const html = fs.readFileSync(path.join(ROOT, 'popup.html'), 'utf8');
-    assert.ok(/<script src="features\/allowlist\.js"><\/script>\s*<script src="triage_prompt\.js"><\/script>/.test(html));
+    // Several feature modules share the slot before triage_prompt.js.
+    const a = html.indexOf('<script src="features/allowlist.js"></script>');
+    assert.ok(a > 0 && a < html.indexOf('<script src="triage_prompt.js"></script>'));
     assert.ok(typeof globals.SocAllowlist === 'object');
   });
 
@@ -366,10 +368,12 @@ async function main() {
       toolkit.copyIOCsByType('ip');
       toolkit.exportIOCs('csv');
       assert.deepStrictEqual(copied, ['45.77.12.9', '45.77.12.9']);
-      assert.ok(!/10\.0\.0\.1/.test(blobs[0]) && /45\.77\.12\.9/.test(blobs[0]), blobs[0]);
+      // CSV is defanged by default (f-export), so compare refanged text.
+      const fang = (s) => String(s).replace(/\[\.\]/g, '.');
+      assert.ok(!/10\.0\.0\.1/.test(fang(blobs[0])) && /45\.77\.12\.9/.test(fang(blobs[0])), blobs[0]);
       // Explicitly selected rows still export.
       toolkit.exportIOCs('csv', [a.row]);
-      assert.ok(/10\.0\.0\.1/.test(blobs[1]));
+      assert.ok(/10\.0\.0\.1/.test(fang(blobs[1])));
       await toolkit._allowlistSave({ includeKnownGood: true });
       copied.length = 0;
       toolkit.copyAllIOCs();

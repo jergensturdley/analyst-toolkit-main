@@ -167,7 +167,7 @@ async function integrationTests() {
   const html = fs.readFileSync(path.join(ROOT, 'popup.html'), 'utf8');
 
   await test('popup.html loads features/redaction.js right before triage_prompt.js; one marked block', () => {
-    assert.ok(html.includes('<script src="features/redaction.js"></script>\n  <script src="triage_prompt.js"></script>'));
+    assert.ok((html.indexOf('<script src="features/redaction.js"></script>') > 0 && html.indexOf('<script src="features/redaction.js"></script>') < html.indexOf('<script src="triage_prompt.js"></script>')));
     assert.strictEqual(html.split('<!-- f-redact -->').length, 2);
     assert.strictEqual(html.split('<!-- end f-redact -->').length, 2);
     const block = html.slice(html.indexOf('<!-- f-redact -->'), html.indexOf('<!-- end f-redact -->'));

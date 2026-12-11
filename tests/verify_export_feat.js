@@ -300,7 +300,7 @@ async function main() {
   const html = fs.readFileSync(path.join(ROOT, 'popup.html'), 'utf8');
 
   await test('popup.html loads the module before triage_prompt.js and lists the formats', () => {
-    assert.ok(html.includes('<script src="features/export_formats.js"></script>\n  <script src="triage_prompt.js"></script>'));
+    assert.ok((html.indexOf('<script src="features/export_formats.js"></script>') > 0 && html.indexOf('<script src="features/export_formats.js"></script>') < html.indexOf('<script src="triage_prompt.js"></script>')));
     const menu = html.slice(html.indexOf('<div id="exportMenu">'), html.indexOf('<span class="menu-group-label">Filter</span>'));
     assert.ok(menu.includes('data-export="stix"') && menu.includes('data-export="misp"'));
     for (const f of ['csv', 'md', 'json', 'stix', 'misp']) assert.ok(menu.includes(`data-defang-format="${f}"`), f);

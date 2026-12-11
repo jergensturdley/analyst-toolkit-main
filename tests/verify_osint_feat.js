@@ -179,7 +179,7 @@ async function main() {
 
   await test('popup.html loads the module before triage_prompt.js; marked blocks present', () => {
     const html = fs.readFileSync(path.join(ROOT, 'popup.html'), 'utf8');
-    assert.ok(html.includes('<script src="features/osint_templates.js"></script>\n  <script src="triage_prompt.js"></script>'));
+    assert.ok((html.indexOf('<script src="features/osint_templates.js"></script>') > 0 && html.indexOf('<script src="features/osint_templates.js"></script>') < html.indexOf('<script src="triage_prompt.js"></script>')));
     assert.ok(html.includes('id="osintTypesPicker"') && html.includes('id="osintAddRecommendedBtn"'));
     assert.strictEqual((html.match(/<!-- f-osint -->/g) || []).length, (html.match(/<!-- end f-osint -->/g) || []).length);
   });

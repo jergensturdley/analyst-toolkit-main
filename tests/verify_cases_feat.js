@@ -197,7 +197,7 @@ async function main() {
 
   await test('popup.html loads features/investigations.js before triage_prompt.js; SocCases global present', async () => {
     const html = require('fs').readFileSync(path.join(ROOT, 'popup.html'), 'utf8');
-    assert.ok(html.includes('<script src="features/investigations.js"></script>\n  <script src="triage_prompt.js"></script>'));
+    assert.ok((html.indexOf('<script src="features/investigations.js"></script>') > 0 && html.indexOf('<script src="features/investigations.js"></script>') < html.indexOf('<script src="triage_prompt.js"></script>')));
     const t = await loadPopupToolkit(ROOT);
     assert.ok(t.globals.SocCases && typeof t.globals.SocCases.createCase === 'function');
     assert.ok(Array.isArray(t.toolkit._cases));
