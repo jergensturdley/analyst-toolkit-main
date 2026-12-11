@@ -286,6 +286,10 @@ async function renderPromos(context) {
     await page.click('.tab-btn[data-tab="settings"]');
     await page.fill('#allowlistEntries', '# internal estate\n*.corp.example.com\n10.20.0.0/16');
     await page.click('#allowlistSaveBtn');
+    // The sample uses documentation-range IPs (RFC 5737) for the C2, which the
+    // built-in reserved-IP list would mark known-good. Turn that list off for
+    // shots 01-05 so the C2 reads as a threat; shot 06 turns it back on.
+    await page.uncheck('#allowlistBuiltinPrivateIps');
     await sleep(400);
     await page.click('.tab-btn[data-tab="ioc"]');
     await clearToasts(page);
@@ -479,6 +483,10 @@ async function renderPromos(context) {
     await shot(page, '04-ioc-graph.png');
 
     // ── 06 allowlist: known-good rows + Settings card (stacked) ──────────
+    await page.click('.tab-btn[data-tab="settings"]');
+    await page.check('#allowlistBuiltinPrivateIps');
+    await sleep(300);
+    await page.click('.tab-btn[data-tab="ioc"]');
     await page.uncheck('#autoEnrichToggle');
     await analyze(page, ALLOWLIST_INPUT);
     await clearToasts(page);
