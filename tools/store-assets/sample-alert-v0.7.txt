@@ -1,0 +1,17 @@
+[EDR] HIGH - Suspicious PowerShell download cradle (rule PS-ENC-017)
+Hostname: WS-FIN-042.corp.local (10.20.30.40)
+User: CONTOSO\j.doe
+Image: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe
+ParentImage: C:\Users\Public\Downloads\invoice_0412.pdf.exe
+Persistence: HKCU\Software\Microsoft\Windows\CurrentVersion\Run\OneDriveSync
+Dropped: C:\ProgramData\Updater\svch0st.exe
+SHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+C2: hxxps://update-check[.]example[.]net/api/v2/beacon (198.51.100.23:8443)
+Fallback C2: cdn-sync[.]example[.]org
+TLS JA3: 72a589da586844d7f0818ce684948eea
+Exfil target: s3://acme-backup-demo/stage/ via arn:aws:lambda:us-east-1:123456789012:function:stage-sync
+Access key seen in script: AKIAIOSFODNN7EXAMPLE
+Lateral movement: \\FS-01\ADMIN$\Temp\psexesvc.exe, scanning 10.20.30.0/24
+ATT&CK: T1059.001, T1547.001, T1105, T1021.002
+Phish sender: billing@invoices.example.org
+Related: CVE-2024-3400
