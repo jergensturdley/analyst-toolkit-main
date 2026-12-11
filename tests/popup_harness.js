@@ -162,6 +162,8 @@ async function loadPopupToolkit(root, opts = {}) {
   sandbox.FileReader = class {
     readAsText(file) { if (this.onload) this.onload({ target: { result: file && file.__text } }); }
   };
+  // Tests can add browser-specific globals (e.g. Firefox `browser`) first.
+  if (typeof opts.beforeRun === 'function') opts.beforeRun(sandbox);
   vm.createContext(sandbox);
 
   // Feature modules (features/*.js) are loaded by popup.html before popup.js;

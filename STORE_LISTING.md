@@ -340,17 +340,31 @@ https://github.com/visjs/vis-network) and Font Awesome Free CSS and webfonts
 (https://fontawesome.com).
 
 **Data collection declaration**
-(`browser_specific_settings.gecko.data_collection_permissions`): the build
-declares `{"required": ["none"]}`. Manual enrichment fits AMO's implicit
-consent rule (policy 6.2.2.2: one deliberate click, only the indicator acted
-on is sent). Auto-enrich sends indicators in the background after the in-app
-consent dialog, which Mozilla's built-in consent model treats as data
-collection. Decide before submitting:
+(`browser_specific_settings.gecko.data_collection_permissions`, added by the
+Firefox build):
 
-- keep `"none"` and disable auto-enrich in the Firefox build, or
-- declare `{"required": ["none"], "optional": ["websiteContent"]}` and call
-  `browser.permissions.request({ data_collection: ["websiteContent"] })` when
-  the user turns on auto-enrich.
+```
+{ "required": ["none"], "optional": ["websiteContent"] }
+```
+
+- Nothing is collected by default, so Firefox shows no data prompt at install.
+- Manual enrichment, OSINT links and right-click lookups send only the
+  indicator the user acted on, on a single deliberate click (implicit consent,
+  AMO policy 6.2.2.2).
+- Auto-enrich sends indicators without a per-indicator click, so it uses the
+  optional `websiteContent` permission. Turning on the auto-enrich toggle calls
+  `browser.permissions.request({ data_collection: ["websiteContent"] })` from
+  that click; declining leaves auto-enrich off. Each auto-enrich run re-checks
+  the grant, and revoking it in about:addons turns auto-enrich off
+  (`features/data_consent.js`).
+- Firefox 128 to 139 have no built-in data consent; there the in-app consent
+  dialog shown before the first enrichment is the consent experience.
+
+When AMO asks what the optional data is used for:
+
+```
+Website content: when the user turns on auto-enrich, indicators (IP addresses, domains, URLs, file hashes) extracted from text the user pasted or selected are sent to the enrichment services the user enabled in Settings, to show reputation verdicts. Nothing else from web pages is read or sent.
+```
 
 **Compatibility:** Firefox 128 or later, desktop. Android not tested.
 
@@ -385,4 +399,3 @@ collection. Decide before submitting:
 - [ ] Privacy practices fields pasted from section 3; data usage boxes match
 - [ ] Privacy policy URL resolves on `main` after the merge
 - [ ] Release notes mention the new host permissions and the Alt+Shift+S shortcut
-- [ ] AMO data collection declaration decided (section 7)

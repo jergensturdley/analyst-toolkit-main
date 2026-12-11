@@ -227,6 +227,16 @@ class SOCToolkit {
     // Synchronous steps: _initStep runs fn before its first await, so these
     // keep their original ordering relative to the pattern setup below.
     step('event listeners', () => this.setupEventListeners());
+    // Firefox built-in data consent (features/data_consent.js); false elsewhere.
+    this._dataConsentSupported = false;
+    step('data consent', async () => {
+      const dc = globalThis.SocDataConsent;
+      if (!dc) return;
+      this._dataConsentSupported = await dc.detect();
+      if (this._dataConsentSupported) {
+        dc.onRevoked(() => this._disableAutoEnrich('Auto-enrich turned off: the Firefox data permission was removed.'));
+      }
+    });
     step('system theme listener', () => this.setupSystemThemeListener());
     
     // Initialize patterns
@@ -673,7 +683,19 @@ class SOCToolkit {
     return groups;
   }
 
-  _autoEnrichResults(iocs) {
+  _disableAutoEnrich(message) {
+    this.autoEnrich = false;
+    const t = document.getElementById('autoEnrichToggle');
+    if (t) t.checked = false;
+    this.saveSettings();
+    if (message) this.showNotification(message, 'error');
+  }
+
+  async _autoEnrichResults(iocs) {
+    if (this._dataConsentSupported && globalThis.SocDataConsent && !(await globalThis.SocDataConsent.isGranted())) {
+      this._disableAutoEnrich('Auto-enrich is off: the Firefox data permission was not granted. Turn it on again to grant it.');
+      return;
+    }
     const groups = this.groupEnrichableByType(iocs);
     this._enrichmentRemainder = {};
     Object.entries(groups).forEach(([type, values]) => {
@@ -1027,6 +1049,16 @@ class SOCToolkit {
       autoEnrichToggle.addEventListener('change', (e) => {
         this.autoEnrich = e.target.checked;
         this.saveSettings();
+        // Firefox 140+: auto-enrich needs the optional "websiteContent" data
+        // permission. request() must run synchronously in this handler.
+        if (e.target.checked && this._dataConsentSupported && globalThis.SocDataConsent) {
+          const target = e.target;
+          globalThis.SocDataConsent.request().then((granted) => {
+            if (granted) return;
+            this._disableAutoEnrich('Auto-enrich needs Firefox permission to send indicators to enrichment services.');
+            target.checked = false;
+          });
+        }
       });
     }
 

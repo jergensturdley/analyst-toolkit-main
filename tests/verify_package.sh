@@ -43,6 +43,7 @@ REQUIRED=(
   features/export_formats.js
   features/redaction.js
   features/osint_templates.js
+  features/data_consent.js
   regex_worker.js
   tlds.js
   vis-network.js

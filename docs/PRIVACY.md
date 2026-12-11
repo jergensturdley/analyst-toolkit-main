@@ -44,7 +44,9 @@ Only in these cases, and only to the service named:
    - File hashes: VirusTotal*, MalwareBazaar*
 
    Providers marked * are only contacted when you have entered your own API
-   key; the key is sent to that provider only. Private, loopback, link-local
+   key; the key is sent to that provider only. In Firefox 140 and later,
+   auto-enrich also asks for Firefox's optional "website content" data
+   permission when you turn it on, and stops if you revoke it. Private, loopback, link-local
    and other non-public IP addresses are never sent. Indicators on your
    allowlist are not auto-enriched. Only the indicator is sent, never the
    surrounding text.

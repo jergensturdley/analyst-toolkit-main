@@ -87,6 +87,8 @@
 
 ## ⚡ Auto-Enrichment
 
+In Firefox 140+, turning auto-enrich on also asks for Firefox's optional "website content" data permission; declining keeps it off, and revoking it in about:addons switches it off.
+
 "Auto-enrich found IOCs" sits next to "Auto-analyze IOCs" and is off by default. When on, a finished analysis queues enrichment for the first 5 IOCs per type (IPs, domains, hashes, URLs). The Actions menu shows "Enrich remaining (N)" for anything held back.
 
 Each result row shows a verdict chip and risk score once enriched. Click the chip to expand per-provider facts, each with its own copy button; "Details" opens the full enrichment panel. The Links button toggles the OSINT link list per row.
