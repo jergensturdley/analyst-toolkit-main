@@ -12,7 +12,7 @@ service worker (`background.js`); the popup only renders results.
 | IP | ipinfo.io, AbuseIPDB, IPAddress.to, Scamalytics, VirusTotal | ipinfo (optional), AbuseIPDB, Scamalytics (username + key + node); IPAddress.to and VirusTotal-fallback paths keyless |
 | Hash | VirusTotal, MalwareBazaar | VirusTotal; MalwareBazaar needs the abuse.ch Auth-Key (`abusechApiKey`) |
 | URL | urlscan.io (search only), VirusTotal, URLhaus, PhishTank | urlscan, VirusTotal; URLhaus needs the abuse.ch Auth-Key; PhishTank keyless |
-| Domain | VirusTotal (resolutions + reputation), crt.sh (certificate SANs) | VirusTotal; crt.sh keyless |
+| Domain | VirusTotal (resolutions + reputation), crt.sh (certificate SANs), RDAP (registration/age), DNS (DoH current resolution) | VirusTotal; crt.sh, RDAP and DNS keyless |
 
 Keyless providers work with zero configuration. When a keyed provider has no
 key its fetch is skipped and the source reports `status: 'error'`,
@@ -26,6 +26,55 @@ one-time links. Enrichment only searches existing scans
 reads that scan's `/api/v1/result/<uuid>/` for verdicts. When nothing is
 found the source is `no_data` with `canSubmit: true`; the popup can then
 offer a button that sends `urlscanSubmit` (explicit user click only).
+
+### RDAP (domain registration)
+
+`fetchRdap` (background.js, `// === f-enrich ===` block) queries
+`https://rdap.org/domain/<domain>`. rdap.org is a bootstrap redirector: it
+answers `302` to the authoritative registry RDAP server (e.g.
+`rdap.verisign.com`, `rdap.publicinterestregistry.org`, `rdap.nominet.uk`,
+`pubapi.registry.google`). Those servers send `Access-Control-Allow-Origin: *`
+(RFC 7480 section 5.6), so the redirected request succeeds as an ordinary CORS
+fetch and only `https://rdap.org/*` needs a host permission. We chose this over
+shipping the IANA bootstrap (`data.iana.org/rdap/dns.json`) plus a fixed list
+of registry hosts: the bootstrap maps to hundreds of hosts, and listing the top
+registries would still leave the long tail unreachable while widening the
+permission prompt. A registry without CORS fails as `NETWORK_ERROR`.
+
+- Data: `registered`, `ageDays`, `newlyRegistered` (< 30 days), `registrar`,
+  `status`, `nameservers`, `expires`, `lastChanged`, and `queriedDomain` when a
+  parent name answered
+- Subdomains: registries 404 on `www.example.com`, so a 404 retries the parent
+  name (up to 4 names, never fewer than two labels); each try costs a slot
+- Nothing found: `no_data` / `NO_DATA`. A non-object body: `PARSE_ERROR`
+- Summary: `domainAgeDays`, `registered`, `newlyRegistered` and the tag
+  `newly-registered`. The verdict is not changed
+- Cache: its own entry `agent2_rdap_domain_<domain>` for 7 days (success and
+  `no_data`), so a short-TTL aggregate (e.g. VirusTotal key missing) does not
+  re-query RDAP
+
+### DNS (DNS-over-HTTPS)
+
+`fetchDnsResolution` resolves A, AAAA, MX, NS and TXT (one request each) via
+`https://cloudflare-dns.com/dns-query?name=<d>&type=<T>` with
+`accept: application/dns-json`. A failed query (network, HTTP error, or rcode
+other than NOERROR/NXDOMAIN) is retried per type against
+`https://dns.google/resolve?name=<d>&type=<T>`; `data.resolver` says which
+answered.
+
+- Data: `a`, `aaaa`, `mx`, `ns`, `txt` (TXT character-strings unquoted and
+  joined, trailing dots stripped, CNAME chain answers dropped), `resolver`,
+  `nxdomain`, `failedTypes` when some types failed
+- NXDOMAIN / no records: `no_data`. Every type failed: `error` with the
+  classified code. Some types failed: `success` with `errorMessage`
+- Graph: each A/AAAA answer is an `ip` node (id = the IP, so it merges with
+  VirusTotal passive DNS) with a `resolves-to` edge from the domain. IPs are
+  not enriched automatically; the user can right-click and "Enrich IP".
+  Private answers carry `properties.private: true` and `runAgent` refuses them
+  (`PRIVATE_IP`)
+- Summary: `currentIPs` and tag `DNS:<n>`
+- Cache: `agent2_dns_domain_<domain>` for 1 hour (only when every type
+  answered); the domain aggregate keeps its normal TTL
 
 ## Flow
 
@@ -155,6 +204,8 @@ Retries inside `fetchWithBackoff` are not charged separately.
 | scamalytics | 5,000 / 30 days | 1 min |
 | malwarebazaar | 1,000 / day | 1 min |
 | crtsh | 60 / hour | 5 min |
+| rdap | 10 / 10 s (rdap.org's published Cloudflare limit) | 1 min |
+| dns | 1,000 / hour (5 per domain, +1 per Google fallback) | 1 min |
 
 Transport-level resilience is `fetchWithBackoff` (background.js): every
 attempt has a 15 s deadline (`FETCH_TIMEOUT_MS`, 30 s for crt.sh) that
@@ -226,6 +277,5 @@ every other code has `status: 'error'`.
   explicit privacy warning, querying reveals the address)
 - Certificate agent: crt.sh CT-log expansion into domain nodes
 - Shodan / Censys port and service data (paid/keys)
-- WHOIS registration data (no reliable keyless API)
 - Export connectors: MISP, STIX/TAXII, SIEM formats
 - Per-provider TTL overrides in Settings
