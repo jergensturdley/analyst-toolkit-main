@@ -2906,6 +2906,11 @@
             <button class="btn btn-primary btn-small" id="addOsintBtn">
               <i class="fa-solid fa-plus" aria-hidden="true"></i> Add Source
             </button>
+            <!-- f-osint -->
+            <button class="btn btn-secondary btn-small" id="osintAddRecommendedBtn" title="Add a curated set of public lookup sources (skips ones you already have)">
+              <i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Add recommended
+            </button>
+            <!-- end f-osint -->
           </div>
           <div class="osint-sources-list" id="osintSourcesList">
             <div class="empty-state" style="padding:16px; text-align:center;">
@@ -2929,16 +2934,13 @@
       <div class="settings-section-body">
         <div class="settings-row-inline">
           <input id="osintNameInput" class="settings-input" aria-label="OSINT source name" placeholder="Source name (e.g. My Internal Tool)" style="flex:1;" />
-          <select id="osintTypesInput" class="settings-select" aria-label="IOC types this source applies to">
-            <option value="all">All IOCs</option>
-            <option value="ip">IPs Only</option>
-            <option value="domain">Domains Only</option>
-            <option value="url">URLs Only</option>
-            <option value="email">Emails Only</option>
-            <option value="hash">Hashes Only</option>
-          </select>
         </div>
         <input id="osintUrlInput" class="settings-input settings-input-mono" aria-label="OSINT URL template (https only, use {{IOC}})" placeholder="URL template — e.g. https://tool.company.com/search?q={{IOC}}" style="width:100%;" />
+        <!-- f-osint -->
+        <div class="settings-hint" style="margin-top:6px;">Placeholders: <code>{{IOC}}</code> <code>{{IOC_RAW}}</code> <code>{{IOC_B64}}</code> <code>{{IOC_DEFANGED}}</code> <code>{{IOC_LOWER}}</code> <code>{{TYPE}}</code> <code>{{DOMAIN}}</code> <code>{{IP}}</code> <code>{{FILENAME}}</code>. Only after the host.</div>
+        <div class="settings-label" id="osintTypesLabel" style="margin-top:8px;">Show for IOC types (none checked = all)</div>
+        <div id="osintTypesPicker" role="group" aria-labelledby="osintTypesLabel" style="display:flex; flex-wrap:wrap; gap:4px 12px; margin-top:4px;"></div>
+        <!-- end f-osint -->
       </div>
     </div>
 
@@ -3277,6 +3279,7 @@
   <script src="features/export_formats.js"></script>
   <script src="features/redaction.js"></script>
   <script src="features/investigations.js"></script>
+  <script src="features/osint_templates.js"></script>
   <script src="triage_prompt.js"></script>
   <script src="popup.js"></script>
 </body>

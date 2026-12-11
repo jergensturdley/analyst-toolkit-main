@@ -42,6 +42,7 @@ REQUIRED=(
   features/allowlist.js
   features/export_formats.js
   features/redaction.js
+  features/osint_templates.js
   regex_worker.js
   tlds.js
   vis-network.js

@@ -1223,6 +1223,7 @@ class SOCToolkit {
     el('addOsintBtn')?.addEventListener('click', () => this.addCustomOsintSource());
     el('osintSaveBtn')?.addEventListener('click', () => this.saveCustomOsintSource());
     el('osintCancelBtn')?.addEventListener('click', () => this.closeOsintEditor());
+    el('osintAddRecommendedBtn')?.addEventListener('click', () => this.addRecommendedOsintSources()); // f-osint
     el('enableGraphToggle')?.addEventListener('change', (e) => {
       this.enableGraph = e.target.checked;
       this.saveSettings();
@@ -3083,8 +3084,10 @@ class SOCToolkit {
     // Add custom OSINT sources
     for (const source of this.customOsintSources) {
       if (!source || source.disabled || !this._isSafeOsintUrl(source.url)) continue; // https only (UI-8)
-      if (source.types === 'all' || source.types === category) {
-        const customUrl = source.url.replace(/\{\{IOC\}\}/g, enc);
+      if (!SocOsintTpl.matchesType(source.types, category)) continue;
+      // Placeholders expanded first; the https check runs again on the result.
+      const customUrl = SocOsintTpl.buildUrl(source.url, value, category);
+      if (customUrl && this._isSafeOsintUrl(customUrl)) {
         links.push({ name: source.name, url: customUrl, custom: true });
       }
     }
@@ -4064,7 +4067,7 @@ class SOCToolkit {
             .map((src) => {
               const safe = this._isSafeOsintUrl(src.url);
               if (!safe) disabled++;
-              return Object.assign({}, src, { disabled: !safe });
+              return Object.assign(SocOsintTpl.migrateSource(src), { disabled: !safe });
             });
           if (disabled) {
             this.showNotification(`${disabled} custom OSINT source(s) disabled: only https:// URLs are allowed. Edit them in Settings.`, 'error');
@@ -4192,7 +4195,7 @@ class SOCToolkit {
         <div class="osint-source-header">
           <div class="osint-source-name">${this.escapeHtml(source.name)}</div>
           ${source.disabled ? '<div class="osint-source-type" style="color:var(--danger-color);" title="Only https:// URLs are allowed. Edit the source to re-enable it.">disabled: https only</div>' : ''}
-          <div class="osint-source-type">${this.escapeHtml(source.types)}</div>
+          <div class="osint-source-type">${this.escapeHtml(SocOsintTpl.typesLabel(source.types))}</div>
         </div>
         <div class="osint-source-url">${this.escapeHtml(source.url)}</div>
         <div class="osint-source-actions">
@@ -4289,18 +4292,16 @@ class SOCToolkit {
   showOsintEditor(source = null, editIndex = null) {
     const editor = document.getElementById('osintEditor');
     const nameInput = document.getElementById('osintNameInput');
-    const typesInput = document.getElementById('osintTypesInput');
     const urlInput = document.getElementById('osintUrlInput');
 
     if (source) {
       nameInput.value = source.name;
-      typesInput.value = source.types;
       urlInput.value = source.url;
     } else {
       nameInput.value = '';
-      typesInput.value = 'all';
       urlInput.value = '';
     }
+    this._osintRenderTypePicker(source ? source.types : 'all');
 
     editor.style.display = 'block';
     editor.dataset.editIndex = editIndex !== null ? editIndex : '';
@@ -4315,12 +4316,11 @@ class SOCToolkit {
 
   saveCustomOsintSource() {
     const nameInput = document.getElementById('osintNameInput');
-    const typesInput = document.getElementById('osintTypesInput');
     const urlInput = document.getElementById('osintUrlInput');
     const editor = document.getElementById('osintEditor');
 
     const name = nameInput.value.trim();
-    const types = typesInput.value;
+    const types = this._osintReadTypePicker();
     const url = urlInput.value.trim();
 
     if (!name || !url) {
@@ -4328,8 +4328,9 @@ class SOCToolkit {
       return;
     }
 
-    if (!url.includes('{{IOC}}')) {
-      this.showNotification('URL must contain {{IOC}} placeholder', 'error');
+    const tplCheck = SocOsintTpl.validateTemplate(url);
+    if (!tplCheck.ok) {
+      this.showNotification(tplCheck.error, 'error');
       return;
     }
 
@@ -5665,6 +5666,41 @@ class SOCToolkit {
     }
   }
   // === end f-cases ===
+
+  // === f-osint: custom OSINT placeholders, type picker, recommended pack ===
+
+  // Render the per-source IOC type checkboxes into #osintTypesPicker.
+  _osintRenderTypePicker(types) {
+    const box = document.getElementById('osintTypesPicker');
+    if (!box) return;
+    const selected = new Set(SocOsintTpl.typesList(types));
+    const all = selected.has('all');
+    box.innerHTML = SocOsintTpl.CATEGORIES.map((c) => `
+      <label class="settings-radio"><input type="checkbox" data-osint-type="${this.escapeHtml(c.value)}"${!all && selected.has(c.value) ? ' checked' : ''}> ${this.escapeHtml(c.label)}</label>`).join('');
+  }
+
+  // Checked categories, normalised for storage ('all' when none checked).
+  _osintReadTypePicker() {
+    const box = document.getElementById('osintTypesPicker');
+    const checked = box ? Array.from(box.querySelectorAll('input[data-osint-type]:checked')) : [];
+    return SocOsintTpl.normalizeTypes(checked.map((i) => i.dataset.osintType));
+  }
+
+  // Append the curated source pack, skipping names/URLs already configured.
+  addRecommendedOsintSources() {
+    const { list, added } = SocOsintTpl.mergeRecommended(this.customOsintSources);
+    if (!added) {
+      this.showNotification('All recommended sources are already added', 'info');
+      return 0;
+    }
+    this.customOsintSources = list;
+    this.saveCustomOsintSources();
+    this.displayCustomOsintSources();
+    this.showNotification(`Added ${added} recommended OSINT source(s)`, 'success');
+    return added;
+  }
+
+  // === end f-osint ===
 
   // === IOC Graph Visualization ===
   generateIOCGraph(iocs) {
