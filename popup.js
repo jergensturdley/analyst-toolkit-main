@@ -157,6 +157,10 @@ class SOCToolkit {
     this.currentTheme = 'arc'; // Default theme
     this.tlds = new Set();
     this.autoEnrich = false;
+    // Privacy (UI-6): persist pasted input/results across opens, and forget
+    // them after N hours (0 = keep until cleared).
+    this.rememberInput = true;
+    this.rememberInputHours = 24;
     this.graphCollapsed = false;
     this.linksExpanded = false;
     this.activeFilter = 'all';
@@ -802,6 +806,7 @@ class SOCToolkit {
 
     // Privacy & Consent — reset prompts
     document.getElementById('resetConsentBtn')?.addEventListener('click', () => this.resetConsent());
+    this._setupPrivacyControls();
 
     // IOC Analysis buttons
     const el = (id) => document.getElementById(id);
@@ -850,9 +855,9 @@ class SOCToolkit {
 
     if (iocInput) {
       iocInput.addEventListener('input', () => {
-        // Debounced save to storage
+        // Debounced save to storage (skipped when "Remember input" is off)
         this.debounce('saveIOCInput', () => {
-          chrome.storage.local.set({ savedIOCInput: iocInput.value });
+          this._persistAnalysis({ savedIOCInput: iocInput.value });
         }, 1000);
 
         // Auto-analysis (debounced)
@@ -1379,7 +1384,10 @@ class SOCToolkit {
 
   // IOC Analysis Functions
   analyzeIOCs() {
-    let input = document.getElementById('iocInput').value.trim();
+    // Keep what the analyst typed (often defanged) for persistence and the
+    // Ask AI context; only extraction works on the refanged copy (UI-6).
+    const originalInput = document.getElementById('iocInput').value;
+    let input = originalInput.trim();
     if (!input) {
       this.showNotification('Please enter text to analyze', 'error');
       return;
@@ -1393,22 +1401,16 @@ class SOCToolkit {
     this._osintLinksCache.clear();
     const iocs = this.extractIOCs(input);
     this.lastIOCs = iocs;
-    this.lastIOCInput = input;
+    this.lastIOCInput = originalInput.trim();
     this.displayIOCResults(iocs);
     this.offerCommandLineAnalysis();
     if (this.autoEnrich && iocs.length) {
       this._autoEnrichResults(iocs);
     }
 
-    // Persist last analysis results
-    try {
-      chrome.storage.local.set({ 
-        lastAnalysisResults: iocs,
-        savedIOCInput: input
-      });
-    } catch (e) {
-      console.error('Failed to persist analysis results:', e);
-    }
+    // Persist last analysis results (only when "Remember input" is on). The
+    // original input is stored, not the refanged copy (UI-6).
+    this._persistAnalysis({ lastAnalysisResults: iocs, savedIOCInput: originalInput });
   }
 
   displayIOCResults(iocs) {
@@ -2034,7 +2036,7 @@ class SOCToolkit {
   }
 
   async loadSettings() {
-    return new Promise((resolve) => {
+    await new Promise((resolve) => {
       try {
         chrome.storage.local.get(['socSettings', 'savedIOCInput', 'lastAnalysisResults', 'cyberchefUrl', 'virustotalApiKey', 'ipinfoApiKey', 'abuseipdbApiKey', 'urlscanApiKey', 'scamalyticsUsername', 'scamalyticsApiKey', 'scamalyticsNode'], (res) => {
           // A throw inside this callback would leave the promise pending
@@ -2108,20 +2110,15 @@ class SOCToolkit {
           const scamNodeSelect = document.getElementById('scamalyticsNode');
           if (scamNodeSelect) scamNodeSelect.value = res.scamalyticsNode === 'api12' ? 'api12' : 'api11';
 
-          // Restore saved IOC input
-          if (res.savedIOCInput) {
-            const iocInput = document.getElementById('iocInput');
-            if (iocInput) {
-              iocInput.value = res.savedIOCInput;
-            }
-          }
-
-          // Restore last analysis results if present
-          if (res.lastAnalysisResults && Array.isArray(res.lastAnalysisResults) && res.lastAnalysisResults.length > 0) {
-            this.lastIOCs = res.lastAnalysisResults;
-            this.lastIOCInput = res.savedIOCInput || '';
-            this.displayIOCResults(this.lastIOCs);
-          }
+          // Privacy settings (UI-6). Saved input / results are restored by
+          // _restoreSession once these are known.
+          this.rememberInput = s.rememberInput ?? true;
+          const hours = Number(s.rememberInputHours);
+          this.rememberInputHours = Number.isFinite(hours) && hours >= 0 ? hours : 24;
+          const rememberToggle = document.getElementById('rememberInputToggle');
+          if (rememberToggle) rememberToggle.checked = this.rememberInput;
+          const rememberHours = document.getElementById('rememberInputHours');
+          if (rememberHours) rememberHours.value = String(this.rememberInputHours);
 
           // Load bulk link preference
           const bulkPref = (res.socSettings && res.socSettings.bulkLinkPreference) || 'VirusTotal';
@@ -2145,6 +2142,7 @@ class SOCToolkit {
         resolve();
       }
     });
+    await this._restoreSession();
   }
 
   // Helper: infer category from IOC type label text
@@ -2213,7 +2211,9 @@ class SOCToolkit {
           navLayout: this.navLayout,
           osintLinksBackground: this.osintLinksBackground,
           actionOpensPanel: this.actionOpensPanel,
-          toolCards: this.toolCards
+          toolCards: this.toolCards,
+          rememberInput: this.rememberInput,
+          rememberInputHours: this.rememberInputHours
         });
         chrome.storage.local.set({ socSettings }, () => {
           if (chrome.runtime.lastError) {
@@ -2553,7 +2553,7 @@ class SOCToolkit {
     if (input) {
       input.value = '';
       // Clear saved IOC input and last results from storage
-      chrome.storage.local.remove(['savedIOCInput', 'lastAnalysisResults']);
+      this._removeStoredSession();
     }
 
     // Forget the case entirely: Ask AI and Enrich-remaining must never ship
@@ -2588,8 +2588,8 @@ class SOCToolkit {
       const input = document.getElementById('iocInput');
       if (input) {
         input.value = text || '';
-        // Save to storage for persistence
-        chrome.storage.local.set({ savedIOCInput: input.value });
+        // Save to storage for persistence (when "Remember input" is on)
+        this._persistAnalysis({ savedIOCInput: input.value });
         if (this.autoAnalyze && input.value.trim()) {
           this.analyzeIOCs();
         }
@@ -3789,8 +3789,90 @@ class SOCToolkit {
   }
 
   // Persist the analyst's input / results; lastError checked (UI-6, UI-14).
+  // A no-op when "Remember pasted input" is off. The timestamp drives the
+  // "forget after N hours" expiry.
   _persistAnalysis(fields) {
-    this._storageSet(fields, 'Failed to save the analysis');
+    if (!this.rememberInput) return Promise.resolve(false);
+    return this._storageSet(Object.assign({}, fields, { savedIOCInputAt: Date.now() }), 'Failed to save the analysis');
+  }
+
+  _removeStoredSession() {
+    return new Promise((resolve) => {
+      try {
+        chrome.storage.local.remove(['savedIOCInput', 'lastAnalysisResults', 'savedIOCInputAt'], () => {
+          const err = chrome.runtime && chrome.runtime.lastError;
+          if (err) console.warn('Failed to clear stored input:', err.message || err);
+          resolve(!err);
+        });
+      } catch (e) {
+        console.warn('Failed to clear stored input:', e);
+        resolve(false);
+      }
+    });
+  }
+
+  // True when saved input is older than the configured retention. Data
+  // without a timestamp predates the setting and is treated as expired.
+  _sessionExpired(savedAt) {
+    const hours = Number(this.rememberInputHours);
+    if (!(hours > 0)) return false;
+    if (typeof savedAt !== 'number') return true;
+    return Date.now() - savedAt > hours * 3600000;
+  }
+
+  // Restore the saved input and last results, honouring "Remember pasted
+  // input" and its expiry; stale or unwanted data is deleted instead.
+  _restoreSession() {
+    return new Promise((resolve) => {
+      try {
+        chrome.storage.local.get(['savedIOCInput', 'lastAnalysisResults', 'savedIOCInputAt'], (res) => {
+          try {
+            res = res || {};
+            const results = Array.isArray(res.lastAnalysisResults) ? res.lastAnalysisResults : [];
+            if (!res.savedIOCInput && !results.length) return;
+            if (!this.rememberInput || this._sessionExpired(res.savedIOCInputAt)) {
+              this._removeStoredSession();
+              return;
+            }
+            const iocInput = document.getElementById('iocInput');
+            if (iocInput && typeof res.savedIOCInput === 'string') iocInput.value = res.savedIOCInput;
+            if (results.length) {
+              this.lastIOCs = results;
+              this.lastIOCInput = typeof res.savedIOCInput === 'string' ? res.savedIOCInput : '';
+              this.displayIOCResults(this.lastIOCs);
+            }
+          } catch (e) {
+            console.error('Failed to restore the saved analysis:', e);
+          } finally {
+            resolve();
+          }
+        });
+      } catch (e) {
+        console.error('Failed to read the saved analysis:', e);
+        resolve();
+      }
+    });
+  }
+
+  // Settings > Privacy: remember-input toggle, retention, clear button.
+  _setupPrivacyControls() {
+    document.getElementById('rememberInputToggle')?.addEventListener('change', (e) => {
+      this.rememberInput = !!e.target.checked;
+      this.saveSettings();
+      if (!this.rememberInput) {
+        this._removeStoredSession();
+        this.showNotification('Pasted input will no longer be saved', 'success');
+      }
+    });
+    document.getElementById('rememberInputHours')?.addEventListener('change', (e) => {
+      const hours = Number(e.target.value);
+      this.rememberInputHours = Number.isFinite(hours) && hours >= 0 ? hours : 24;
+      this.saveSettings();
+    });
+    document.getElementById('clearStoredInputBtn')?.addEventListener('click', async () => {
+      const ok = await this._removeStoredSession();
+      this.showNotification(ok ? 'Stored input and results cleared' : 'Could not clear stored input', ok ? 'success' : 'error');
+    });
   }
 
   // chrome.storage.local.set with a lastError check (UI-14). Resolves true on

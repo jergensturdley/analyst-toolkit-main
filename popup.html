@@ -2970,6 +2970,29 @@
             <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> Reset consent prompts
           </button>
         </div>
+
+        <div class="settings-row-inline">
+          <label class="settings-label" style="min-width:auto;">
+            <input type="checkbox" id="rememberInputToggle" checked> Remember pasted input and results between opens
+          </label>
+        </div>
+        <div class="settings-row-inline">
+          <label class="settings-label" for="rememberInputHours" style="min-width:auto;">Forget saved input after</label>
+          <select id="rememberInputHours" class="settings-select">
+            <option value="1">1 hour</option>
+            <option value="8">8 hours</option>
+            <option value="24" selected>24 hours</option>
+            <option value="72">3 days</option>
+            <option value="168">7 days</option>
+            <option value="0">Never (until cleared)</option>
+          </select>
+        </div>
+        <p class="settings-hint">Saved input is kept unencrypted in this browser's extension storage. Turn it off on shared machines.</p>
+        <div class="settings-row-inline">
+          <button id="clearStoredInputBtn" type="button" class="btn btn-secondary btn-small" title="Delete the saved IOC input and last analysis results now.">
+            <i class="fa-solid fa-eraser" aria-hidden="true"></i> Clear stored input &amp; results
+          </button>
+        </div>
       </div>
     </div>
 

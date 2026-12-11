@@ -449,6 +449,90 @@ async function main() {
     }
   });
 
+  // ---------------------------------------------------------------- UI-6
+  console.log('\n--- UI-6: privacy of pasted input ---');
+  const getStored = (keys) => new Promise((resolve) => storage.get(keys, resolve));
+  const SESSION_KEYS = ['savedIOCInput', 'lastAnalysisResults', 'savedIOCInputAt'];
+
+  await test('UI-6 analysis stores what the analyst typed (defanged), not the refanged copy', async () => {
+    toolkit.rememberInput = true;
+    toolkit.enableGraph = false;
+    document.getElementById('iocInput').value = 'hxxps://evil[.]com/login';
+    toolkit.analyzeIOCs();
+    await sleep(5);
+    const st = await getStored(SESSION_KEYS);
+    assert.strictEqual(st.savedIOCInput, 'hxxps://evil[.]com/login');
+    assert.ok(st.lastAnalysisResults.some((i) => i.value === 'https://evil.com/login'), 'results still refanged');
+    assert.strictEqual(typeof st.savedIOCInputAt, 'number', 'timestamp drives expiry');
+    toolkit.clearIOCs();
+  });
+
+  await test('UI-6 "Remember pasted input" off: nothing is written, toggling off wipes', async () => {
+    storage.set({ savedIOCInput: 'old', lastAnalysisResults: [{ value: '1.1.1.1' }], savedIOCInputAt: Date.now() });
+    const toggle = document.getElementById('rememberInputToggle');
+    assert.ok(toggle._listeners.change, 'remember toggle not wired');
+    toggle._listeners.change({ target: { checked: false } });
+    await sleep(5);
+    assert.strictEqual(JSON.stringify(await getStored(SESSION_KEYS)), '{}', 'toggling off must delete saved input');
+    const input = document.getElementById('iocInput');
+    input.value = '8.8.8.8';
+    toolkit.analyzeIOCs();
+    input._listeners.input();
+    await sleep(1100); // debounced save window
+    assert.strictEqual(JSON.stringify(await getStored(SESSION_KEYS)), '{}', 'nothing may be stored while off');
+    const settings = (await getStored(['socSettings'])).socSettings;
+    assert.strictEqual(settings.rememberInput, false, 'setting persists');
+    toggle._listeners.change({ target: { checked: true } });
+    toolkit.clearIOCs();
+    storage.remove(['socSettings']);
+  });
+
+  await test('UI-6 saved input expires after the configured hours', async () => {
+    toolkit.rememberInput = true;
+    toolkit.rememberInputHours = 24;
+    const input = document.getElementById('iocInput');
+    storage.set({ savedIOCInput: 'stale 1.2.3.4', lastAnalysisResults: [{ type: 'IPv4', value: '1.2.3.4', category: 'ip' }], savedIOCInputAt: Date.now() - 25 * 3600000 });
+    input.value = '';
+    await toolkit._restoreSession();
+    assert.strictEqual(input.value, '', 'expired input must not be restored');
+    assert.strictEqual(JSON.stringify(await getStored(SESSION_KEYS)), '{}', 'expired input must be deleted');
+
+    storage.set({ savedIOCInput: 'fresh 5.6.7.8', savedIOCInputAt: Date.now() - 3600000 });
+    await toolkit._restoreSession();
+    assert.strictEqual(input.value, 'fresh 5.6.7.8', 'fresh input restores');
+
+    storage.set({ savedIOCInput: 'legacy', savedIOCInputAt: undefined });
+    storage.remove(['savedIOCInputAt']);
+    input.value = '';
+    await toolkit._restoreSession();
+    assert.strictEqual(input.value, '', 'unstamped legacy input predates the setting and is dropped');
+    toolkit.clearIOCs();
+  });
+
+  await test('UI-6 Clear stored data button deletes input and results', async () => {
+    storage.set({ savedIOCInput: 'x', lastAnalysisResults: [{ value: 'y' }], savedIOCInputAt: Date.now() });
+    const btn = document.getElementById('clearStoredInputBtn');
+    assert.ok(btn._listeners.click, 'clear button not wired');
+    const notes = await withNotes(toolkit, () => btn._listeners.click());
+    assert.strictEqual(JSON.stringify(await getStored(SESSION_KEYS)), '{}');
+    assert.ok(/cleared/i.test(notes.join(' ')), notes.join(' | '));
+    const html = fs.readFileSync(path.join(ROOT, 'popup.html'), 'utf8');
+    for (const id of ['rememberInputToggle', 'rememberInputHours', 'clearStoredInputBtn']) {
+      assert.ok(html.includes(`id="${id}"`), id + ' missing from popup.html');
+    }
+  });
+
+  await test('UI-6 / UI-14 storage write errors surface via lastError', async () => {
+    const local = globals.chrome.storage.local;
+    const origSet = local.set;
+    local.set = (obj, cb) => { globals.chrome.runtime.lastError = { message: 'QUOTA_BYTES quota exceeded' }; cb && cb(); globals.chrome.runtime.lastError = null; };
+    let ok;
+    const notes = await withNotes(toolkit, async () => { ok = await toolkit._persistAnalysis({ savedIOCInput: 'x' }); });
+    local.set = origSet;
+    assert.strictEqual(ok, false);
+    assert.ok(/quota/i.test(notes.join(' ')), 'quota error must be shown: ' + notes.join(' | '));
+  });
+
   console.log('\nTest Summary:');
   console.log('  Passed:', passed);
   console.log('  Failed:', failed);
