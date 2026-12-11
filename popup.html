@@ -3046,6 +3046,95 @@
       </div>
     </div>
 
+    <!-- f-redact -->
+    <div class="settings-section" id="askAiRedactionSection">
+      <div class="settings-section-header">
+        <i class="fa-solid fa-user-secret" aria-hidden="true"></i> Ask AI redaction
+      </div>
+      <div class="settings-section-body">
+        <p class="settings-hint">Ask AI always shows a preview of the exact prompt before copying it. These are the default redaction toggles for that preview. Placeholders (USER_1, HOST_1, IP_1, EMAIL_1, SECRET_1) replace the values; the mapping stays in this popup and is never copied.</p>
+        <div class="settings-row-inline">
+          <label class="settings-label" style="min-width:auto;">
+            <input type="checkbox" id="askAiRedactDefault_secrets" checked> Secrets (keys, tokens, passwords)
+          </label>
+        </div>
+        <div class="settings-row-inline">
+          <label class="settings-label" style="min-width:auto;">
+            <input type="checkbox" id="askAiRedactDefault_usernames" checked> Usernames
+          </label>
+        </div>
+        <div class="settings-row-inline">
+          <label class="settings-label" style="min-width:auto;">
+            <input type="checkbox" id="askAiRedactDefault_internalIps" checked> Internal IPs (private ranges)
+          </label>
+        </div>
+        <div class="settings-row-inline">
+          <label class="settings-label" style="min-width:auto;">
+            <input type="checkbox" id="askAiRedactDefault_internalHosts" checked> Internal hostnames (.local, .corp, NetBIOS)
+          </label>
+        </div>
+        <div class="settings-row-inline">
+          <label class="settings-label" style="min-width:auto;">
+            <input type="checkbox" id="askAiRedactDefault_emails"> Email addresses
+          </label>
+        </div>
+      </div>
+    </div>
+
+    <div id="askAiPreviewModal" role="dialog" aria-modal="true" aria-labelledby="askAiPreviewTitle" style="display:none; position:fixed; top:0; left:0; right:0; bottom:0; background:rgba(0,0,0,0.8); z-index:10000; justify-content:center; align-items:center;">
+      <div style="background:var(--bg-secondary); border:2px solid var(--border-primary); border-radius:12px; padding:16px; max-width:560px; width:94%; max-height:90vh; overflow-y:auto;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; border-bottom:1px solid var(--border-primary); padding-bottom:8px;">
+          <h3 id="askAiPreviewTitle" style="margin:0; color:var(--text-primary); font-size:14px;">Review the Ask AI prompt</h3>
+          <button id="askAiPreviewCloseBtn" type="button" class="btn btn-small" style="background:transparent; border:none; color:var(--text-secondary); font-size:18px; cursor:pointer;" aria-label="Cancel Ask AI">&times;</button>
+        </div>
+        <div style="color:var(--text-secondary); font-size:12px;">
+        <div class="settings-row-inline">
+          <label class="settings-label" style="min-width:auto;">
+            <input type="checkbox" id="askAiRedact_secrets" checked> Secrets (keys, tokens, passwords) <span id="askAiRedact_secretsCount" class="settings-hint"></span>
+          </label>
+        </div>
+        <div class="settings-row-inline">
+          <label class="settings-label" style="min-width:auto;">
+            <input type="checkbox" id="askAiRedact_usernames" checked> Usernames <span id="askAiRedact_usernamesCount" class="settings-hint"></span>
+          </label>
+        </div>
+        <div class="settings-row-inline">
+          <label class="settings-label" style="min-width:auto;">
+            <input type="checkbox" id="askAiRedact_internalIps" checked> Internal IPs (private ranges) <span id="askAiRedact_internalIpsCount" class="settings-hint"></span>
+          </label>
+        </div>
+        <div class="settings-row-inline">
+          <label class="settings-label" style="min-width:auto;">
+            <input type="checkbox" id="askAiRedact_internalHosts" checked> Internal hostnames (.local, .corp, NetBIOS) <span id="askAiRedact_internalHostsCount" class="settings-hint"></span>
+          </label>
+        </div>
+        <div class="settings-row-inline">
+          <label class="settings-label" style="min-width:auto;">
+            <input type="checkbox" id="askAiRedact_emails"> Email addresses <span id="askAiRedact_emailsCount" class="settings-hint"></span>
+          </label>
+        </div>
+        </div>
+        <div id="askAiRedactSecretWarning" role="alert" style="display:none; margin:8px 0; padding:8px; border:1px solid var(--danger-color); border-radius:6px; color:var(--text-primary); font-size:12px;">
+          <div id="askAiRedactSecretWarningText"></div>
+          <label class="settings-label" style="min-width:auto; margin-top:6px;">
+            <input type="checkbox" id="askAiRedactSecretAck"> Send these secrets unredacted
+          </label>
+        </div>
+        <div id="askAiPreviewSummary" class="settings-hint" style="margin:6px 0;"></div>
+        <textarea id="askAiPreviewText" class="ioc-input" readonly aria-label="Prompt preview" style="min-height:180px; font-size:11px; font-family:monospace;"></textarea>
+        <details id="askAiRedactMappingDetails" style="margin-top:8px; color:var(--text-secondary); font-size:12px;">
+          <summary>Placeholder mapping (stays local, not in the prompt)</summary>
+          <div id="askAiRedactMapping" style="max-height:140px; overflow:auto; margin-top:6px;"></div>
+        </details>
+        <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:12px;">
+          <button id="askAiPreviewCancelBtn" type="button" class="btn btn-secondary btn-small">Cancel</button>
+          <button id="askAiPreviewCopyBtn" type="button" class="btn btn-secondary btn-small"><i class="fa-solid fa-copy" aria-hidden="true"></i> Copy</button>
+          <button id="askAiPreviewCopyOpenBtn" type="button" class="btn btn-primary btn-small"><i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i> Copy &amp; open</button>
+        </div>
+      </div>
+    </div>
+    <!-- end f-redact -->
+
   </div>
 
   <!-- PDNS / ASN Cache Modal -->
@@ -3070,6 +3159,7 @@
   
   <div id="floatResizeGrip" class="resize-grip" aria-hidden="true" title="Drag to resize"></div>
 
+  <script src="features/redaction.js"></script>
   <script src="triage_prompt.js"></script>
   <script src="popup.js"></script>
 </body>
