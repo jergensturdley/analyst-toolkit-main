@@ -1492,11 +1492,11 @@ class SOCToolkit {
       if (!e.target.open) return;
       const container = document.getElementById('rateLimitStatusContainer');
       if (!container) return;
-      container.innerHTML = '<div style="color:var(--text-secondary);font-size:11px;">Loading...</div>';
+      container.innerHTML = '<div class="settings-hint">Loading…</div>';
       chrome.runtime.sendMessage({ action: 'getRateLimitStatus' }, (res) => {
         void chrome.runtime.lastError;
         if (!res?.status) {
-          container.innerHTML = '<div style="color:var(--danger-color);font-size:11px;">Failed to load rate limit data.</div>';
+          container.innerHTML = '<div class="settings-hint error">Failed to load rate limit data.</div>';
           return;
         }
         // Every value is escaped / coerced to a number before it reaches
@@ -1516,7 +1516,7 @@ class SOCToolkit {
   <span class="rate-limit-reset">${this.escapeHtml(resetStr)}</span>
 </div>`;
         }).join('');
-        container.innerHTML = rows || '<div style="color:var(--text-secondary);font-size:11px;">No data.</div>';
+        container.innerHTML = rows || '<div class="settings-hint">No data.</div>';
       });
     });
 
@@ -4223,10 +4223,10 @@ class SOCToolkit {
 
     if (this.customOsintSources.length === 0) {
       container.innerHTML = `
-        <div class="empty-state" style="padding: 20px; text-align: center;">
+        <div class="empty-state">
           <i class="fa-solid fa-globe"></i>
           <div>No custom OSINT sources configured</div>
-          <div style="font-size: 11px; margin-top: 4px;">Add your first source to get started</div>
+          <div class="empty-state-sub">Add your first source to get started</div>
         </div>
       `;
       return;
@@ -4236,7 +4236,7 @@ class SOCToolkit {
       <div class="osint-source-item" draggable="true" data-osint-index="${index}">
         <div class="osint-source-header">
           <div class="osint-source-name">${this.escapeHtml(source.name)}</div>
-          ${source.disabled ? '<div class="osint-source-type" style="color:var(--danger-color);" title="Only https:// URLs are allowed. Edit the source to re-enable it.">disabled: https only</div>' : ''}
+          ${source.disabled ? '<div class="osint-source-type is-disabled" title="Only https:// URLs are allowed. Edit the source to re-enable it.">disabled: https only</div>' : ''}
           <div class="osint-source-type">${this.escapeHtml(SocOsintTpl.typesLabel(source.types))}</div>
         </div>
         <div class="osint-source-url">${this.escapeHtml(source.url)}</div>
@@ -4767,7 +4767,7 @@ class SOCToolkit {
   }
 
   _renderUrlscanSubmitResult(res) {
-    const err = (msg) => `<div style="color:var(--danger-color);font-size:11px;">${this.escapeHtml(msg)}</div>`;
+    const err = (msg) => `<div class="settings-hint error">${this.escapeHtml(msg)}</div>`;
     if (!res || typeof res !== 'object') return err('No response from the background worker.');
     if (res.status === 'error') {
       return err([res.errorMessage, res.errorCode && `code: ${res.errorCode}`].filter(Boolean).join(' | ') || 'urlscan submission failed');
@@ -4787,7 +4787,7 @@ class SOCToolkit {
     const linkHtml = link
       ? `<a class="source-link" href="${this.escapeHtml(link)}" target="_blank" rel="noopener noreferrer"><i class="fa-solid fa-arrow-up-right-from-square"></i> Scan result</a>`
       : '';
-    return `<div class="source-data">${lines || '<span style="color:var(--text-secondary);">Submitted</span>'}</div>${linkHtml}`;
+    return `<div class="source-data">${lines || '<span class="settings-hint">Submitted</span>'}</div>${linkHtml}`;
   }
 
   // === end popup ===
@@ -5249,7 +5249,7 @@ class SOCToolkit {
       const map = el('askAiRedactMapping');
       if (map) {
         map.innerHTML = r.mapping.length
-          ? '<table style="width:100%; border-collapse:collapse;"><thead><tr><th style="text-align:left;">Placeholder</th><th style="text-align:left;">Original</th></tr></thead><tbody>' +
+          ? '<table class="mapping-table"><thead><tr><th>Placeholder</th><th>Original</th></tr></thead><tbody>' +
             r.mapping.map((m) => `<tr><td><code>${this.escapeHtml(m.placeholder)}</code></td><td><code>${this.escapeHtml(m.original)}</code></td></tr>`).join('') +
             '</tbody></table>'
           : '<span>No placeholders.</span>';
@@ -5687,16 +5687,16 @@ class SOCToolkit {
           const tags = c.tags.length ? ` · ${c.tags.map((t) => this.escapeHtml(t)).join(', ')}` : '';
           const active = c.id === this._activeCaseId ? ' <b>(open)</b>' : '';
           const timeline = this._caseTimelineOpen === c.id
-            ? `<ol class="settings-hint case-timeline" style="margin:4px 0 0 18px;padding:0;">${c.events.map((e) =>
+            ? `<ol class="settings-hint case-timeline">${c.events.map((e) =>
               `<li>${this.escapeHtml(fmt(e.at))} ${this.escapeHtml(e.type)}${e.detail ? ': ' + this.escapeHtml(e.detail) : ''}</li>`).join('')}</ol>`
             : '';
-          return `<div class="snippet-item" role="listitem" data-case-row="${id}" style="padding:6px 8px;">
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-              <span class="case-name" style="font-weight:600;flex:1;min-width:100px;">${name}${active}</span>
-              <span style="display:flex;gap:3px;">${buttons}</span>
+          return `<div class="snippet-item case-row" role="listitem" data-case-row="${id}">
+            <div class="case-row-head">
+              <span class="case-name">${name}${active}</span>
+              <span class="case-actions">${buttons}</span>
             </div>
             <div class="settings-hint">${c.iocs.length} IOC${c.iocs.length === 1 ? '' : 's'} · ${Object.keys(c.enrichment).length} enriched · ${c.inputSaved ? 'input saved' : 'IOCs only'} · updated ${this.escapeHtml(fmt(c.updatedAt))}${tags}</div>
-            ${c.notes ? `<div class="settings-hint" style="white-space:pre-wrap;">${this.escapeHtml(this.truncateText(c.notes, 160))}</div>` : ''}
+            ${c.notes ? `<div class="settings-hint case-notes">${this.escapeHtml(this.truncateText(c.notes, 160))}</div>` : ''}
             ${timeline}
           </div>`;
         }).join('');
@@ -6358,7 +6358,7 @@ class SOCToolkit {
         const submitUrl = String(result.ioc || (s.data && s.data.url) || '');
         const urlscanSubmit = String(s.provider || '').toLowerCase() === 'urlscan' && s.canSubmit === true && submitUrl
           ? `<div class="urlscan-submit">
-    <div class="settings-hint" style="color:var(--warning-color);">urlscan.io will visit this URL; the owner may notice.</div>
+    <div class="settings-hint warn">urlscan.io will visit this URL; the owner may notice.</div>
     <button type="button" class="btn btn-small urlscan-submit-btn" data-url="${this.escapeHtml(submitUrl)}">Submit live urlscan scan</button>
     <div class="urlscan-submit-result" role="status"></div>
   </div>`
@@ -6369,8 +6369,8 @@ class SOCToolkit {
     <span class="source-name">${this.escapeHtml(s.displayName || s.provider || 'Unknown')}</span>
     <span class="source-status ${this.escapeHtml(statusClass)}">${this.escapeHtml(statusClass)}</span>
   </div>
-  ${s.status === 'error' ? `<div style="color:var(--danger-color);font-size:11px;">${this.escapeHtml(s.errorMessage || 'Unknown error')}</div>` : ''}
-  <div class="source-data">${dataLines || '<span style="color:var(--text-secondary);">No data</span>'}</div>
+  ${s.status === 'error' ? `<div class="settings-hint error">${this.escapeHtml(s.errorMessage || 'Unknown error')}</div>` : ''}
+  <div class="source-data">${dataLines || '<span class="settings-hint">No data</span>'}</div>
   <div class="source-meta">
     ${apiLink}
     ${cachedBadge}

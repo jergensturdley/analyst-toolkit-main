@@ -1511,120 +1511,6 @@
       .ioc-item .ioc-value { flex-basis: 100%; }
       .ioc-item .ioc-type { order: 0; }
     }
-    /* Snippet Styles */
-
-    .snippet-search {
-      width: 100%;
-      padding: 8px 12px;
-      background: var(--bg-accent);
-      border: 1px solid var(--border-primary);
-      border-radius: 6px;
-      color: var(--text-primary);
-      font-size: 12px;
-      margin-bottom: 12px;
-      font-family: inherit;
-    }
-
-    .snippet-search:focus {
-      outline: none;
-      border-color: var(--button-active);
-    }
-
-    .snippet-search::placeholder {
-      color: var(--text-secondary);
-      opacity: 0.7;
-    }
-    
-    .snippet-list {
-      max-height: 380px;
-      overflow-y: auto;
-    }
-    
-    .snippet-item {
-      background: var(--bg-secondary);
-      border: 1px solid var(--border-primary);
-      border-radius: 6px;
-      margin-bottom: 8px;
-      overflow: hidden;
-    }
-    
-    .snippet-header {
-      padding: 10px 12px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      cursor: pointer;
-      transition: background 0.2s;
-    }
-    
-    .snippet-header:hover {
-      background: var(--button-hover-dark);
-    }
-    
-    .snippet-name {
-      font-weight: 500;
-      color: var(--text-primary);
-    }
-    
-    .snippet-trigger {
-      font-family: 'Courier New', monospace;
-      font-size: 11px;
-      background: var(--bg-accent-dark);
-      padding: 2px 6px;
-      border-radius: 3px;
-      color: var(--text-secondary);
-      border: 1px solid var(--border-secondary);
-    }
-    
-    .snippet-content {
-      padding: 0 12px 12px;
-      display: none;
-      border-top: 1px solid var(--border-secondary);
-      padding-top: 8px;
-    }
-    
-    .snippet-content.expanded {
-      display: block;
-    }
-    
-    .snippet-text {
-      background: linear-gradient(135deg, var(--bg-accent), var(--bg-accent-dark));
-      padding: 8px;
-      border-radius: 4px;
-      font-family: 'Courier New', monospace;
-      font-size: 11px;
-      white-space: pre-wrap;
-      word-break: break-word;
-      max-height: 100px;
-      overflow-y: auto;
-      margin-bottom: 8px;
-      color: var(--text-primary);
-      border: 1px solid var(--border-secondary);
-    }
-    
-    .snippet-actions {
-      display: flex;
-      gap: 6px;
-    }
-    
-    .btn-small {
-      padding: 4px 8px;
-      font-size: 10px;
-    }
-    
-    .empty-state {
-      text-align: center;
-      padding: 40px 20px;
-      color: var(--text-secondary);
-      opacity: 0.7;
-    }
-    
-    .empty-state i {
-      font-size: 32px;
-      margin-bottom: 12px;
-      color: var(--text-secondary);
-    }
-    
     .notification {
       position: fixed;
       top: 10px;
@@ -1671,291 +1557,6 @@
       }
     }
 
-    /* OSINT Sources Styles */
-    .osint-source-item {
-      background: var(--bg-accent);
-      border: 1px solid var(--border-primary);
-      border-radius: 6px;
-      margin-bottom: 8px;
-      padding: 10px 12px;
-    }
-
-    .osint-source-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 6px;
-    }
-
-    .osint-source-name {
-      font-weight: 500;
-      color: var(--text-primary);
-      font-size: 13px;
-    }
-
-    .osint-source-type {
-      font-size: 10px;
-      background: var(--bg-accent-dark);
-      color: var(--text-secondary);
-      padding: 2px 6px;
-      border-radius: 3px;
-    }
-
-    .osint-source-url {
-      font-family: 'Courier New', monospace;
-      font-size: 11px;
-      color: var(--osint-link-color);
-      word-break: break-all;
-      margin-bottom: 8px;
-    }
-
-    .osint-source-actions {
-      display: flex;
-      gap: 6px;
-    }
-
-    /* Drag and drop visuals for OSINT source items */
-    .osint-source-item[draggable="true"] {
-      cursor: grab;
-      user-select: none;
-    }
-    .osint-source-item.dragging {
-      opacity: 0.6;
-      outline: 2px dashed var(--text-secondary);
-      transform: scale(0.995);
-    }
-
-    /* Rate limit status styles */
-    .rate-limit-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 5px 0;
-      border-bottom: 1px solid var(--border-primary);
-      font-size: 11px;
-    }
-    .rate-limit-row:last-child { border-bottom: none; }
-    .rate-limit-provider { color: var(--text-primary); font-weight: 600; min-width: 90px; }
-    .rate-limit-used { color: var(--text-secondary); }
-    .rate-limit-reset { color: var(--text-secondary); font-size: 10px; }
-    .rate-limit-bar-wrap { flex: 1; margin: 0 8px; height: 4px; background: var(--border-primary); border-radius: 2px; overflow: hidden; }
-    .rate-limit-bar-fill { height: 100%; border-radius: 2px; background: var(--accent-primary); transition: width 0.3s; }
-    .rate-limit-bar-fill.danger { background: var(--danger-color); }
-
-    /* Snippet Editor Styles */
-    .snippet-editor {
-      display: none;
-      position: relative;
-      margin-top: 12px;
-      background: var(--bg-secondary);
-      border: 1px solid var(--border-primary);
-      padding: 12px;
-      border-radius: 8px;
-    }
-
-    .snippet-editor-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 8px;
-    }
-
-    .snippet-editor-title {
-      color: var(--text-primary);
-    }
-
-    .snippet-editor-actions {
-      display: flex;
-      gap: 6px;
-    }
-
-    .snippet-editor-inputs {
-      display: flex;
-      gap: 8px;
-      margin-bottom: 8px;
-    }
-
-    .snippet-name-input {
-      flex: 1;
-      padding: 8px;
-      border-radius: 6px;
-      border: 1px solid var(--border-primary);
-      background: var(--bg-accent);
-      color: var(--text-primary);
-      font-family: inherit;
-      font-size: 12px;
-    }
-
-    .snippet-content-input {
-      width: 100%;
-      min-height: 120px;
-      padding: 8px;
-      border-radius: 6px;
-      border: 1px solid var(--border-primary);
-      background: var(--bg-accent);
-      color: var(--text-primary);
-      font-family: 'Courier New', monospace;
-      font-size: 12px;
-      resize: vertical;
-    }
-
-    .snippet-name-input:focus,
-    .snippet-content-input:focus {
-      outline: none;
-      border-color: var(--button-active);
-    }
-
-    .snippet-name-input::placeholder,
-    .snippet-content-input::placeholder {
-      color: var(--text-secondary);
-      opacity: 0.7;
-    }
-
-    /* Settings Tab */
-    .settings-section {
-      border: 1px solid var(--border-primary);
-      border-radius: 8px;
-      margin-bottom: 10px;
-      overflow: hidden;
-    }
-
-    .settings-section-header {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      padding: 10px 14px;
-      background: var(--bg-secondary);
-      border-bottom: 1px solid var(--border-primary);
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--text-primary);
-    }
-
-    .settings-section-header i {
-      color: var(--text-secondary);
-      font-size: 12px;
-    }
-
-    .settings-section-body {
-      padding: 12px 14px;
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-      background: var(--bg-primary);
-    }
-
-    .settings-row-inline {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      flex-wrap: wrap;
-    }
-
-    .settings-label {
-      font-size: 12px;
-      color: var(--text-secondary);
-      min-width: 120px;
-    }
-
-    .settings-radio {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 12px;
-      color: var(--text-primary);
-      cursor: pointer;
-    }
-
-    .settings-label-block {
-      display: block;
-      font-size: 11px;
-      color: var(--text-secondary);
-      margin-bottom: 5px;
-    }
-
-    .settings-input {
-      flex: 1;
-      min-width: 160px;
-      padding: 6px 10px;
-      border-radius: 5px;
-      border: 1px solid var(--border-primary);
-      background: var(--bg-accent);
-      color: var(--text-primary);
-      font-size: 12px;
-      font-family: inherit;
-    }
-
-    .settings-input-mono {
-      font-family: 'Courier New', monospace;
-    }
-
-    .settings-select {
-      padding: 6px 10px;
-      border-radius: 5px;
-      border: 1px solid var(--border-primary);
-      background: var(--bg-accent);
-      color: var(--text-primary);
-      font-size: 12px;
-      font-family: inherit;
-    }
-
-    .settings-hint {
-      font-size: 11px;
-      color: var(--text-secondary);
-      opacity: 0.8;
-      line-height: 1.4;
-    }
-
-    .settings-key-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-      gap: 8px;
-    }
-
-    .settings-provider-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-      gap: 6px;
-    }
-
-    .settings-provider-grid label {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 12px;
-      color: var(--text-primary);
-      cursor: pointer;
-    }
-
-    .settings-shortcuts-list {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-
-    .settings-shortcut-row {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding: 5px 8px;
-      background: var(--bg-accent);
-      border-radius: 4px;
-      font-size: 11px;
-    }
-
-    .settings-shortcut-row span {
-      color: var(--text-secondary);
-    }
-
-    kbd {
-      background: var(--bg-accent-dark);
-      padding: 2px 6px;
-      border-radius: 3px;
-      border: 1px solid var(--border-primary);
-      font-family: monospace;
-      font-size: 11px;
-      color: var(--text-primary);
-    }
 
     /* ================================================================
        Sections (tool cards, Cases, settings groups) and the Tools tab
@@ -2294,6 +1895,257 @@
     }
     .file-hash-results .file-hash-output { max-height: 120px; }
     .file-hash-results .btn { margin-top: 8px; }
+
+    /* ================================================================
+       Settings: grouped sections with an in-page index, plus Snippets,
+       OSINT sources, Cases and small layout helpers
+       ================================================================ */
+    .settings-layout {
+      display: grid;
+      grid-template-columns: 148px minmax(0, 1fr);
+      gap: 16px;
+      align-items: start;
+    }
+    .settings-index {
+      position: sticky;
+      top: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      padding-top: 2px;
+    }
+    .settings-index-group {
+      padding: 10px 8px 4px;
+      font-size: var(--fs-2xs);
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--fg-subtle);
+    }
+    .settings-index-group:first-child { padding-top: 4px; }
+    .settings-index a {
+      display: block;
+      padding: 4px 8px;
+      border-radius: var(--r-sm);
+      color: var(--fg-muted);
+      font-size: var(--fs-sm);
+      text-decoration: none;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+    }
+    .settings-index a:hover { background: var(--surface-2); color: var(--fg); }
+
+    .settings-main { min-width: 0; }
+    .settings-group + .settings-group { margin-top: 18px; }
+    .settings-group-title {
+      font-size: var(--fs-md);
+      font-weight: 600;
+      color: var(--fg);
+      margin: 2px 2px 8px;
+    }
+
+    /* Narrow (side panel, small windows, sidebar nav): single column, the
+       group titles carry the structure. */
+    body.panel .settings-layout,
+    body.nav-sidebar .settings-layout { grid-template-columns: minmax(0, 1fr); }
+    body.panel .settings-index,
+    body.nav-sidebar .settings-index { display: none; }
+    @media (max-width: 640px) {
+      .settings-layout { grid-template-columns: minmax(0, 1fr); }
+      .settings-index { display: none; }
+    }
+
+    .settings-label.auto { min-width: 0; }
+    .settings-input.narrow { max-width: 160px; }
+    .grow { flex: 1; min-width: 0; }
+    .push { margin-left: auto; }
+
+    .settings-key-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 10px 12px;
+    }
+
+    .settings-provider-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+      gap: 6px 12px;
+    }
+    .settings-provider-grid label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: var(--fs-sm);
+      color: var(--fg);
+      cursor: pointer;
+      min-width: 0;
+    }
+
+    .type-picker { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+    .snippet-content-input.allowlist-entries { min-height: 96px; }
+    .snippet-content-input.notes { min-height: 44px; font-family: var(--font-ui); }
+    .ioc-input.prompt-template { min-height: 70px; font-size: var(--fs-xs); margin-bottom: 0; }
+
+    .subsection-summary {
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: var(--fs-sm);
+      font-weight: 500;
+      color: var(--fg-muted);
+      user-select: none;
+      padding: 2px 0;
+    }
+    .subsection-summary:hover { color: var(--fg); }
+    .subsection-summary i { font-size: 11px; color: var(--fg-subtle); }
+
+    /* Rate limit status */
+    .rate-limit-box {
+      margin-top: 8px;
+      padding: 4px 10px;
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: var(--r-md);
+    }
+    .rate-limit-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 5px 0;
+      border-bottom: 1px solid var(--line);
+      font-size: var(--fs-xs);
+    }
+    .rate-limit-row:last-child { border-bottom: none; }
+    .rate-limit-provider { color: var(--fg); font-weight: 600; min-width: 90px; }
+    .rate-limit-used { color: var(--fg-muted); font-variant-numeric: tabular-nums; }
+    .rate-limit-reset { color: var(--fg-subtle); font-size: var(--fs-2xs); }
+    .rate-limit-bar-wrap { flex: 1; margin: 0 8px; height: 4px; background: var(--surface-3); border-radius: 2px; overflow: hidden; }
+    .rate-limit-bar-fill { height: 100%; border-radius: 2px; background: var(--accent); transition: width 300ms var(--ease); }
+    .rate-limit-bar-fill.danger { background: var(--danger); }
+
+    /* Storage meter (popup.js sets width and the warn/danger color) */
+    .meter { height: 4px; border-radius: 2px; background: var(--surface-3); overflow: hidden; margin-top: 6px; }
+    .meter-fill { height: 100%; width: 0%; background: var(--accent); transition: width 300ms var(--ease), background 300ms var(--ease); }
+
+    /* OSINT sources */
+    .osint-source-item {
+      background: var(--surface-2);
+      border: 1px solid var(--line);
+      border-radius: var(--r-md);
+      margin-bottom: 6px;
+      padding: 8px 10px;
+    }
+    .osint-source-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+    .osint-source-name { font-weight: 600; color: var(--fg); font-size: var(--fs-sm); }
+    .osint-source-type {
+      font-size: var(--fs-2xs);
+      background: var(--surface-3);
+      color: var(--fg-muted);
+      padding: 1px 6px;
+      border-radius: var(--r-sm);
+    }
+    .osint-source-type.is-disabled { color: var(--danger); background: var(--danger-soft); }
+    .osint-source-url {
+      font-family: var(--font-mono);
+      font-size: var(--fs-xs);
+      color: var(--link);
+      word-break: break-all;
+      margin-bottom: 8px;
+    }
+    .osint-source-actions { display: flex; gap: 4px; flex-wrap: wrap; }
+    /* Drag and drop visuals for OSINT source items */
+    .osint-source-item[draggable="true"] { cursor: grab; user-select: none; }
+    .osint-source-item.dragging {
+      opacity: 0.6;
+      outline: 1px dashed var(--fg-subtle);
+    }
+
+    /* Cases (IOC tab) */
+    .case-row { padding: 7px 10px; }
+    .case-row-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .case-name { font-weight: 600; flex: 1; min-width: 100px; color: var(--fg); }
+    .case-actions { display: flex; gap: 2px; }
+    .case-notes { white-space: pre-wrap; }
+    .case-timeline { margin: 4px 0 0 18px; padding: 0; }
+    #casesCard .settings-section-header { font-weight: 600; }
+
+    /* Snippets */
+    .snippet-toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+    .snippet-toolbar .btn-group { margin-bottom: 0; }
+    .preset-controls { display: inline-flex; gap: 6px; align-items: center; margin-left: auto; }
+    .snippet-list { display: flex; flex-direction: column; gap: 6px; }
+    .snippet-item {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--r-md);
+      overflow: hidden;
+    }
+    .snippet-header {
+      padding: 8px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: pointer;
+      transition: background var(--dur) var(--ease);
+    }
+    .snippet-header:hover { background: var(--surface-2); }
+    .snippet-name { font-weight: 500; color: var(--fg); }
+    .snippet-content {
+      padding: 8px 12px 10px;
+      display: none;
+      border-top: 1px solid var(--line);
+    }
+    .snippet-content.expanded { display: block; }
+    .snippet-text {
+      background: var(--bg);
+      padding: 7px 9px;
+      border-radius: var(--r-sm);
+      font-family: var(--font-mono);
+      font-size: var(--fs-xs);
+      line-height: 1.5;
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 120px;
+      overflow-y: auto;
+      margin-bottom: 8px;
+      color: var(--fg);
+      border: 1px solid var(--line);
+    }
+    .snippet-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+    .snippet-editor {
+      display: none;
+      position: relative;
+      margin-top: 10px;
+      background: var(--surface);
+      border: 1px solid var(--line-strong);
+      padding: 12px;
+      border-radius: var(--r-lg);
+    }
+    .snippet-editor-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+    .snippet-editor-title { color: var(--fg); font-size: var(--fs-sm); font-weight: 600; }
+    .snippet-editor-actions { display: flex; gap: 6px; }
+    .snippet-editor-inputs { display: flex; gap: 8px; margin-bottom: 8px; }
+
+    .mapping-table { width: 100%; border-collapse: collapse; font-size: var(--fs-xs); }
+    .mapping-table th { text-align: left; font-weight: 600; color: var(--fg-muted); padding: 3px 6px; border-bottom: 1px solid var(--line); }
+    .mapping-table td { padding: 3px 6px; border-bottom: 1px solid var(--line); font-family: var(--font-mono); color: var(--fg); overflow-wrap: anywhere; }
+    body.panel .settings-label { min-width: 96px; }
+    @media (max-width: 430px) { .settings-label { min-width: 96px; } }
   </style>
 </head>
 <body>
@@ -2506,17 +2358,17 @@
     <details class="settings-section" id="casesCard">
       <summary class="settings-section-header tool-card-summary">
         <i class="fa-solid fa-folder-open" aria-hidden="true"></i> Cases <span id="casesCount" class="settings-hint">(0)</span>
-        <span id="casesActiveLabel" class="settings-hint" style="margin-left:auto;"></span>
-        <i class="fa-solid fa-chevron-down" aria-hidden="true" style="margin-left:0;"></i>
+        <span id="casesActiveLabel" class="settings-hint summary-aside"></span>
+        <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
       </summary>
       <div class="settings-section-body" id="casesBody">
         <div class="settings-row-inline">
           <input id="caseNameInput" class="settings-input" maxlength="100" placeholder="Case name" aria-label="Case name">
-          <input id="caseTagsInput" class="settings-input" style="max-width:160px;" placeholder="tags, comma separated" aria-label="Case tags">
+          <input id="caseTagsInput" class="settings-input narrow" placeholder="tags, comma separated" aria-label="Case tags">
         </div>
-        <textarea id="caseNotesInput" class="snippet-content-input" style="min-height:44px;" maxlength="4000" placeholder="Analyst notes (plain text)" aria-label="Case notes"></textarea>
+        <textarea id="caseNotesInput" class="snippet-content-input notes" maxlength="4000" placeholder="Analyst notes (plain text)" aria-label="Case notes"></textarea>
         <div class="settings-row-inline">
-          <label class="settings-radio"><input type="checkbox" id="caseIncludeInput"> Include pasted input</label>
+          <label class="settings-check"><input type="checkbox" id="caseIncludeInput"> Include pasted input</label>
           <button id="caseSaveBtn" class="btn btn-primary btn-small"><i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Save case</button>
           <button id="caseSaveNewBtn" class="btn btn-secondary btn-small" title="Save the current analysis as a new case"><i class="fa-solid fa-plus" aria-hidden="true"></i> Save as new</button>
           <button id="caseImportBtn" class="btn btn-secondary btn-small"><i class="fa-solid fa-file-import" aria-hidden="true"></i> Import</button>
@@ -2530,7 +2382,7 @@
           <button id="caseCompareBtn" class="btn btn-secondary btn-small"><i class="fa-solid fa-code-compare" aria-hidden="true"></i> Compare</button>
           <button id="caseCompareCopyBtn" class="btn btn-secondary btn-small" hidden><i class="fa-regular fa-copy" aria-hidden="true"></i> Copy</button>
         </div>
-        <pre id="caseCompareOutput" class="file-hash-output" style="max-height:160px;" hidden></pre>
+        <pre id="caseCompareOutput" class="file-hash-output tool-output" hidden></pre>
       </div>
     </details>
     <!-- end f-cases -->
@@ -2625,10 +2477,11 @@
   <div class="tab-content" id="snippets-tab" role="tabpanel" aria-label="Snippets">
     <input 
       class="snippet-search" 
-      placeholder="🔍 Search snippets..."
+      placeholder="Search snippets…"
       id="snippetSearch"
       aria-label="Search snippets">
     
+    <div class="snippet-toolbar">
     <div class="btn-group">
       <button class="btn btn-primary btn-small" id="addSnippetBtn">
         <i class="fa-solid fa-plus"></i>
@@ -2645,7 +2498,7 @@
     </div>
 
     <!-- Preset controls for snippet import/export -->
-    <div class="preset-controls" style="display:inline-flex; gap:6px; align-items:center; margin-left:8px;">
+    <div class="preset-controls">
       <select id="snippetPresetSelect" class="btn btn-small" title="Choose import/export preset" aria-label="Snippet import/export format">
         <option value="internal">Internal (JSON)</option>
         <option value="vscode">VSCode (code snippets)</option>
@@ -2655,8 +2508,6 @@
         <option value="replace">Replace</option>
       </select>
     </div>
-    <div style="display:inline-flex; gap:8px; align-items:center; margin-left:12px;">
-
     </div>
     
     <div class="snippet-list" id="snippetList">
@@ -2808,486 +2659,504 @@
   
   <!-- Settings Tab -->
   <div class="tab-content" id="settings-tab" role="tabpanel" aria-label="Settings">
-
-    <!-- 1. Appearance -->
-    <div class="settings-section">
-      <div class="settings-section-header">
-        <i class="fa-solid fa-palette" aria-hidden="true"></i> Appearance
-      </div>
-      <div class="settings-section-body">
-        <div class="settings-row-inline">
-          <label class="settings-label" for="themeSelect">Theme</label>
-          <select id="themeSelect" class="settings-select">
-            <option value="system">Auto (System)</option>
-            <option value="arc">Arc (Default)</option>
-            <option value="coffee">Coffee</option>
-            <option value="monokai">Monokai</option>
-            <option value="oceanic">Oceanic</option>
-            <option value="solarized">Solarized</option>
-            <option value="earth">Earth</option>
-            <option value="midnight">Midnight</option>
-          </select>
-        </div>
-      </div>
-    </div>
-
-    <!-- 2. Window & Layout -->
-    <div class="settings-section">
-      <div class="settings-section-header">
-        <i class="fa-solid fa-window-restore" aria-hidden="true"></i> Window &amp; Layout
-      </div>
-      <div class="settings-section-body">
-        <div class="settings-row-inline" role="radiogroup" aria-labelledby="navLayoutLabel">
-          <span class="settings-label" id="navLayoutLabel">Navigation</span>
-          <label class="settings-radio"><input type="radio" name="navLayout" id="navLayoutTabs" value="tabs" checked> Tabs across the top</label>
-          <label class="settings-radio"><input type="radio" name="navLayout" id="navLayoutSidebar" value="sidebar"> Sidebar on the left</label>
-        </div>
-        <div class="settings-row-inline">
-          <label class="settings-label" style="min-width:auto;">
-            <input type="checkbox" id="osintLinksBackgroundToggle" checked> Open OSINT links in a background tab (keeps this window open)
-          </label>
-          <span class="settings-hint">Middle-click or Ctrl/Cmd-click always opens normally.</span>
-        </div>
-        <div class="settings-row-inline">
-          <label class="settings-label">Floating Window</label>
-          <button id="toggleFloatingBtn" class="btn btn-secondary btn-small">
-            <i class="fa-solid fa-external-link-alt" aria-hidden="true"></i> Open Floating Window
-          </button>
-          <span class="settings-hint">Persists position and size between sessions.</span>
-        </div>
-        <div class="settings-row-inline" id="sidePanelRow">
-          <label class="settings-label">Side Panel</label>
-          <button id="toggleSidePanelBtn" class="btn btn-secondary btn-small">
-            <i class="fa-solid fa-table-columns" aria-hidden="true"></i> Open Sidebar
-          </button>
-          <span class="settings-hint">Chrome side panel beside the page (Chrome only).</span>
-        </div>
-        <div class="settings-row-inline" id="actionOpensPanelRow">
-          <label class="settings-label" style="min-width:auto;">
-            <input type="checkbox" id="actionOpensPanelToggle"> Toolbar click opens the sidebar instead of this popup
-          </label>
-        </div>
-      </div>
-    </div>
-
-    <!-- 3. API Keys & Integrations -->
-    <div class="settings-section">
-      <div class="settings-section-header">
-        <i class="fa-solid fa-key" aria-hidden="true"></i> API Keys &amp; Integrations
-      </div>
-      <div class="settings-section-body">
-        <div>
-          <label class="settings-label-block" for="cyberchefUrl">CyberChef URL</label>
-          <input id="cyberchefUrl" type="text" class="settings-input settings-input-mono" placeholder="https://gchq.github.io/CyberChef" style="width:100%;" />
-          <p class="settings-hint" style="margin-top:4px;">Right-click any selected text on a page to open it in CyberChef.</p>
-        </div>
-        <div>
-          <label class="settings-label-block" for="virustotalApiKey">VirusTotal API Key</label>
-          <div class="settings-row-inline" style="align-items:stretch;">
-            <input id="virustotalApiKey" type="password" class="settings-input settings-input-mono" placeholder="Paste your VirusTotal API key" style="flex:1;" />
-            <button id="vtToggleShow" class="btn btn-secondary btn-small">Show</button>
-            <button id="vtSaveKey" class="btn btn-secondary btn-small">Save</button>
-            <button id="vtClearKey" class="btn btn-secondary btn-small">Clear</button>
+    <div class="settings-layout">
+      <nav class="settings-index" aria-label="Settings sections">
+        <div class="settings-index-group">Interface</div>
+        <a href="#settingsAppearance">Appearance</a>
+        <a href="#settingsWindow">Window &amp; layout</a>
+        <a href="#settingsShortcuts">Keyboard shortcuts</a>
+        <div class="settings-index-group">Lookups &amp; enrichment</div>
+        <a href="#settingsApiKeys">API keys</a>
+        <a href="#settingsProviders">Enrichment providers</a>
+        <a href="#settingsOsint">OSINT sources</a>
+        <a href="#allowlistSection">Allowlist</a>
+        <div class="settings-index-group">Data &amp; privacy</div>
+        <a href="#privacyConsentSection">Privacy &amp; consent</a>
+        <a href="#askAiSettingsSection">Ask AI</a>
+        <a href="#askAiRedactionSection">Ask AI redaction</a>
+        <a href="#settingsStorage">Storage</a>
+      </nav>
+      <div class="settings-main">
+        <section class="settings-group" aria-labelledby="settingsGroupInterface">
+          <h2 class="settings-group-title" id="settingsGroupInterface">Interface</h2>
+        <!-- 1. Appearance -->
+        <div class="settings-section" id="settingsAppearance">
+          <div class="settings-section-header">
+            <i class="fa-solid fa-palette" aria-hidden="true"></i> Appearance
           </div>
-          <p class="settings-hint" style="margin-top:4px;">Enables passive DNS enrichment. Without a key the VirusTotal web UI opens as fallback.</p>
-        </div>
-        <div class="settings-key-grid">
-          <div>
-            <label class="settings-label-block" for="ipinfoApiKey">ipinfo.io Token</label>
-            <input id="ipinfoApiKey" type="password" class="settings-input settings-input-mono" placeholder="ipinfo token" maxlength="128" autocomplete="off" style="width:100%;" />
-          </div>
-          <div>
-            <label class="settings-label-block" for="abuseipdbApiKey">AbuseIPDB API Key</label>
-            <input id="abuseipdbApiKey" type="password" class="settings-input settings-input-mono" placeholder="AbuseIPDB key" maxlength="128" autocomplete="off" style="width:100%;" />
-          </div>
-          <div>
-            <label class="settings-label-block" for="scamalyticsUsername">Scamalytics Username</label>
-            <input id="scamalyticsUsername" type="text" class="settings-input settings-input-mono" placeholder="API username" maxlength="128" autocomplete="off" style="width:100%;" />
-          </div>
-          <div>
-            <label class="settings-label-block" for="urlscanApiKey">urlscan.io API Key</label>
-            <input id="urlscanApiKey" type="password" class="settings-input settings-input-mono" placeholder="urlscan.io key" maxlength="128" autocomplete="off" style="width:100%;" />
-          </div>
-          <div>
-            <label class="settings-label-block" for="abusechApiKey">abuse.ch Auth-Key (MalwareBazaar, URLhaus)</label>
-            <input id="abusechApiKey" type="password" class="settings-input settings-input-mono" placeholder="abuse.ch Auth-Key" maxlength="128" autocomplete="off" style="width:100%;" />
-          </div>
-          <div>
-            <label class="settings-label-block" for="scamalyticsApiKey">Scamalytics API Key</label>
-            <input id="scamalyticsApiKey" type="password" class="settings-input settings-input-mono" placeholder="Scamalytics key" maxlength="128" autocomplete="off" style="width:100%;" />
-          </div>
-        </div>
-        <div class="settings-row-inline" style="margin-top:6px;">
-          <label class="settings-label" for="scamalyticsNode" style="min-width:auto;">Scamalytics API node</label>
-          <select id="scamalyticsNode" class="settings-select">
-            <option value="api11">api11 (US)</option>
-            <option value="api12">api12 (EU)</option>
-          </select>
-          <span class="settings-hint">Free tier: 5,000 lookups/month. The account is tied to the node picked at signup.</span>
-        </div>
-      </div>
-    </div>
-
-    <!-- 4. Enrichment Providers -->
-    <div class="settings-section">
-      <div class="settings-section-header">
-        <i class="fa-solid fa-shield-halved" aria-hidden="true"></i> Enrichment Providers
-      </div>
-      <div class="settings-section-body">
-        <p class="settings-hint">Choose which services are queried when you trigger enrichment. All lookups are local and on-demand only.</p>
-        <div class="settings-provider-grid" id="enrichmentProviderToggles" role="group" aria-label="Enrichment providers">
-          <label><input type="checkbox" id="providerToggle_virustotal" checked> VirusTotal</label>
-          <label><input type="checkbox" id="providerToggle_ipinfo" checked> ipinfo.io</label>
-          <label><input type="checkbox" id="providerToggle_abuseipdb" checked> AbuseIPDB</label>
-          <label><input type="checkbox" id="providerToggle_ipaddressto" checked> IPAddress.to</label>
-          <label><input type="checkbox" id="providerToggle_scamalytics" checked> Scamalytics</label>
-          <label><input type="checkbox" id="providerToggle_urlscan" checked> urlscan.io</label>
-          <label><input type="checkbox" id="providerToggle_malwarebazaar" checked> MalwareBazaar</label>
-          <label><input type="checkbox" id="providerToggle_urlhaus" checked> URLhaus</label>
-          <label><input type="checkbox" id="providerToggle_phishtank" checked> PhishTank</label>
-          <label><input type="checkbox" id="providerToggle_crtsh" checked> crt.sh</label>
-          <!-- f-enrich -->
-          <label title="Registration date, registrar, status and nameservers via rdap.org"><input type="checkbox" id="providerToggle_rdap" checked> RDAP (domain age)</label>
-          <label title="Current A/AAAA/MX/NS/TXT via DNS-over-HTTPS (Cloudflare, Google fallback)"><input type="checkbox" id="providerToggle_dns" checked> DNS (DoH)</label>
-          <!-- end f-enrich -->
-        </div>
-        <div class="settings-row-inline">
-          <label class="settings-label" style="min-width:auto;">
-            <input type="checkbox" id="enableGraphToggle" checked> IOC correlation graph
-          </label>
-          <span class="settings-hint">Visualises relationships between indicators after analysis.</span>
-        </div>
-        <details id="rateLimitDetails">
-          <summary style="cursor:pointer; font-size:12px; font-weight:600; color:var(--text-primary); user-select:none; padding:2px 0;">
-            <i class="fa-solid fa-gauge-high" aria-hidden="true"></i> Agent Rate Limit Status
-          </summary>
-          <div id="rateLimitStatusContainer" style="margin-top:8px; padding:8px; background:var(--bg-accent); border-radius:6px; border:1px solid var(--border-primary);">
-            <div class="settings-hint" style="text-align:center;">Click to load status...</div>
-          </div>
-        </details>
-      </div>
-    </div>
-
-    <!-- 5. OSINT Sources -->
-    <div class="settings-section">
-      <div class="settings-section-header">
-        <i class="fa-solid fa-globe" aria-hidden="true"></i> OSINT Sources
-      </div>
-      <div class="settings-section-body">
-        <div class="settings-row-inline">
-          <label class="settings-label" for="bulkLinkPreference">Markdown link target</label>
-          <select id="bulkLinkPreference" class="settings-select">
-            <option value="VirusTotal">VirusTotal</option>
-            <option value="urlscan">urlscan</option>
-            <option value="AbuseIPDB">AbuseIPDB</option>
-            <option value="Pulsedive">Pulsedive</option>
-            <option value="Shodan">Shodan</option>
-            <option value="ThreatFox">ThreatFox</option>
-            <option value="MalwareBazaar">MalwareBazaar</option>
-            <option value="URLhaus">URLhaus</option>
-            <option value="Hybrid Analysis">Hybrid Analysis</option>
-            <option value="CustomFirst">Custom (first)</option>
-          </select>
-          <button id="saveBulkLinkPref" class="btn btn-secondary btn-small">Save</button>
-        </div>
-        <div>
-          <div class="settings-row-inline" style="margin-bottom:8px;">
-            <span class="settings-hint" style="flex:1;">Custom sources appear as OSINT links on every IOC. Use <code>{{IOC}}</code> as the value placeholder.</span>
-            <button class="btn btn-primary btn-small" id="addOsintBtn">
-              <i class="fa-solid fa-plus" aria-hidden="true"></i> Add Source
-            </button>
-            <!-- f-osint -->
-            <button class="btn btn-secondary btn-small" id="osintAddRecommendedBtn" title="Add a curated set of public lookup sources (skips ones you already have)">
-              <i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Add recommended
-            </button>
-            <!-- end f-osint -->
-          </div>
-          <div class="osint-sources-list" id="osintSourcesList">
-            <div class="empty-state" style="padding:16px; text-align:center;">
-              <i class="fa-solid fa-globe"></i>
-              <div>No custom OSINT sources configured</div>
+          <div class="settings-section-body">
+            <div class="settings-row-inline">
+              <label class="settings-label" for="themeSelect">Theme</label>
+              <select id="themeSelect" class="settings-select">
+                <option value="system">Auto (System)</option>
+                <option value="arc">Arc (Default)</option>
+                <option value="coffee">Coffee</option>
+                <option value="monokai">Monokai</option>
+                <option value="oceanic">Oceanic</option>
+                <option value="solarized">Solarized</option>
+                <option value="earth">Earth</option>
+                <option value="midnight">Midnight</option>
+              </select>
             </div>
           </div>
         </div>
-      </div>
-    </div>
-
-    <!-- OSINT Source Editor (hidden, shown inline) -->
-    <div id="osintEditor" style="display:none;" class="settings-section">
-      <div class="settings-section-header">
-        <i class="fa-solid fa-pen" aria-hidden="true"></i> OSINT Source Editor
-        <div style="margin-left:auto; display:flex; gap:6px;">
-          <button class="btn btn-secondary btn-small" id="osintCancelBtn">Cancel</button>
-          <button class="btn btn-primary btn-small" id="osintSaveBtn">Save</button>
-        </div>
-      </div>
-      <div class="settings-section-body">
-        <div class="settings-row-inline">
-          <input id="osintNameInput" class="settings-input" aria-label="OSINT source name" placeholder="Source name (e.g. My Internal Tool)" style="flex:1;" />
-        </div>
-        <input id="osintUrlInput" class="settings-input settings-input-mono" aria-label="OSINT URL template (https only, use {{IOC}})" placeholder="URL template — e.g. https://tool.company.com/search?q={{IOC}}" style="width:100%;" />
-        <!-- f-osint -->
-        <div class="settings-hint" style="margin-top:6px;">Placeholders: <code>{{IOC}}</code> <code>{{IOC_RAW}}</code> <code>{{IOC_B64}}</code> <code>{{IOC_DEFANGED}}</code> <code>{{IOC_LOWER}}</code> <code>{{TYPE}}</code> <code>{{DOMAIN}}</code> <code>{{IP}}</code> <code>{{FILENAME}}</code>. Only after the host.</div>
-        <div class="settings-label" id="osintTypesLabel" style="margin-top:8px;">Show for IOC types (none checked = all)</div>
-        <div id="osintTypesPicker" role="group" aria-labelledby="osintTypesLabel" style="display:flex; flex-wrap:wrap; gap:4px 12px; margin-top:4px;"></div>
-        <!-- end f-osint -->
-      </div>
-    </div>
-
-    <!-- allowlist -->
-    <style>
-      /* Known-good rows: the value and type step back, a quiet ok-tinted
-         badge carries the reason. No row-wide opacity, so text keeps AA. */
-      .ioc-item.known-good .ioc-value { color: var(--fg-muted); }
-      .ioc-item.known-good .ioc-type { --tc: var(--fg-subtle); }
-      .known-good-badge {
-        display: inline-flex; align-items: center; height: 18px;
-        padding: 0 5px; border-radius: 3px; font-size: 10px; font-weight: 600;
-        letter-spacing: 0.04em; text-transform: uppercase;
-        border: 1px solid color-mix(in srgb, var(--success-color) 35%, transparent);
-        background: color-mix(in srgb, var(--success-color) 10%, transparent);
-        color: var(--success-color); white-space: nowrap;
-      }
-      .known-good-reason {
-        font-size: 11px; color: var(--text-secondary); max-width: 180px;
-        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-        min-width: 0; flex: 0 1 auto;
-      }
-      /* Narrow side panel: the reason shrinks with an ellipsis instead of
-         widening the known-good row past the panel. */
-      body.panel .known-good-reason { max-width: 100%; }
-      @media (max-width: 600px) { .known-good-reason { max-width: 100%; } }
-      #allowlistHideToggle.active { background: var(--accent-soft); border-color: var(--accent); color: var(--fg); }
-      #allowlistErrors { color: var(--warning-color); }
-    </style>
-    <div class="settings-section" id="allowlistSection">
-      <div class="settings-section-header">
-        <i class="fa-solid fa-circle-check" aria-hidden="true"></i> Allowlist (known-good)
-      </div>
-      <div class="settings-section-body">
-        <p class="settings-hint">Matching IOCs stay in the results, muted and badged known-good with the reason. They are skipped by auto-enrich, the graph and Copy All / export unless you include them below. Use the check button on a result row to add it here.</p>
-        <div class="settings-row-inline">
-          <label class="settings-label" style="min-width:auto;">
-            <input type="checkbox" id="allowlistEnabled" checked> Mark known-good IOCs
-          </label>
-          <span class="settings-hint" id="allowlistStatus"></span>
-        </div>
-        <div class="settings-provider-grid" role="group" aria-label="Built-in allowlists">
-          <label><input type="checkbox" id="allowlistBuiltinPrivateIps" checked> Private / reserved IPs</label>
-          <label><input type="checkbox" id="allowlistBuiltinLocalNames" checked> localhost, .local, .internal, .corp, .lan</label>
-          <label title="microsoft.com, windowsupdate.com, google.com, gstatic.com, apple.com, Akamai, cloudflare.com, amazonaws.com (root only), github.com and a few more. Bare domains only: URLs on these sites and shared hosting (github.io, pages.dev, S3 buckets ...) are never suppressed."><input type="checkbox" id="allowlistBuiltinMajorInfra" checked> Major infrastructure domains</label>
-        </div>
-        <div>
-          <label class="settings-label-block" for="allowlistEntries">Your allowlist (one per line)</label>
-          <textarea id="allowlistEntries" class="snippet-content-input settings-input-mono" style="min-height:90px; width:100%;" spellcheck="false" placeholder="corp.example.com&#10;*.corp.example.com&#10;10.20.0.0/16&#10;2001:db8:1::/48&#10;d41d8cd98f00b204e9800998ecf8427e&#10;file:C:\Windows\System32\svchost.exe&#10;# comments start with #"></textarea>
-          <p class="settings-hint" style="margin-top:4px;">Exact domain, <code>*.domain</code> (domain and subdomains), IPv4/IPv6, CIDR, URL, hash, or <code>type:value</code> (e.g. <code>ip:</code>, <code>domain:</code>, <code>file:</code>). Wildcards on shared hosting are refused.</p>
-          <div id="allowlistErrors" class="settings-hint" role="status" hidden></div>
-        </div>
-        <div class="settings-row-inline">
-          <button id="allowlistSaveBtn" class="btn btn-primary btn-small">Save</button>
-          <button id="allowlistImportBtn" class="btn btn-secondary btn-small"><i class="fa-solid fa-file-import" aria-hidden="true"></i> Import</button>
-          <button id="allowlistExportBtn" class="btn btn-secondary btn-small"><i class="fa-solid fa-file-export" aria-hidden="true"></i> Export</button>
-          <input type="file" id="allowlistImportFile" aria-label="Allowlist file to import" accept=".txt,text/plain" hidden>
-        </div>
-        <div class="settings-row-inline">
-          <label class="settings-label" style="min-width:auto;">
-            <input type="checkbox" id="allowlistIncludeKnownGood"> Include known-good in Copy All and exports
-          </label>
-        </div>
-        <div class="settings-row-inline">
-          <label class="settings-label" style="min-width:auto;">
-            <input type="checkbox" id="allowlistGraphKnownGood"> Show known-good in the IOC graph
-          </label>
-        </div>
-      </div>
-    </div>
-    <!-- end allowlist -->
-
-    <!-- 6. Storage -->
-    <div class="settings-section">
-      <div class="settings-section-header">
-        <i class="fa-solid fa-database" aria-hidden="true"></i> Storage
-      </div>
-      <div class="settings-section-body">
-        <div id="storageIndicator">
-          <div class="settings-row-inline" style="margin-bottom:4px;">
-            <span class="settings-hint">Storage usage</span>
-            <span id="storageText" class="settings-hint" style="margin-left:auto;">Calculating...</span>
+        <!-- 2. Window & Layout -->
+        <div class="settings-section" id="settingsWindow">
+          <div class="settings-section-header">
+            <i class="fa-solid fa-window-restore" aria-hidden="true"></i> Window &amp; Layout
           </div>
-          <div style="background:var(--bg-accent); border-radius:4px; height:6px; overflow:hidden;">
-            <div id="storageBar" style="background:var(--button-active); height:100%; width:0%; transition:width 0.3s, background 0.3s;"></div>
+          <div class="settings-section-body">
+            <div class="settings-row-inline" role="radiogroup" aria-labelledby="navLayoutLabel">
+              <span class="settings-label" id="navLayoutLabel">Navigation</span>
+              <label class="settings-radio"><input type="radio" name="navLayout" id="navLayoutTabs" value="tabs" checked> Tabs across the top</label>
+              <label class="settings-radio"><input type="radio" name="navLayout" id="navLayoutSidebar" value="sidebar"> Sidebar on the left</label>
+            </div>
+            <div class="settings-row-inline">
+              <label class="settings-check">
+                <input type="checkbox" id="osintLinksBackgroundToggle" checked> Open OSINT links in a background tab (keeps this window open)
+              </label>
+              <span class="settings-hint">Middle-click or Ctrl/Cmd-click always opens normally.</span>
+            </div>
+            <div class="settings-row-inline">
+              <label class="settings-label">Floating Window</label>
+              <button id="toggleFloatingBtn" class="btn btn-secondary btn-small">
+                <i class="fa-solid fa-external-link-alt" aria-hidden="true"></i> Open Floating Window
+              </button>
+              <span class="settings-hint">Persists position and size between sessions.</span>
+            </div>
+            <div class="settings-row-inline" id="sidePanelRow">
+              <label class="settings-label">Side Panel</label>
+              <button id="toggleSidePanelBtn" class="btn btn-secondary btn-small">
+                <i class="fa-solid fa-table-columns" aria-hidden="true"></i> Open Sidebar
+              </button>
+              <span class="settings-hint">Chrome side panel beside the page (Chrome only).</span>
+            </div>
+            <div class="settings-row-inline" id="actionOpensPanelRow">
+              <label class="settings-check">
+                <input type="checkbox" id="actionOpensPanelToggle"> Toolbar click opens the sidebar instead of this popup
+              </label>
+            </div>
           </div>
         </div>
-        <div class="settings-row-inline">
-          <span class="settings-hint" id="clearOldDataDaysLabel">Clear cached data older than</span>
-          <select id="clearOldDataDays" class="settings-select" aria-labelledby="clearOldDataDaysLabel">
-            <option value="7">7 days</option>
-            <option value="14">14 days</option>
-            <option value="30" selected>30 days</option>
-            <option value="60">60 days</option>
-            <option value="90">90 days</option>
-          </select>
-          <button id="clearOldDataBtn" class="btn btn-secondary btn-small">
-            <i class="fa-solid fa-broom" aria-hidden="true"></i> Clear
-          </button>
+        <!-- 7. Keyboard Shortcuts (reference) -->
+        <details class="settings-section" id="settingsShortcuts">
+          <summary class="settings-section-header tool-card-summary">
+            <i class="fa-solid fa-keyboard" aria-hidden="true"></i> Keyboard Shortcuts
+            <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+          </summary>
+          <div class="settings-section-body">
+            <div class="settings-shortcuts-list">
+              <div class="settings-shortcut-row"><span>Open SOC Toolkit</span><span><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd></span></div>
+              <div class="settings-shortcut-row"><span>Analyze IOCs (in the IOC input)</span><span><kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>Enter</kbd></span></div>
+              <div class="settings-shortcut-row"><span>Toggle snippet expansion</span><span><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd></span></div>
+              <div class="settings-shortcut-row"><span>Show snippets on page</span><span><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>L</kbd></span></div>
+              <div class="settings-shortcut-row"><span>IOC Analysis tab</span><span><kbd>Alt</kbd>+<kbd>1</kbd></span></div>
+              <div class="settings-shortcut-row"><span>Tools tab</span><span><kbd>Alt</kbd>+<kbd>2</kbd></span></div>
+              <div class="settings-shortcut-row"><span>Snippets tab</span><span><kbd>Alt</kbd>+<kbd>3</kbd></span></div>
+              <div class="settings-shortcut-row"><span>Settings tab</span><span><kbd>Alt</kbd>+<kbd>4</kbd></span></div>
+            </div>
+          </div>
+        </details>
+        </section>
+        <section class="settings-group" aria-labelledby="settingsGroupLookups">
+          <h2 class="settings-group-title" id="settingsGroupLookups">Lookups &amp; enrichment</h2>
+        <!-- 3. API Keys & Integrations -->
+        <div class="settings-section" id="settingsApiKeys">
+          <div class="settings-section-header">
+            <i class="fa-solid fa-key" aria-hidden="true"></i> API Keys &amp; Integrations
+          </div>
+          <div class="settings-section-body">
+            <div>
+              <label class="settings-label-block" for="cyberchefUrl">CyberChef URL</label>
+              <input id="cyberchefUrl" type="text" class="settings-input settings-input-mono wide" placeholder="https://gchq.github.io/CyberChef" />
+              <p class="settings-hint">Right-click any selected text on a page to open it in CyberChef.</p>
+            </div>
+            <div>
+              <label class="settings-label-block" for="virustotalApiKey">VirusTotal API Key</label>
+              <div class="settings-row-inline">
+                <input id="virustotalApiKey" type="password" class="settings-input settings-input-mono" placeholder="Paste your VirusTotal API key" />
+                <button id="vtToggleShow" class="btn btn-secondary btn-small">Show</button>
+                <button id="vtSaveKey" class="btn btn-secondary btn-small">Save</button>
+                <button id="vtClearKey" class="btn btn-secondary btn-small">Clear</button>
+              </div>
+              <p class="settings-hint">Enables passive DNS enrichment. Without a key the VirusTotal web UI opens as fallback.</p>
+            </div>
+            <div class="settings-key-grid">
+              <div>
+                <label class="settings-label-block" for="ipinfoApiKey">ipinfo.io Token</label>
+                <input id="ipinfoApiKey" type="password" class="settings-input settings-input-mono wide" placeholder="ipinfo token" maxlength="128" autocomplete="off" />
+              </div>
+              <div>
+                <label class="settings-label-block" for="abuseipdbApiKey">AbuseIPDB API Key</label>
+                <input id="abuseipdbApiKey" type="password" class="settings-input settings-input-mono wide" placeholder="AbuseIPDB key" maxlength="128" autocomplete="off" />
+              </div>
+              <div>
+                <label class="settings-label-block" for="scamalyticsUsername">Scamalytics Username</label>
+                <input id="scamalyticsUsername" type="text" class="settings-input settings-input-mono wide" placeholder="API username" maxlength="128" autocomplete="off" />
+              </div>
+              <div>
+                <label class="settings-label-block" for="urlscanApiKey">urlscan.io API Key</label>
+                <input id="urlscanApiKey" type="password" class="settings-input settings-input-mono wide" placeholder="urlscan.io key" maxlength="128" autocomplete="off" />
+              </div>
+              <div>
+                <label class="settings-label-block" for="abusechApiKey">abuse.ch Auth-Key (MalwareBazaar, URLhaus)</label>
+                <input id="abusechApiKey" type="password" class="settings-input settings-input-mono wide" placeholder="abuse.ch Auth-Key" maxlength="128" autocomplete="off" />
+              </div>
+              <div>
+                <label class="settings-label-block" for="scamalyticsApiKey">Scamalytics API Key</label>
+                <input id="scamalyticsApiKey" type="password" class="settings-input settings-input-mono wide" placeholder="Scamalytics key" maxlength="128" autocomplete="off" />
+              </div>
+            </div>
+            <div class="settings-row-inline">
+              <label class="settings-label auto" for="scamalyticsNode">Scamalytics API node</label>
+              <select id="scamalyticsNode" class="settings-select">
+                <option value="api11">api11 (US)</option>
+                <option value="api12">api12 (EU)</option>
+              </select>
+              <span class="settings-hint">Free tier: 5,000 lookups/month. The account is tied to the node picked at signup.</span>
+            </div>
+          </div>
         </div>
-        <div class="settings-row-inline">
-          <button id="clearPdnsAsnCacheBtn" class="btn btn-secondary btn-small">
-            <i class="fa-solid fa-broom" aria-hidden="true"></i> Clear PDNS / ASN Cache
-          </button>
-          <button id="viewPdnsAsnCacheBtn" class="btn btn-secondary btn-small">
-            <i class="fa-solid fa-list" aria-hidden="true"></i> View Cache
-          </button>
-          <span class="settings-hint">Passive DNS and ASN results are cached for 24 h.</span>
+        <!-- 4. Enrichment Providers -->
+        <div class="settings-section" id="settingsProviders">
+          <div class="settings-section-header">
+            <i class="fa-solid fa-shield-halved" aria-hidden="true"></i> Enrichment Providers
+          </div>
+          <div class="settings-section-body">
+            <p class="settings-hint">Choose which services are queried when you trigger enrichment. All lookups are local and on-demand only.</p>
+            <div class="settings-provider-grid" id="enrichmentProviderToggles" role="group" aria-label="Enrichment providers">
+              <label><input type="checkbox" id="providerToggle_virustotal" checked> VirusTotal</label>
+              <label><input type="checkbox" id="providerToggle_ipinfo" checked> ipinfo.io</label>
+              <label><input type="checkbox" id="providerToggle_abuseipdb" checked> AbuseIPDB</label>
+              <label><input type="checkbox" id="providerToggle_ipaddressto" checked> IPAddress.to</label>
+              <label><input type="checkbox" id="providerToggle_scamalytics" checked> Scamalytics</label>
+              <label><input type="checkbox" id="providerToggle_urlscan" checked> urlscan.io</label>
+              <label><input type="checkbox" id="providerToggle_malwarebazaar" checked> MalwareBazaar</label>
+              <label><input type="checkbox" id="providerToggle_urlhaus" checked> URLhaus</label>
+              <label><input type="checkbox" id="providerToggle_phishtank" checked> PhishTank</label>
+              <label><input type="checkbox" id="providerToggle_crtsh" checked> crt.sh</label>
+              <!-- f-enrich -->
+              <label title="Registration date, registrar, status and nameservers via rdap.org"><input type="checkbox" id="providerToggle_rdap" checked> RDAP (domain age)</label>
+              <label title="Current A/AAAA/MX/NS/TXT via DNS-over-HTTPS (Cloudflare, Google fallback)"><input type="checkbox" id="providerToggle_dns" checked> DNS (DoH)</label>
+              <!-- end f-enrich -->
+            </div>
+            <div class="settings-row-inline">
+              <label class="settings-check">
+                <input type="checkbox" id="enableGraphToggle" checked> IOC correlation graph
+              </label>
+              <span class="settings-hint">Visualises relationships between indicators after analysis.</span>
+            </div>
+            <details id="rateLimitDetails">
+              <summary class="subsection-summary">
+                <i class="fa-solid fa-gauge-high" aria-hidden="true"></i> Agent Rate Limit Status
+              </summary>
+              <div id="rateLimitStatusContainer" class="rate-limit-box">
+                <div class="settings-hint">Open to load status…</div>
+              </div>
+            </details>
+          </div>
         </div>
-      </div>
-    </div>
+        <!-- 5. OSINT Sources -->
+        <div class="settings-section" id="settingsOsint">
+          <div class="settings-section-header">
+            <i class="fa-solid fa-globe" aria-hidden="true"></i> OSINT Sources
+          </div>
+          <div class="settings-section-body">
+            <div class="settings-row-inline">
+              <label class="settings-label" for="bulkLinkPreference">Markdown link target</label>
+              <select id="bulkLinkPreference" class="settings-select">
+                <option value="VirusTotal">VirusTotal</option>
+                <option value="urlscan">urlscan</option>
+                <option value="AbuseIPDB">AbuseIPDB</option>
+                <option value="Pulsedive">Pulsedive</option>
+                <option value="Shodan">Shodan</option>
+                <option value="ThreatFox">ThreatFox</option>
+                <option value="MalwareBazaar">MalwareBazaar</option>
+                <option value="URLhaus">URLhaus</option>
+                <option value="Hybrid Analysis">Hybrid Analysis</option>
+                <option value="CustomFirst">Custom (first)</option>
+              </select>
+              <button id="saveBulkLinkPref" class="btn btn-secondary btn-small">Save</button>
+            </div>
+            <div>
+              <div class="settings-row-inline">
+                <span class="settings-hint grow">Custom sources appear as OSINT links on every IOC. Use <code>{{IOC}}</code> as the value placeholder.</span>
+                <button class="btn btn-primary btn-small" id="addOsintBtn">
+                  <i class="fa-solid fa-plus" aria-hidden="true"></i> Add Source
+                </button>
+                <!-- f-osint -->
+                <button class="btn btn-secondary btn-small" id="osintAddRecommendedBtn" title="Add a curated set of public lookup sources (skips ones you already have)">
+                  <i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Add recommended
+                </button>
+                <!-- end f-osint -->
+              </div>
+              <div class="osint-sources-list" id="osintSourcesList">
+                <div class="empty-state">
+                  <i class="fa-solid fa-globe"></i>
+                  <div>No custom OSINT sources configured</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
 
-    <!-- 7. Keyboard Shortcuts (reference) -->
-    <details class="settings-section" style="margin-bottom:10px;">
-      <summary class="settings-section-header tool-card-summary">
-        <i class="fa-solid fa-keyboard" aria-hidden="true"></i> Keyboard Shortcuts
-        <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
-      </summary>
-      <div class="settings-section-body">
-        <div class="settings-shortcuts-list">
-          <div class="settings-shortcut-row"><span>Open SOC Toolkit</span><span><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd></span></div>
-          <div class="settings-shortcut-row"><span>Analyze IOCs (in the IOC input)</span><span><kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>Enter</kbd></span></div>
-          <div class="settings-shortcut-row"><span>Toggle snippet expansion</span><span><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd></span></div>
-          <div class="settings-shortcut-row"><span>Show snippets on page</span><span><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>L</kbd></span></div>
-          <div class="settings-shortcut-row"><span>IOC Analysis tab</span><span><kbd>Alt</kbd>+<kbd>1</kbd></span></div>
-          <div class="settings-shortcut-row"><span>Tools tab</span><span><kbd>Alt</kbd>+<kbd>2</kbd></span></div>
-          <div class="settings-shortcut-row"><span>Snippets tab</span><span><kbd>Alt</kbd>+<kbd>3</kbd></span></div>
-          <div class="settings-shortcut-row"><span>Settings tab</span><span><kbd>Alt</kbd>+<kbd>4</kbd></span></div>
+        <!-- OSINT Source Editor (hidden, shown inline) -->
+        <div id="osintEditor" style="display:none;" class="settings-section">
+          <div class="settings-section-header">
+            <i class="fa-solid fa-pen" aria-hidden="true"></i> OSINT Source Editor
+            <div class="settings-section-actions">
+              <button class="btn btn-secondary btn-small" id="osintCancelBtn">Cancel</button>
+              <button class="btn btn-primary btn-small" id="osintSaveBtn">Save</button>
+            </div>
+          </div>
+          <div class="settings-section-body">
+            <div class="settings-row-inline">
+              <input id="osintNameInput" class="settings-input" aria-label="OSINT source name" placeholder="Source name (e.g. My Internal Tool)" />
+            </div>
+            <input id="osintUrlInput" class="settings-input settings-input-mono wide" aria-label="OSINT URL template (https only, use {{IOC}})" placeholder="URL template — e.g. https://tool.company.com/search?q={{IOC}}" />
+            <!-- f-osint -->
+            <div class="settings-hint">Placeholders: <code>{{IOC}}</code> <code>{{IOC_RAW}}</code> <code>{{IOC_B64}}</code> <code>{{IOC_DEFANGED}}</code> <code>{{IOC_LOWER}}</code> <code>{{TYPE}}</code> <code>{{DOMAIN}}</code> <code>{{IP}}</code> <code>{{FILENAME}}</code>. Only after the host.</div>
+            <div class="settings-label" id="osintTypesLabel">Show for IOC types (none checked = all)</div>
+            <div id="osintTypesPicker" class="type-picker" role="group" aria-labelledby="osintTypesLabel"></div>
+            <!-- end f-osint -->
+          </div>
         </div>
-      </div>
-    </details>
+        <!-- allowlist -->
+        <style>
+          /* Known-good rows: the value and type step back, a quiet ok-tinted
+             badge carries the reason. No row-wide opacity, so text keeps AA. */
+          .ioc-item.known-good .ioc-value { color: var(--fg-muted); }
+          .ioc-item.known-good .ioc-type { --tc: var(--fg-subtle); }
+          .known-good-badge {
+            display: inline-flex; align-items: center; height: 18px;
+            padding: 0 5px; border-radius: 3px; font-size: 10px; font-weight: 600;
+            letter-spacing: 0.04em; text-transform: uppercase;
+            border: 1px solid color-mix(in srgb, var(--success-color) 35%, transparent);
+            background: color-mix(in srgb, var(--success-color) 10%, transparent);
+            color: var(--success-color); white-space: nowrap;
+          }
+          .known-good-reason {
+            font-size: 11px; color: var(--text-secondary); max-width: 180px;
+            overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+            min-width: 0; flex: 0 1 auto;
+          }
+          /* Narrow side panel: the reason shrinks with an ellipsis instead of
+             widening the known-good row past the panel. */
+          body.panel .known-good-reason { max-width: 100%; }
+          @media (max-width: 600px) { .known-good-reason { max-width: 100%; } }
+          #allowlistHideToggle.active { background: var(--accent-soft); border-color: var(--accent); color: var(--fg); }
+          #allowlistErrors { color: var(--warning-color); }
+        </style>
+        <div class="settings-section" id="allowlistSection">
+          <div class="settings-section-header">
+            <i class="fa-solid fa-circle-check" aria-hidden="true"></i> Allowlist (known-good)
+          </div>
+          <div class="settings-section-body">
+            <p class="settings-hint">Matching IOCs stay in the results, muted and badged known-good with the reason. They are skipped by auto-enrich, the graph and Copy All / export unless you include them below. Use the check button on a result row to add it here.</p>
+            <div class="settings-row-inline">
+              <label class="settings-check">
+                <input type="checkbox" id="allowlistEnabled" checked> Mark known-good IOCs
+              </label>
+              <span class="settings-hint" id="allowlistStatus"></span>
+            </div>
+            <div class="settings-provider-grid" role="group" aria-label="Built-in allowlists">
+              <label><input type="checkbox" id="allowlistBuiltinPrivateIps" checked> Private / reserved IPs</label>
+              <label><input type="checkbox" id="allowlistBuiltinLocalNames" checked> localhost, .local, .internal, .corp, .lan</label>
+              <label title="microsoft.com, windowsupdate.com, google.com, gstatic.com, apple.com, Akamai, cloudflare.com, amazonaws.com (root only), github.com and a few more. Bare domains only: URLs on these sites and shared hosting (github.io, pages.dev, S3 buckets ...) are never suppressed."><input type="checkbox" id="allowlistBuiltinMajorInfra" checked> Major infrastructure domains</label>
+            </div>
+            <div>
+              <label class="settings-label-block" for="allowlistEntries">Your allowlist (one per line)</label>
+              <textarea id="allowlistEntries" class="snippet-content-input settings-input-mono allowlist-entries" spellcheck="false" placeholder="corp.example.com&#10;*.corp.example.com&#10;10.20.0.0/16&#10;2001:db8:1::/48&#10;d41d8cd98f00b204e9800998ecf8427e&#10;file:C:\Windows\System32\svchost.exe&#10;# comments start with #"></textarea>
+              <p class="settings-hint">Exact domain, <code>*.domain</code> (domain and subdomains), IPv4/IPv6, CIDR, URL, hash, or <code>type:value</code> (e.g. <code>ip:</code>, <code>domain:</code>, <code>file:</code>). Wildcards on shared hosting are refused.</p>
+              <div id="allowlistErrors" class="settings-hint" role="status" hidden></div>
+            </div>
+            <div class="settings-row-inline">
+              <button id="allowlistSaveBtn" class="btn btn-primary btn-small">Save</button>
+              <button id="allowlistImportBtn" class="btn btn-secondary btn-small"><i class="fa-solid fa-file-import" aria-hidden="true"></i> Import</button>
+              <button id="allowlistExportBtn" class="btn btn-secondary btn-small"><i class="fa-solid fa-file-export" aria-hidden="true"></i> Export</button>
+              <input type="file" id="allowlistImportFile" aria-label="Allowlist file to import" accept=".txt,text/plain" hidden>
+            </div>
+            <div class="settings-row-inline">
+              <label class="settings-check">
+                <input type="checkbox" id="allowlistIncludeKnownGood"> Include known-good in Copy All and exports
+              </label>
+            </div>
+            <div class="settings-row-inline">
+              <label class="settings-check">
+                <input type="checkbox" id="allowlistGraphKnownGood"> Show known-good in the IOC graph
+              </label>
+            </div>
+          </div>
+        </div>
+        <!-- end allowlist -->
+        </section>
+        <section class="settings-group" aria-labelledby="settingsGroupData">
+          <h2 class="settings-group-title" id="settingsGroupData">Data &amp; privacy</h2>
+        <div class="settings-section" id="privacyConsentSection">
+          <div class="settings-section-header">
+            <i class="fa-solid fa-user-shield" aria-hidden="true"></i> Privacy &amp; Consent
+          </div>
+          <div class="settings-section-body">
+            <p class="settings-hint">Enrichment and Ask AI send IOC data to third-party services. The first time you use either, you will be asked to confirm. You can revoke consent here at any time.</p>
 
-    <div class="settings-section" id="privacyConsentSection">
-      <div class="settings-section-header">
-        <i class="fa-solid fa-user-shield" aria-hidden="true"></i> Privacy &amp; Consent
-      </div>
-      <div class="settings-section-body">
-        <p class="settings-hint">Enrichment and Ask AI send IOC data to third-party services. The first time you use either, you will be asked to confirm. You can revoke consent here at any time.</p>
+            <div class="settings-row-inline stack">
+              <div class="settings-label-block">Enrichment consent</div>
+              <div id="consentStatusEnrichment" class="settings-hint">not yet granted (will be requested on first use)</div>
+            </div>
 
-        <div class="settings-row-inline" style="flex-direction:column; align-items:stretch; gap:4px;">
-          <div class="settings-label-block">Enrichment consent</div>
-          <div id="consentStatusEnrichment" class="settings-hint">not yet granted (will be requested on first use)</div>
-        </div>
+            <div class="settings-row-inline stack">
+              <div class="settings-label-block">Ask AI consent</div>
+              <div id="consentStatusAskAi" class="settings-hint">not yet granted (will be requested on first use)</div>
+            </div>
 
-        <div class="settings-row-inline" style="flex-direction:column; align-items:stretch; gap:4px;">
-          <div class="settings-label-block">Ask AI consent</div>
-          <div id="consentStatusAskAi" class="settings-hint">not yet granted (will be requested on first use)</div>
-        </div>
+            <div class="settings-row-inline">
+              <button id="resetConsentBtn" type="button" class="btn btn-secondary btn-small" title="Clear stored consent. You will be asked again the next time you use Enrichment or Ask AI.">
+                <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> Reset consent prompts
+              </button>
+            </div>
 
-        <div class="settings-row-inline">
-          <button id="resetConsentBtn" type="button" class="btn btn-secondary btn-small" title="Clear stored consent. You will be asked again the next time you use Enrichment or Ask AI.">
-            <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> Reset consent prompts
-          </button>
+            <div class="settings-row-inline">
+              <label class="settings-check">
+                <input type="checkbox" id="rememberInputToggle" checked> Remember pasted input and results between opens
+              </label>
+            </div>
+            <div class="settings-row-inline">
+              <label class="settings-label auto" for="rememberInputHours">Forget saved input after</label>
+              <select id="rememberInputHours" class="settings-select">
+                <option value="1">1 hour</option>
+                <option value="8">8 hours</option>
+                <option value="24" selected>24 hours</option>
+                <option value="72">3 days</option>
+                <option value="168">7 days</option>
+                <option value="0">Never (until cleared)</option>
+              </select>
+            </div>
+            <p class="settings-hint">Saved input is kept unencrypted in this browser's extension storage. Turn it off on shared machines.</p>
+            <div class="settings-row-inline">
+              <button id="clearStoredInputBtn" type="button" class="btn btn-secondary btn-small" title="Delete the saved IOC input and last analysis results now.">
+                <i class="fa-solid fa-eraser" aria-hidden="true"></i> Clear stored input &amp; results
+              </button>
+            </div>
+          </div>
         </div>
+        <div class="settings-section" id="askAiSettingsSection">
+          <div class="settings-section-header">
+            <i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Ask AI
+          </div>
+          <div class="settings-section-body">
+            <p class="settings-hint">Ask AI copies a triage prompt to your clipboard and opens your chosen AI chat.</p>
 
-        <div class="settings-row-inline">
-          <label class="settings-label" style="min-width:auto;">
-            <input type="checkbox" id="rememberInputToggle" checked> Remember pasted input and results between opens
-          </label>
-        </div>
-        <div class="settings-row-inline">
-          <label class="settings-label" for="rememberInputHours" style="min-width:auto;">Forget saved input after</label>
-          <select id="rememberInputHours" class="settings-select">
-            <option value="1">1 hour</option>
-            <option value="8">8 hours</option>
-            <option value="24" selected>24 hours</option>
-            <option value="72">3 days</option>
-            <option value="168">7 days</option>
-            <option value="0">Never (until cleared)</option>
-          </select>
-        </div>
-        <p class="settings-hint">Saved input is kept unencrypted in this browser's extension storage. Turn it off on shared machines.</p>
-        <div class="settings-row-inline">
-          <button id="clearStoredInputBtn" type="button" class="btn btn-secondary btn-small" title="Delete the saved IOC input and last analysis results now.">
-            <i class="fa-solid fa-eraser" aria-hidden="true"></i> Clear stored input &amp; results
-          </button>
-        </div>
-      </div>
-    </div>
+            <div class="settings-row-inline">
+              <label class="settings-label" for="askAiPreset">Target chat</label>
+              <select id="askAiPreset" class="settings-select">
+                <option value="Claude">Claude</option>
+                <option value="ChatGPT">ChatGPT</option>
+                <option value="Gemini">Gemini</option>
+                <option value="Copilot">Copilot</option>
+                <option value="Perplexity">Perplexity</option>
+                <option value="Mistral (Le Chat)">Mistral (Le Chat)</option>
+                <option value="Custom…">Custom…</option>
+              </select>
+            </div>
 
-    <div class="settings-section" id="askAiSettingsSection">
-      <div class="settings-section-header">
-        <i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Ask AI
-      </div>
-      <div class="settings-section-body">
-        <p class="settings-hint">Ask AI copies a triage prompt to your clipboard and opens your chosen AI chat.</p>
+            <div class="settings-row-inline stack">
+              <label class="settings-label-block" for="askAiTargetUrl">Chat URL</label>
+              <input id="askAiTargetUrl" type="url" class="settings-input settings-input-mono" placeholder="https://example.com/chat" />
+            </div>
 
-        <div class="settings-row-inline">
-          <label class="settings-label" for="askAiPreset">Target chat</label>
-          <select id="askAiPreset" class="settings-select">
-            <option value="Claude">Claude</option>
-            <option value="ChatGPT">ChatGPT</option>
-            <option value="Gemini">Gemini</option>
-            <option value="Copilot">Copilot</option>
-            <option value="Perplexity">Perplexity</option>
-            <option value="Mistral (Le Chat)">Mistral (Le Chat)</option>
-            <option value="Custom…">Custom…</option>
-          </select>
-        </div>
+            <div class="settings-row-inline stack">
+              <label class="settings-label-block" for="askAiPromptTemplate">Prompt template <span class="settings-hint">(optional)</span></label>
+              <textarea id="askAiPromptTemplate" class="ioc-input prompt-template" placeholder="Add instructions appended after the IOC table (e.g. tone, format, depth). Leave blank for the default triage prompt."></textarea>
+            </div>
 
-        <div class="settings-row-inline" style="flex-direction:column; align-items:stretch; gap:4px;">
-          <label class="settings-label-block" for="askAiTargetUrl">Chat URL</label>
-          <input id="askAiTargetUrl" type="url" class="settings-input settings-input-mono" placeholder="https://example.com/chat" />
-        </div>
+            <div class="settings-row-inline">
+              <label class="settings-check">
+                <input type="checkbox" id="askAiSendLiveToggle"> Send live (refanged) indicators to the AI chat
+              </label>
+              <span class="settings-hint">Off by default: IOCs are defanged (hxxp, [.]) and the pasted alert text is fenced as untrusted data. Context over 2000 characters is truncated with a marker.</span>
+            </div>
 
-        <div class="settings-row-inline" style="flex-direction:column; align-items:stretch; gap:4px;">
-          <label class="settings-label-block" for="askAiPromptTemplate">Prompt template <span class="settings-hint">(optional)</span></label>
-          <textarea id="askAiPromptTemplate" class="ioc-input" style="min-height:70px; font-size:12px;" placeholder="Add instructions appended after the IOC table (e.g. tone, format, depth). Leave blank for the default triage prompt."></textarea>
+            <div class="settings-row-inline">
+              <button id="askAiResetBtn" class="btn btn-secondary btn-small">
+                <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> Reset to default
+              </button>
+            </div>
+          </div>
         </div>
-
-        <div class="settings-row-inline">
-          <label class="settings-label" style="min-width:auto;">
-            <input type="checkbox" id="askAiSendLiveToggle"> Send live (refanged) indicators to the AI chat
-          </label>
-          <span class="settings-hint">Off by default: IOCs are defanged (hxxp, [.]) and the pasted alert text is fenced as untrusted data. Context over 2000 characters is truncated with a marker.</span>
+        <!-- f-redact -->
+        <div class="settings-section" id="askAiRedactionSection">
+          <div class="settings-section-header">
+            <i class="fa-solid fa-user-secret" aria-hidden="true"></i> Ask AI redaction
+          </div>
+          <div class="settings-section-body">
+            <p class="settings-hint">Ask AI always shows a preview of the exact prompt before copying it. These are the default redaction toggles for that preview. Placeholders (USER_1, HOST_1, IP_1, EMAIL_1, SECRET_1) replace the values; the mapping stays in this popup and is never copied.</p>
+            <div class="settings-row-inline">
+              <label class="settings-check">
+                <input type="checkbox" id="askAiRedactDefault_secrets" checked> Secrets (keys, tokens, passwords)
+              </label>
+            </div>
+            <div class="settings-row-inline">
+              <label class="settings-check">
+                <input type="checkbox" id="askAiRedactDefault_usernames" checked> Usernames
+              </label>
+            </div>
+            <div class="settings-row-inline">
+              <label class="settings-check">
+                <input type="checkbox" id="askAiRedactDefault_internalIps" checked> Internal IPs (private ranges)
+              </label>
+            </div>
+            <div class="settings-row-inline">
+              <label class="settings-check">
+                <input type="checkbox" id="askAiRedactDefault_internalHosts" checked> Internal hostnames (.local, .corp, NetBIOS)
+              </label>
+            </div>
+            <div class="settings-row-inline">
+              <label class="settings-check">
+                <input type="checkbox" id="askAiRedactDefault_emails"> Email addresses
+              </label>
+            </div>
+          </div>
         </div>
-
-        <div class="settings-row-inline">
-          <button id="askAiResetBtn" class="btn btn-secondary btn-small">
-            <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> Reset to default
-          </button>
+        <!-- 6. Storage -->
+        <div class="settings-section" id="settingsStorage">
+          <div class="settings-section-header">
+            <i class="fa-solid fa-database" aria-hidden="true"></i> Storage
+          </div>
+          <div class="settings-section-body">
+            <div id="storageIndicator">
+              <div class="settings-row-inline">
+                <span class="settings-hint">Storage usage</span>
+                <span id="storageText" class="settings-hint push">Calculating...</span>
+              </div>
+              <div class="meter">
+                <div id="storageBar" class="meter-fill"></div>
+              </div>
+            </div>
+            <div class="settings-row-inline">
+              <span class="settings-hint" id="clearOldDataDaysLabel">Clear cached data older than</span>
+              <select id="clearOldDataDays" class="settings-select" aria-labelledby="clearOldDataDaysLabel">
+                <option value="7">7 days</option>
+                <option value="14">14 days</option>
+                <option value="30" selected>30 days</option>
+                <option value="60">60 days</option>
+                <option value="90">90 days</option>
+              </select>
+              <button id="clearOldDataBtn" class="btn btn-secondary btn-small">
+                <i class="fa-solid fa-broom" aria-hidden="true"></i> Clear
+              </button>
+            </div>
+            <div class="settings-row-inline">
+              <button id="clearPdnsAsnCacheBtn" class="btn btn-secondary btn-small">
+                <i class="fa-solid fa-broom" aria-hidden="true"></i> Clear PDNS / ASN Cache
+              </button>
+              <button id="viewPdnsAsnCacheBtn" class="btn btn-secondary btn-small">
+                <i class="fa-solid fa-list" aria-hidden="true"></i> View Cache
+              </button>
+              <span class="settings-hint">Passive DNS and ASN results are cached for 24 h.</span>
+            </div>
+          </div>
         </div>
-      </div>
-    </div>
-
-    <!-- f-redact -->
-    <div class="settings-section" id="askAiRedactionSection">
-      <div class="settings-section-header">
-        <i class="fa-solid fa-user-secret" aria-hidden="true"></i> Ask AI redaction
-      </div>
-      <div class="settings-section-body">
-        <p class="settings-hint">Ask AI always shows a preview of the exact prompt before copying it. These are the default redaction toggles for that preview. Placeholders (USER_1, HOST_1, IP_1, EMAIL_1, SECRET_1) replace the values; the mapping stays in this popup and is never copied.</p>
-        <div class="settings-row-inline">
-          <label class="settings-label" style="min-width:auto;">
-            <input type="checkbox" id="askAiRedactDefault_secrets" checked> Secrets (keys, tokens, passwords)
-          </label>
-        </div>
-        <div class="settings-row-inline">
-          <label class="settings-label" style="min-width:auto;">
-            <input type="checkbox" id="askAiRedactDefault_usernames" checked> Usernames
-          </label>
-        </div>
-        <div class="settings-row-inline">
-          <label class="settings-label" style="min-width:auto;">
-            <input type="checkbox" id="askAiRedactDefault_internalIps" checked> Internal IPs (private ranges)
-          </label>
-        </div>
-        <div class="settings-row-inline">
-          <label class="settings-label" style="min-width:auto;">
-            <input type="checkbox" id="askAiRedactDefault_internalHosts" checked> Internal hostnames (.local, .corp, NetBIOS)
-          </label>
-        </div>
-        <div class="settings-row-inline">
-          <label class="settings-label" style="min-width:auto;">
-            <input type="checkbox" id="askAiRedactDefault_emails"> Email addresses
-          </label>
-        </div>
+        </section>
       </div>
     </div>
 
@@ -3299,34 +3168,34 @@
         </div>
         <div style="color:var(--text-secondary); font-size:12px;">
         <div class="settings-row-inline">
-          <label class="settings-label" style="min-width:auto;">
+          <label class="settings-check">
             <input type="checkbox" id="askAiRedact_secrets" checked> Secrets (keys, tokens, passwords) <span id="askAiRedact_secretsCount" class="settings-hint"></span>
           </label>
         </div>
         <div class="settings-row-inline">
-          <label class="settings-label" style="min-width:auto;">
+          <label class="settings-check">
             <input type="checkbox" id="askAiRedact_usernames" checked> Usernames <span id="askAiRedact_usernamesCount" class="settings-hint"></span>
           </label>
         </div>
         <div class="settings-row-inline">
-          <label class="settings-label" style="min-width:auto;">
+          <label class="settings-check">
             <input type="checkbox" id="askAiRedact_internalIps" checked> Internal IPs (private ranges) <span id="askAiRedact_internalIpsCount" class="settings-hint"></span>
           </label>
         </div>
         <div class="settings-row-inline">
-          <label class="settings-label" style="min-width:auto;">
+          <label class="settings-check">
             <input type="checkbox" id="askAiRedact_internalHosts" checked> Internal hostnames (.local, .corp, NetBIOS) <span id="askAiRedact_internalHostsCount" class="settings-hint"></span>
           </label>
         </div>
         <div class="settings-row-inline">
-          <label class="settings-label" style="min-width:auto;">
+          <label class="settings-check">
             <input type="checkbox" id="askAiRedact_emails"> Email addresses <span id="askAiRedact_emailsCount" class="settings-hint"></span>
           </label>
         </div>
         </div>
         <div id="askAiRedactSecretWarning" role="alert" style="display:none; margin:8px 0; padding:8px; border:1px solid var(--danger-color); border-radius:6px; color:var(--text-primary); font-size:12px;">
           <div id="askAiRedactSecretWarningText"></div>
-          <label class="settings-label" style="min-width:auto; margin-top:6px;">
+          <label class="settings-check">
             <input type="checkbox" id="askAiRedactSecretAck"> Send these secrets unredacted
           </label>
         </div>
