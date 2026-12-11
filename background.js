@@ -1627,6 +1627,11 @@ async function fetchRdap(domain) {
     await setCachedAgentResult('rdap', 'domain', domain, none);
     return none;
   } catch (err) {
+    // Keyless: a 401/403 is the service refusing the client (bot filter,
+    // abuse block), not a bad API key.
+    if (err && (err.status === 401 || err.status === 403)) {
+      return sourceError('rdap', 'RDAP', 'UNKNOWN_ERROR', { apiUrl, errorMessage: `RDAP server refused the request (HTTP ${err.status})` });
+    }
     return sourceError('rdap', 'RDAP', err, { apiUrl });
   }
 }
@@ -1640,7 +1645,8 @@ function dohRecordValue(type, data) {
     v.replace(/"((?:[^"\\]|\\.)*)"/g, (_, s) => { parts.push(s.replace(/\\(.)/g, '$1')); return ''; });
     v = parts.join('');
   } else if (type !== 'TXT') {
-    v = v.replace(/\.$/, '');
+    // Drop the FQDN root dot, but keep a null MX ("0 .", RFC 7505) intact.
+    v = v.replace(/([^\s.])\.$/, '$1');
   }
   return v;
 }

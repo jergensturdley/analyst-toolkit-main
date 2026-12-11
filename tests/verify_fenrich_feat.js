@@ -233,6 +233,25 @@ function dohAnswers(name, type) {
     assert.strictEqual(rdap.errorCode, 'NO_DATA');
   });
 
+  await test('RDAP: a 403 from the keyless service is not reported as API_KEY_INVALID', async () => {
+    bg.resetState();
+    bg.storageData.enrichmentProviders = { ...onlyNew, dns: false };
+    rdapAndDnsFetch({ rdap: () => jsonResponse({}, { status: 403 }) });
+    const { payload } = await bg.dispatch({ action: 'agentEnrich', iocType: 'domain', ioc: 'example.info' });
+    const rdap = payload.sources.find((s) => s.provider === 'rdap');
+    assert.strictEqual(rdap.status, 'error');
+    assert.strictEqual(rdap.errorCode, 'UNKNOWN_ERROR');
+    assert.ok(/HTTP 403/.test(rdap.errorMessage), rdap.errorMessage);
+  });
+
+  await test('DNS: null MX "0 ." (RFC 7505) is kept, FQDN dots stripped', () => {
+    const v = grab('dohRecordValue');
+    assert.strictEqual(v('MX', '0 .'), '0 .');
+    assert.strictEqual(v('MX', '10 mx.example.com.'), '10 mx.example.com');
+    assert.strictEqual(v('NS', 'ns1.example.net.'), 'ns1.example.net');
+    assert.strictEqual(v('TXT', 'unquoted text.'), 'unquoted text.', 'dns.google TXT kept verbatim');
+  });
+
   await test('RDAP: non-object body is PARSE_ERROR and not cached', async () => {
     bg.resetState();
     bg.storageData.enrichmentProviders = { ...onlyNew, dns: false };

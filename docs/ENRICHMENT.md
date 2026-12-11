@@ -46,7 +46,11 @@ permission prompt. A registry without CORS fails as `NETWORK_ERROR`.
   parent name answered
 - Subdomains: registries 404 on `www.example.com`, so a 404 retries the parent
   name (up to 4 names, never fewer than two labels); each try costs a slot
-- Nothing found: `no_data` / `NO_DATA`. A non-object body: `PARSE_ERROR`
+- Nothing found: `no_data` / `NO_DATA`. A non-object body: `PARSE_ERROR`.
+  A 401/403 is reported as `UNKNOWN_ERROR` ("RDAP server refused the
+  request"), not `API_KEY_INVALID`: the service is keyless. rdap.org's
+  Cloudflare front end returns 403 to non-browser User-Agents such as Node's
+  `node`, which browsers never send
 - Summary: `domainAgeDays`, `registered`, `newlyRegistered` and the tag
   `newly-registered`. The verdict is not changed
 - Cache: its own entry `agent2_rdap_domain_<domain>` for 7 days (success and
