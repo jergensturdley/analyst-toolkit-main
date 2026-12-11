@@ -152,6 +152,62 @@ function test(name, fn) {
     }
   });
 
+  // ---------------------------------------------------------------- popup x bg: urlscan
+  console.log('\n--- urlscan canSubmit -> urlscanSubmit end to end ---');
+
+  await test('urlscan: no-hit enrichment offers the button; submit round-trips through background and links the report page', async () => {
+    const { loadBackgroundToolkit, jsonResponse } = require('./background_harness.js');
+    const bg = await loadBackgroundToolkit(ROOT);
+    bg.resetState();
+    bg.storageData.urlscanApiKey = 'k';
+    const target = 'https://evil.example/login';
+    const methods = [];
+    bg.setFetchImpl((u, opts) => {
+      const url = String(u);
+      methods.push(`${(opts && opts.method) || 'GET'} ${url}`);
+      if (url.includes('urlscan.io/api/v1/search/')) return jsonResponse({ results: [], total: 0 });
+      if (url.endsWith('urlscan.io/api/v1/scan/')) return jsonResponse({ uuid: 'u-1' });
+      if (url.includes('urlscan.io/api/v1/result/')) {
+        return jsonResponse({ page: { domain: 'evil.example', ip: '203.0.113.9' }, verdicts: { overall: { score: 90, malicious: true, categories: ['phishing'] } } });
+      }
+      return jsonResponse({}, { status: 404 });
+    });
+
+    // 1. Enrichment only searches and hands the popup canSubmit.
+    const { payload: agg } = await bg.dispatch({ action: 'agentEnrich', iocType: 'url', ioc: target });
+    assert.ok(!methods.some((m) => m.startsWith('POST') && m.includes('urlscan')), 'enrichment must not submit: ' + methods.join('\n'));
+    const us = (agg.sources || []).find((s) => s.provider === 'urlscan');
+    assert.ok(us && us.canSubmit === true, 'urlscan source must carry canSubmit: ' + JSON.stringify(us));
+
+    // 2. The popup renders the button for exactly that IOC.
+    harness.document.getElementById('enrichmentDetailPanel').scrollIntoView = () => {};
+    const cards = harness.document.getElementById('enrichmentSourceCards');
+    toolkit.showEnrichmentPanel(agg);
+    const m = /class="btn btn-small urlscan-submit-btn" data-url="([^"]*)"/.exec(cards.innerHTML);
+    assert.ok(m, 'submit button rendered');
+    const dataUrl = m[1].replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#039;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+    assert.strictEqual(dataUrl, target);
+
+    // 3. Click: popup -> runtime message -> background router -> reply -> render.
+    harness.storage.set({ socConsent: { enrichment: true } });
+    const origSend = harness.globals.chrome.runtime.sendMessage;
+    harness.globals.chrome.runtime.sendMessage = (msg, cb) => { bg.dispatch(msg).then((r) => cb(r.payload)); };
+    const out = { innerHTML: '', textContent: '' };
+    const btn = { disabled: false, getAttribute: () => dataUrl, parentElement: { querySelector: () => out } };
+    let res;
+    try {
+      res = await toolkit._submitUrlscan(btn);
+    } finally {
+      harness.globals.chrome.runtime.sendMessage = origSend;
+      harness.storage.remove(['socConsent']);
+    }
+    assert.strictEqual(res && res.status, 'success', JSON.stringify(res));
+    assert.ok(methods.some((x) => x.startsWith('POST') && x.endsWith('/api/v1/scan/')), 'explicit submit POSTs a scan');
+    assert.ok(out.innerHTML.includes('href="https://urlscan.io/result/u-1/"'), 'links the human report page: ' + out.innerHTML);
+    assert.ok(!/href="https:\/\/urlscan\.io\/api\//.test(out.innerHTML), 'must not link the JSON API: ' + out.innerHTML);
+    assert.ok(!(`agent2_url_url_${target}` in bg.storageData), 'stale no-hit aggregate dropped so the next enrichment sees the scan');
+  });
+
   // __MORE_TESTS__
 
   console.log('\nTest Summary:');

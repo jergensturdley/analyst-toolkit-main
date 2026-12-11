@@ -4711,7 +4711,9 @@ class SOCToolkit {
         const display = typeof v === 'object' ? JSON.stringify(v) : String(v);
         return `<span class="source-data-line"><b>${this.escapeHtml(k)}:</b> ${this.escapeHtml(display.slice(0, 120))}</span>`;
       }).join('');
-    const candidates = [res.apiUrl, data.reportUrl, data.resultUrl, data.result];
+    // background's normalizeUrlscanResult puts the human report page in
+    // data.scanLink; apiUrl is the JSON API endpoint, last resort only.
+    const candidates = [data.scanLink, data.reportUrl, data.resultUrl, data.result, res.apiUrl];
     const link = candidates.find((u) => typeof u === 'string' && u.startsWith('https://'));
     const linkHtml = link
       ? `<a class="source-link" href="${this.escapeHtml(link)}" target="_blank" rel="noopener noreferrer"><i class="fa-solid fa-arrow-up-right-from-square"></i> Scan result</a>`
