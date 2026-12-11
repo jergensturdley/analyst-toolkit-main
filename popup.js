@@ -2084,11 +2084,11 @@ class SOCToolkit {
     await new Promise((resolve) => {
       try {
         chrome.storage.local.get(['socSettings', 'savedIOCInput', 'lastAnalysisResults', 'cyberchefUrl', 'virustotalApiKey', 'ipinfoApiKey', 'abuseipdbApiKey', 'urlscanApiKey', 'scamalyticsUsername', 'scamalyticsApiKey', 'scamalyticsNode'], (res) => {
+          const defaults = { autoAnalyze: true, enableGraph: true, theme: 'arc', autoEnrich: false, graphCollapsed: false, linksExpanded: false };
+          const s = res.socSettings || defaults;
           // A throw inside this callback would leave the promise pending
           // forever and stall init (UI-1); always resolve.
           try {
-          const defaults = { autoAnalyze: true, enableGraph: true, theme: 'arc', autoEnrich: false, graphCollapsed: false, linksExpanded: false };
-          const s = res.socSettings || defaults;
           this.autoAnalyze = s.autoAnalyze ?? true;
           this.autoEnrich = s.autoEnrich ?? false;
           this.enableGraph = s.enableGraph ?? true;
