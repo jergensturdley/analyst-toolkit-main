@@ -39,6 +39,7 @@ REQUIRED=(
   popup.js
   popup.html
   triage_prompt.js
+  regex_worker.js
   tlds.js
   vis-network.js
   icons/icon16.png

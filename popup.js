@@ -1,7 +1,7 @@
 // SOC Analyst Toolkit - Popup JavaScript
 "use strict";
 
-// Note: HTML escaping is provided by SOCToolkit#escapeHtml (popup.js:2010).
+// Note: HTML escaping is provided by SOCToolkit#escapeHtml (in the IOC helpers section).
 // Call sites in this file use `this.escapeHtml(...)` so the class method is
 // resolved; do not introduce a top-level `escapeHtml` that would shadow it.
 
@@ -134,6 +134,12 @@ function validateAskAiTargetUrl(url) {
 
 const AUTO_ENRICH_CAP = 5; // ponytail: fixed cap; expose in settings only if quota complaints arrive
 
+// Regex tester budget (UI-3): patterns run in regex_worker.js and the worker
+// is terminated after REGEX_TIMEOUT_MS; input text is capped so a huge paste
+// cannot stall the worker hand-off either.
+const REGEX_TIMEOUT_MS = 500;
+const REGEX_TEXT_LIMIT = 200000;
+
 class SOCToolkit {
   constructor() {
     this.currentTab = 'ioc';
@@ -151,6 +157,13 @@ class SOCToolkit {
     this.currentTheme = 'arc'; // Default theme
     this.tlds = new Set();
     this.autoEnrich = false;
+    // Privacy (UI-6): persist pasted input/results across opens, and forget
+    // them after N hours (0 = keep until cleared).
+    this.rememberInput = true;
+    this.rememberInputHours = 24;
+    // Ask AI (UI-7): indicators go into the prompt defanged unless the
+    // analyst opts in to live values.
+    this.askAiSendLive = false;
     this.graphCollapsed = false;
     this.linksExpanded = false;
     this.activeFilter = 'all';
@@ -191,9 +204,14 @@ class SOCToolkit {
   }
 
   async init() {
+    // Each init step is isolated (UI-1): one bad stored record must not abort
+    // the rest of init (OSINT sources, pending analysis, TLDs).
+    const step = (name, fn) => this._initStep(name, fn);
     // Version label reads from the manifest so it cannot drift from the release.
-    const versionLabel = document.getElementById('versionLabel');
-    if (versionLabel) versionLabel.textContent = `v${chrome.runtime.getManifest().version}`;
+    step('version label', () => {
+      const versionLabel = document.getElementById('versionLabel');
+      if (versionLabel) versionLabel.textContent = `v${chrome.runtime.getManifest().version}`;
+    });
 
     // The background opens the floating window at popup.html?float=1 and the
     // side panel at popup.html?panel=1; the toolbar popup loads without a
@@ -206,8 +224,10 @@ class SOCToolkit {
     }
     this.panelMode = new URLSearchParams(location.search).has('panel');
 
-    this.setupEventListeners();
-    this.setupSystemThemeListener(); // Listen for system theme changes
+    // Synchronous steps: _initStep runs fn before its first await, so these
+    // keep their original ordering relative to the pattern setup below.
+    step('event listeners', () => this.setupEventListeners());
+    step('system theme listener', () => this.setupSystemThemeListener());
     
     // Initialize patterns
     // Unicode letter ranges accepted in IDN hostnames (EX-6). Explicit \u
@@ -539,35 +559,35 @@ class SOCToolkit {
     ];
 
 
-    // Load critical settings first, TLDs lazily
+    // Load settings and the TLD list together. TLDs must be in place before
+    // any pending context-menu analysis runs (UI-2): the 23-entry fallback
+    // drops every IOC on a newer TLD. The import is a local file, so it is fast.
     await Promise.all([
-      this.loadSettings(),
-      this.loadSnippets(),
-      this.loadCustomOsintSources(),
-      this.loadAskAiConfig().then(cfg => this.applyAskAiConfigToUI(cfg))
+      step('load TLDs', () => this.loadTlds()),
+      step('load settings', () => this.loadSettings()),
+      step('load snippets', () => this.loadSnippets()),
+      step('load custom OSINT sources', () => this.loadCustomOsintSources()),
+      step('load Ask AI config', () => this.loadAskAiConfig().then(cfg => this.applyAskAiConfigToUI(cfg)))
     ]);
 
-    this.displaySnippets();
-    this.displayCustomOsintSources();
+    await step('render snippets', () => this.displaySnippets());
+    await step('render custom OSINT sources', () => this.displayCustomOsintSources());
 
     // Check for pending actions from context menu or background
-    await this.checkPendingAnalysis();
+    await step('pending analysis', () => this.checkPendingAnalysis());
 
     // Handle any legacy pending actions
-    chrome.storage.local.get(['pendingAction', 'pendingText'], (result) => {
+    await step('legacy pending action', () => chrome.storage.local.get(['pendingAction', 'pendingText'], (result) => {
       if (result.pendingAction && result.pendingText) {
         this.handlePendingAction(result.pendingAction, result.pendingText);
         chrome.storage.local.remove(['pendingAction', 'pendingText']);
       }
-    });
+    }));
 
     // Notes feature removed; drop orphaned data once.
-    chrome.storage.local.get(['investigationNotes'], (res) => {
+    await step('notes cleanup', () => chrome.storage.local.get(['investigationNotes'], (res) => {
       if (res.investigationNotes !== undefined) chrome.storage.local.remove(['investigationNotes']);
-    });
-
-    // Load TLDs lazily in the background
-    this.loadTlds();
+    }));
   }
 
   async loadTlds() {
@@ -708,7 +728,7 @@ class SOCToolkit {
         .slice(0, 3)
         .map(([k, v]) => {
           const display = typeof v === 'object' ? JSON.stringify(v) : String(v);
-          return `<span class="summary-line"><b>${this.escapeHtml(k)}:</b> ${this.escapeHtml(display.slice(0, 60))}<button class="summary-copy-btn" data-copy="${this.escapeHtml(display)}" title="Copy value"><i class="fa-solid fa-copy"></i></button></span>`;
+          return `<span class="summary-line"><b>${this.escapeHtml(k)}:</b> ${this.escapeHtml(display.slice(0, 60))}<button class="summary-copy-btn" data-copy="${this.escapeHtml(display)}" title="Copy value" aria-label="Copy ${this.escapeHtml(k)}"><i class="fa-solid fa-copy" aria-hidden="true"></i></button></span>`;
         }).join('') : '';
       const name = this.escapeHtml(s.displayName || s.provider || 'Unknown');
       const status = this.escapeHtml(s.status || 'error');
@@ -754,40 +774,57 @@ class SOCToolkit {
     // Use a delay between requests to respect rate limits
     const delay = type === 'url' ? 800 : 600;
 
-    for (let i = 0; i < values.length; i++) {
-      const val = values[i];
-      await new Promise(resolve => setTimeout(resolve, i === 0 ? 0 : delay));
-      
-      chrome.runtime.sendMessage({ action: 'agentEnrich', iocType: type, ioc: val }, (res) => {
-        void chrome.runtime.lastError;
-        completed++;
-        if (!res || res.status === 'error') {
-          failed++;
-        } else {
-          if (res.nodes || res.edges) {
-            let nodeId = null;
-            if (this.graphNodes) {
-              this.graphNodes.forEach((n) => { if (this.getNodeValue(n) === val) nodeId = n.id; });
+    // Every request settles (callback, lastError or a synchronous throw from
+    // a disconnected worker) and the progress toast is removed in finally, so
+    // it can never stay on screen forever (UI-14).
+    const pending = [];
+    try {
+      for (let i = 0; i < values.length; i++) {
+        const val = values[i];
+        await new Promise(resolve => setTimeout(resolve, i === 0 ? 0 : delay));
+        pending.push(new Promise((settle) => {
+          const handle = (res) => {
+            try {
+              completed++;
+              if (!res || res.status === 'error') {
+                failed++;
+              } else {
+                if (res.nodes || res.edges) {
+                  let nodeId = null;
+                  if (this.graphNodes) {
+                    this.graphNodes.forEach((n) => { if (this.getNodeValue(n) === val) nodeId = n.id; });
+                  }
+                  if (nodeId) this.applyAgentResultToGraph(res, nodeId, val);
+                }
+                this._recordEnrichment(type, val, res);
+                // Single-IOC batch runs are effectively a manual enrichment — show the
+                // detail panel so the source data isn't only visible in the graph.
+                if (total === 1) this.showEnrichmentPanel(res);
+              }
+              if (completed < total) updateProgress();
+            } catch (e) {
+              console.error('Enrichment result handling failed:', e);
+            } finally {
+              settle();
             }
-            if (nodeId) this.applyAgentResultToGraph(res, nodeId, val);
+          };
+          try {
+            chrome.runtime.sendMessage({ action: 'agentEnrich', iocType: type, ioc: val }, (res) => {
+              const err = chrome.runtime.lastError;
+              handle(err ? null : res);
+            });
+          } catch (e) {
+            console.warn('agentEnrich could not be sent:', e);
+            handle(null);
           }
-          this._recordEnrichment(type, val, res);
-          // Single-IOC batch runs are effectively a manual enrichment — show the
-          // detail panel so the source data isn't only visible in the graph.
-          if (total === 1) this.showEnrichmentPanel(res);
-        }
-        
-        if (completed === total) {
-          note.remove();
-          this.showNotification(`Enriched ${total - failed}/${total} ${type}s`, failed > 0 ? 'info' : 'success');
-          this._refreshEnrichRemainingItem();
-        } else {
-          updateProgress();
-        }
-
-
-      });
+        }));
+      }
+      await Promise.all(pending);
+    } finally {
+      note.remove();
     }
+    this.showNotification(`Enriched ${total - failed}/${total} ${type}s`, failed > 0 ? 'info' : 'success');
+    this._refreshEnrichRemainingItem();
   }
 
   // === First-use consent gates (privacy disclosure, store-readiness item 7) ===
@@ -818,7 +855,11 @@ class SOCToolkit {
         chrome.storage.local.get(['socConsent'], (res) => {
           const cur = (res && typeof res.socConsent === 'object' && res.socConsent) || {};
           const next = Object.assign({}, cur, partial || {});
-          chrome.storage.local.set({ socConsent: next }, () => resolve(true));
+          chrome.storage.local.set({ socConsent: next }, () => {
+            const err = chrome.runtime.lastError;
+            if (err) console.warn('Failed to save consent:', err.message || err);
+            resolve(!err);
+          });
         });
       } catch (e) {
         resolve(false);
@@ -863,28 +904,50 @@ class SOCToolkit {
           '<p>You can disable specific providers in Settings &gt; Enrichment Providers.</p>'
         ].join('');
       }
+      // Focus returns to whatever opened the dialog (UI-4).
+      const previousFocus = document.activeElement;
+      const focusables = [close, deny, allow].filter(Boolean);
       const cleanup = (decision) => {
         try { modal.style.display = 'none'; } catch (e) {}
         try { allow.removeEventListener('click', allowHandler); } catch (e) {}
         try { deny.removeEventListener('click', denyHandler); } catch (e) {}
         try { close && close.removeEventListener('click', denyHandler); } catch (e) {}
         document.removeEventListener('keydown', keyHandler, true);
+        try { if (previousFocus && typeof previousFocus.focus === 'function') previousFocus.focus(); } catch (e) {}
         resolve(decision);
       };
       const allowHandler = () => cleanup(true);
       const denyHandler = () => cleanup(false);
       const keyHandler = (ev) => {
-        // stopPropagation so the global Escape handler (which clears IOC input)
-        // does not also fire when the user dismisses this modal with Escape.
-        if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); cleanup(false); }
-        else if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); cleanup(true); }
+        // Capture phase + stopPropagation: while the dialog is open no global
+        // shortcut (Escape-clear, Ctrl+Enter, Alt+digit) may act behind it.
+        if (ev.key === 'Escape') {
+          ev.preventDefault(); ev.stopPropagation(); cleanup(false);
+        } else if (ev.key === 'Enter' || ev.key === ' ') {
+          // Only the focused button acts. Enter on Cancel (or anywhere else)
+          // must never grant consent (UI-4).
+          ev.preventDefault(); ev.stopPropagation();
+          const active = document.activeElement;
+          if (active === allow) cleanup(true);
+          else if (active === deny || active === close) cleanup(false);
+        } else if (ev.key === 'Tab') {
+          // Focus trap: cycle through the dialog's own buttons.
+          ev.preventDefault(); ev.stopPropagation();
+          const i = focusables.indexOf(document.activeElement);
+          const n = focusables.length;
+          const next = ev.shiftKey ? (i <= 0 ? n - 1 : i - 1) : (i < 0 || i >= n - 1 ? 0 : i + 1);
+          try { focusables[next].focus(); } catch (e) {}
+        } else {
+          ev.stopPropagation();
+        }
       };
       allow.addEventListener('click', allowHandler);
       deny.addEventListener('click', denyHandler);
       if (close) close.addEventListener('click', denyHandler);
       document.addEventListener('keydown', keyHandler, true);
       modal.style.display = 'flex';
-      try { allow.focus(); } catch (e) {}
+      // Safer default: Cancel has focus, so a stray Enter declines.
+      try { deny.focus(); } catch (e) {}
     });
   }
 
@@ -920,10 +983,13 @@ class SOCToolkit {
         this.switchTab(btn.dataset.tab);
         if (btn.dataset.tab === 'settings') this._refreshConsentStatus();
       });
+      // Roving tabindex (UI-13): arrows move between tabs.
+      btn.addEventListener('keydown', (e) => this._onTabKeydown(e, btn));
     });
 
     // Privacy & Consent — reset prompts
     document.getElementById('resetConsentBtn')?.addEventListener('click', () => this.resetConsent());
+    this._setupPrivacyControls();
 
     // IOC Analysis buttons
     const el = (id) => document.getElementById(id);
@@ -972,9 +1038,9 @@ class SOCToolkit {
 
     if (iocInput) {
       iocInput.addEventListener('input', () => {
-        // Debounced save to storage
+        // Debounced save to storage (skipped when "Remember input" is off)
         this.debounce('saveIOCInput', () => {
-          chrome.storage.local.set({ savedIOCInput: iocInput.value });
+          this._persistAnalysis({ savedIOCInput: iocInput.value });
         }, 1000);
 
         // Auto-analysis (debounced)
@@ -1032,8 +1098,11 @@ class SOCToolkit {
 
     // Keyboard shortcuts
     document.addEventListener('keydown', (e) => {
-      if (e.ctrlKey && e.key === 'Enter') this.analyzeIOCs();
-      if (e.key === 'Escape') this.handleEscapeKey();
+      // Ctrl/Cmd+Enter acts on the focused field only (UI-9).
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') this._handleCtrlEnter(e);
+      // A modal, menu or editor that handled Escape marks it defaultPrevented
+      // (UI-5); only an unclaimed Escape reaches the clear / close path.
+      if (e.key === 'Escape' && !e.defaultPrevented) this.handleEscapeKey();
       // Show keyboard shortcuts with ?
       if (e.key === '?' && !e.target.matches?.('input, textarea')) {
         e.preventDefault();
@@ -1041,10 +1110,10 @@ class SOCToolkit {
       }
       // Quick navigation with numbers
       if (e.altKey && !e.target.matches?.('input, textarea')) {
-        if (e.key === '1') { e.preventDefault(); this.switchTab('ioc'); }
-        if (e.key === '2') { e.preventDefault(); this.switchTab('tools'); }
-        if (e.key === '3') { e.preventDefault(); this.switchTab('snippets'); }
-        if (e.key === '4') { e.preventDefault(); this.switchTab('settings'); }
+        // e.code, not e.key: on macOS Option+1 yields '¡' (UI-13).
+        const digit = this._altDigit(e);
+        const tab = { 1: 'ioc', 2: 'tools', 3: 'snippets', 4: 'settings' }[digit];
+        if (tab) { e.preventDefault(); this.switchTab(tab); }
       }
     });
 
@@ -1133,8 +1202,8 @@ class SOCToolkit {
       chrome.storage.local.get(['socSettings'], (res) => {
         const s = res.socSettings || {};
         s.bulkLinkPreference = val;
-        chrome.storage.local.set({ socSettings: s }, () => {
-          this.showNotification('Bulk link preference saved', 'success');
+        this._storageSet({ socSettings: s }, 'Failed to save the link preference').then((ok) => {
+          if (ok) this.showNotification('Bulk link preference saved', 'success');
         });
       });
     });
@@ -1187,8 +1256,9 @@ class SOCToolkit {
     // CyberChef URL input
     el('cyberchefUrl')?.addEventListener('change', (e) => {
       const url = e.target.value.trim() || 'https://gchq.github.io/CyberChef';
-      chrome.storage.local.set({ cyberchefUrl: url });
-      this.showNotification('CyberChef URL saved', 'success');
+      this._storageSet({ cyberchefUrl: url }, 'Failed to save the CyberChef URL').then((ok) => {
+        if (ok) this.showNotification('CyberChef URL saved', 'success');
+      });
     });
 
     // Ask AI settings: preset dropdown, URL, prompt template, reset
@@ -1385,15 +1455,21 @@ class SOCToolkit {
           container.innerHTML = '<div style="color:var(--danger-color);font-size:11px;">Failed to load rate limit data.</div>';
           return;
         }
+        // Every value is escaped / coerced to a number before it reaches
+        // innerHTML (UI-12).
         const rows = Object.entries(res.status).map(([provider, info]) => {
-          const pct = info.limit > 0 ? Math.round((info.used / info.limit) * 100) : 0;
+          info = info || {};
+          const used = Number(info.used) || 0;
+          const limit = Number(info.limit) || 0;
+          const pct = limit > 0 ? Math.max(0, Math.min(100, Math.round((used / limit) * 100))) : 0;
           const barClass = pct >= 90 ? 'danger' : '';
-          const resetStr = info.resetInMs > 0 ? `resets in ${Math.ceil(info.resetInMs / 60000)}m` : 'reset available';
+          const resetMs = Number(info.resetInMs) || 0;
+          const resetStr = resetMs > 0 ? `resets in ${Math.ceil(resetMs / 60000)}m` : 'reset available';
           return `<div class="rate-limit-row">
-  <span class="rate-limit-provider">${provider}</span>
+  <span class="rate-limit-provider">${this.escapeHtml(provider)}</span>
   <div class="rate-limit-bar-wrap"><div class="rate-limit-bar-fill ${barClass}" style="width:${pct}%"></div></div>
-  <span class="rate-limit-used">${info.used}/${info.limit}</span>
-  <span class="rate-limit-reset">${resetStr}</span>
+  <span class="rate-limit-used">${this.escapeHtml(`${used}/${limit}`)}</span>
+  <span class="rate-limit-reset">${this.escapeHtml(resetStr)}</span>
 </div>`;
         }).join('');
         container.innerHTML = rows || '<div style="color:var(--text-secondary);font-size:11px;">No data.</div>';
@@ -1411,7 +1487,7 @@ class SOCToolkit {
           chrome.storage.local.get(['enrichmentProviders'], (r2) => {
             const prefs = r2.enrichmentProviders || {};
             prefs[pid] = input.checked;
-            chrome.storage.local.set({ enrichmentProviders: prefs });
+            this._storageSet({ enrichmentProviders: prefs }, 'Failed to save provider settings');
           });
         });
       });
@@ -1458,7 +1534,11 @@ class SOCToolkit {
 
   switchTab(tabName) {
     document.querySelectorAll('.tab-btn').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.tab === tabName);
+      const active = btn.dataset.tab === tabName;
+      btn.classList.toggle('active', active);
+      // Keep the ARIA tab state in step with the visual state (UI-13).
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      btn.setAttribute('tabindex', active ? '0' : '-1');
     });
 
     let targetId;
@@ -1495,7 +1575,10 @@ class SOCToolkit {
 
   // IOC Analysis Functions
   analyzeIOCs() {
-    let input = document.getElementById('iocInput').value.trim();
+    // Keep what the analyst typed (often defanged) for persistence and the
+    // Ask AI context; only extraction works on the refanged copy (UI-6).
+    const originalInput = document.getElementById('iocInput').value;
+    let input = originalInput.trim();
     if (!input) {
       this.showNotification('Please enter text to analyze', 'error');
       return;
@@ -1509,22 +1592,16 @@ class SOCToolkit {
     this._osintLinksCache.clear();
     const iocs = this.extractIOCs(input);
     this.lastIOCs = iocs;
-    this.lastIOCInput = input;
+    this.lastIOCInput = originalInput.trim();
     this.displayIOCResults(iocs);
     this.offerCommandLineAnalysis();
     if (this.autoEnrich && iocs.length) {
       this._autoEnrichResults(iocs);
     }
 
-    // Persist last analysis results
-    try {
-      chrome.storage.local.set({ 
-        lastAnalysisResults: iocs,
-        savedIOCInput: input
-      });
-    } catch (e) {
-      console.error('Failed to persist analysis results:', e);
-    }
+    // Persist last analysis results (only when "Remember input" is on). The
+    // original input is stored, not the refanged copy (UI-6).
+    this._persistAnalysis({ lastAnalysisResults: iocs, savedIOCInput: originalInput });
   }
 
   displayIOCResults(iocs) {
@@ -1549,6 +1626,8 @@ class SOCToolkit {
     // Build HTML in memory first, then update DOM once
     const htmlParts = [];
     for (const ioc of iocs) {
+      // New IOC types/categories may arrive from extraction; never assume one.
+      const categoryKey = String(ioc.category || 'unknown').toLowerCase();
       const osintLinks = this.generateOSINTLinks(ioc.value, ioc.category);
       const escapedValue = this.escapeHtml(ioc.value);
       const enrichType = this.normalizeEnrichType(ioc.category);
@@ -1558,19 +1637,19 @@ class SOCToolkit {
         : (enrichType ? '<button class="row-enrich-btn" title="Enrich this IOC">Enrich</button>' : '');
 
       htmlParts.push(`
-        <div class="ioc-item" data-value="${escapedValue}" data-type="${this.escapeHtml(ioc.category.toLowerCase())}">
-          <input type="checkbox" class="ioc-select" />
+        <div class="ioc-item" data-value="${escapedValue}" data-type="${this.escapeHtml(categoryKey)}">
+          <input type="checkbox" class="ioc-select" aria-label="Select ${escapedValue}" />
           <div style="flex: 1;">
             <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 4px;">
               <div class="ioc-value" data-copy="${escapedValue}" title="Click to copy">
                 ${escapedValue}
               </div>
-              <span class="ioc-type type-${this.escapeHtml(ioc.category.toLowerCase())}">${this.escapeHtml(ioc.type || '')}</span>
+              <span class="ioc-type type-${this.escapeHtml(categoryKey)}">${this.escapeHtml(ioc.type || '')}</span>
               <span class="row-status-cell">${statusCell}</span>
               <div class="ioc-actions" style="margin-left: auto; display: flex; gap: 4px;">
                 ${osintLinks.length ? '<button class="row-links-btn" title="Show OSINT links"><i class="fa-solid fa-link"></i> Links</button>' : ''}
-                <button class="defang-item-btn" title="Defang this IOC"><i class="fa-solid fa-shield-halved"></i></button>
-                <button class="refang-item-btn" title="Refang this IOC"><i class="fa-solid fa-link"></i></button>
+                <button class="defang-item-btn" title="Defang this IOC" aria-label="Defang this IOC"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i></button>
+                <button class="refang-item-btn" title="Refang this IOC" aria-label="Refang this IOC"><i class="fa-solid fa-link" aria-hidden="true"></i></button>
               </div>
             </div>
             <div class="row-enrichment-summary" hidden></div>
@@ -1578,7 +1657,7 @@ class SOCToolkit {
               ${osintLinks.map(link => `
                 <div class="osint-link-container">
                   <a href="${this.escapeHtml(link.url)}" target="_blank" rel="noopener noreferrer" class="osint-link" title="${this.escapeHtml(link.name)}">${this.escapeHtml(link.name)}</a>
-                  <button class="copy-link-btn" data-copy="${this.escapeHtml(link.url)}" title="Copy Link"><i class="fa-regular fa-copy"></i></button>
+                  <button class="copy-link-btn" data-copy="${this.escapeHtml(link.url)}" title="Copy Link" aria-label="Copy ${this.escapeHtml(link.name)} link"><i class="fa-regular fa-copy" aria-hidden="true"></i></button>
                   <button class="copy-md-btn" title="Copy Markdown"><i class="fa-brands fa-markdown"></i>&nbsp;MD</button>
                 </div>
               `).join('')}
@@ -1668,7 +1747,7 @@ class SOCToolkit {
         statItems.push(`
           <div class="stat-item">
             <span class="stat-value">${stats[cat]}</span>
-            <span class="stat-label">${categoryLabels[cat] || cat}</span>
+            <span class="stat-label">${this.escapeHtml(categoryLabels[cat] || cat)}</span>
           </div>
         `);
       }
@@ -1712,13 +1791,22 @@ class SOCToolkit {
       this.switchTab('settings');
       return;
     }
-    const prompt = TriagePrompt.buildTriagePrompt(iocs, this.lastIOCInput || '', cfg.promptTemplate);
+    // Defanged by default; the pasted context is fenced as untrusted data and
+    // truncated with a visible marker rather than dropped (UI-7).
+    const live = this.askAiSendLive === true;
+    const raw = this.lastIOCInput || '';
+    const { prompt, truncatedChars } = TriagePrompt.buildTriagePromptInfo(
+      iocs, live ? this.fangText(raw) : raw, cfg.promptTemplate, { defang: !live });
     // Await the clipboard write before opening the tab. Opening a new tab blurs
     // the popup, which then closes and can abort an in-flight clipboard write —
     // leaving the user on the AI site with nothing to paste.
     try {
       await navigator.clipboard.writeText(prompt);
-      this.showNotification('Prompt copied to clipboard', 'success');
+      if (truncatedChars > 0) {
+        this.showNotification(`Prompt copied; alert text truncated (${truncatedChars} chars left out)`, 'info');
+      } else {
+        this.showNotification('Prompt copied to clipboard', 'success');
+      }
     } catch (e) {
       this.showNotification('Could not copy prompt — clipboard blocked', 'error');
     }
@@ -1763,22 +1851,15 @@ class SOCToolkit {
     }
   }
 
-  // Esc in the toolbar popup clears the analysis; in the floating window it
-  // closes the window unless a modal is open (the consent modal handles its
-  // own Esc through a capture listener).
+  // Esc closes the topmost open overlay (menu, dropdown, modal, editor)
+  // first (UI-5). Only an Esc nothing else claimed clears the analysis in the
+  // toolbar popup (with an Undo toast) or closes the floating window.
   handleEscapeKey() {
+    if (this._closeTopOverlay()) return;
     if (!this.floatMode) {
-      this.clearIOCs();
-      this.hideKeyboardShortcuts();
+      this._clearWithUndo();
       return;
     }
-    const shortcuts = document.getElementById('keyboardShortcutsModal');
-    if (shortcuts && shortcuts.style.display === 'flex') {
-      this.hideKeyboardShortcuts();
-      return;
-    }
-    const consent = document.getElementById('consentModal');
-    if (consent && consent.style.display === 'flex') return;
     this.closeWindow();
   }
 
@@ -1898,7 +1979,10 @@ class SOCToolkit {
     const iocs = items.map(item => {
       const value = item.querySelector('.ioc-value')?.textContent.trim() || '';
       const type = item.querySelector('.ioc-type')?.textContent.trim() || '';
-      return { value, type };
+      // Carry the row's category (data-type) so Obsidian/md-links exports do
+      // not fall back to "unknown" or a guessed category (UI-11).
+      const category = (item.dataset && item.dataset.type) || (item.getAttribute && item.getAttribute('data-type')) || '';
+      return { value, type, category };
     });
 
     if (iocs.length === 0) {
@@ -1931,7 +2015,7 @@ class SOCToolkit {
     } else if (format === 'md-links') {
       // Use preferred OSINT link for each IOC when available
       const mdLines = iocs.map(i => {
-        const category = this.inferCategoryFromType(i.type || '');
+        const category = i.category || this.inferCategoryFromType(i.type || '');
         const chosen = this.getPreferredOsintLink(i.value, category);
         if (chosen && chosen.url) {
           return `- [${chosen.name || i.value}](${chosen.url})`;
@@ -2171,11 +2255,14 @@ class SOCToolkit {
   }
 
   async loadSettings() {
-    return new Promise((resolve) => {
+    await new Promise((resolve) => {
       try {
         chrome.storage.local.get(['socSettings', 'savedIOCInput', 'lastAnalysisResults', 'cyberchefUrl', 'virustotalApiKey', 'ipinfoApiKey', 'abuseipdbApiKey', 'urlscanApiKey', 'scamalyticsUsername', 'scamalyticsApiKey', 'scamalyticsNode'], (res) => {
           const defaults = { autoAnalyze: true, enableGraph: true, theme: 'arc', autoEnrich: false, graphCollapsed: false, linksExpanded: false };
           const s = res.socSettings || defaults;
+          // A throw inside this callback would leave the promise pending
+          // forever and stall init (UI-1); always resolve.
+          try {
           this.autoAnalyze = s.autoAnalyze ?? true;
           this.autoEnrich = s.autoEnrich ?? false;
           this.enableGraph = s.enableGraph ?? true;
@@ -2242,26 +2329,26 @@ class SOCToolkit {
           const scamNodeSelect = document.getElementById('scamalyticsNode');
           if (scamNodeSelect) scamNodeSelect.value = res.scamalyticsNode === 'api12' ? 'api12' : 'api11';
 
-          // Restore saved IOC input
-          if (res.savedIOCInput) {
-            const iocInput = document.getElementById('iocInput');
-            if (iocInput) {
-              iocInput.value = res.savedIOCInput;
-            }
-          }
-
-          // Restore last analysis results if present
-          if (res.lastAnalysisResults && Array.isArray(res.lastAnalysisResults) && res.lastAnalysisResults.length > 0) {
-            this.lastIOCs = res.lastAnalysisResults;
-            this.lastIOCInput = res.savedIOCInput || '';
-            this.displayIOCResults(this.lastIOCs);
-          }
+          // Privacy settings (UI-6). Saved input / results are restored by
+          // _restoreSession once these are known.
+          this.rememberInput = s.rememberInput ?? true;
+          const hours = Number(s.rememberInputHours);
+          this.rememberInputHours = Number.isFinite(hours) && hours >= 0 ? hours : 24;
+          const rememberToggle = document.getElementById('rememberInputToggle');
+          if (rememberToggle) rememberToggle.checked = this.rememberInput;
+          const rememberHours = document.getElementById('rememberInputHours');
+          if (rememberHours) rememberHours.value = String(this.rememberInputHours);
+          this.askAiSendLive = s.askAiSendLive === true;
+          const sendLiveToggle = document.getElementById('askAiSendLiveToggle');
+          if (sendLiveToggle) sendLiveToggle.checked = this.askAiSendLive;
 
           // Load bulk link preference
           const bulkPref = (res.socSettings && res.socSettings.bulkLinkPreference) || 'VirusTotal';
           const bulkSelect = document.getElementById('bulkLinkPreference');
           if (bulkSelect) bulkSelect.value = bulkPref;
-
+          } catch (err) {
+            console.error('Failed to apply settings:', err);
+          }
           resolve();
         });
       } catch (e) {
@@ -2277,6 +2364,7 @@ class SOCToolkit {
         resolve();
       }
     });
+    await this._restoreSession();
   }
 
   // Helper: infer category from IOC type label text
@@ -2359,7 +2447,10 @@ class SOCToolkit {
           navLayout: this.navLayout,
           osintLinksBackground: this.osintLinksBackground,
           actionOpensPanel: this.actionOpensPanel,
-          toolCards: this.toolCards
+          toolCards: this.toolCards,
+          rememberInput: this.rememberInput,
+          rememberInputHours: this.rememberInputHours,
+          askAiSendLive: this.askAiSendLive
         });
         chrome.storage.local.set({ socSettings }, () => {
           if (chrome.runtime.lastError) {
@@ -2398,7 +2489,11 @@ class SOCToolkit {
     }
     return new Promise((resolve) => {
       try {
-        chrome.storage.local.set({ askAiConfig: cfg }, () => resolve(true));
+        chrome.storage.local.set({ askAiConfig: cfg }, () => {
+          const err = chrome.runtime.lastError;
+          if (err) this.showNotification(`Ask AI: could not save (${err.message || err})`, 'error');
+          resolve(!err);
+        });
       } catch (e) {
         resolve(false);
       }
@@ -2446,7 +2541,9 @@ class SOCToolkit {
     return new Promise((resolve) => {
       try {
         chrome.storage.local.get(['snippets'], (res) => {
-          this.snippets = Array.isArray(res.snippets) ? res.snippets : [];
+          // Stored data may come from an old import: coerce every field to a
+          // string so rendering and search cannot throw (UI-1).
+          this.snippets = Array.isArray(res.snippets) ? res.snippets.map(normalizeSnippet).filter(Boolean) : [];
           resolve();
         });
       } catch (e) {
@@ -2459,7 +2556,8 @@ class SOCToolkit {
 
   async saveSnippets() {
     try {
-      await chrome.storage.local.set({ snippets: this.snippets });
+      const ok = await this._storageSet({ snippets: this.snippets }, 'Failed to save snippets');
+      if (!ok) console.error('Failed to save snippets');
     } catch (e) {
       console.error('Failed to save snippets:', e);
     }
@@ -2697,7 +2795,7 @@ class SOCToolkit {
     if (input) {
       input.value = '';
       // Clear saved IOC input and last results from storage
-      chrome.storage.local.remove(['savedIOCInput', 'lastAnalysisResults']);
+      this._removeStoredSession();
     }
 
     // Forget the case entirely: Ask AI and Enrich-remaining must never ship
@@ -2732,8 +2830,8 @@ class SOCToolkit {
       const input = document.getElementById('iocInput');
       if (input) {
         input.value = text || '';
-        // Save to storage for persistence
-        chrome.storage.local.set({ savedIOCInput: input.value });
+        // Save to storage for persistence (when "Remember input" is on)
+        this._persistAnalysis({ savedIOCInput: input.value });
         if (this.autoAnalyze && input.value.trim()) {
           this.analyzeIOCs();
         }
@@ -2775,6 +2873,9 @@ class SOCToolkit {
   }
 
   escapeHtml(str) {
+    // Coerce first: numbers, objects and null from stored/imported data used
+    // to throw here and take the whole render (and init) down (UI-1).
+    str = String(str ?? '');
     if (!str) return '';
     // Use a single regex with a lookup map for better performance
     const htmlEscapeMap = {
@@ -2944,6 +3045,7 @@ class SOCToolkit {
 
     // Add custom OSINT sources
     for (const source of this.customOsintSources) {
+      if (!source || source.disabled || !this._isSafeOsintUrl(source.url)) continue; // https only (UI-8)
       if (source.types === 'all' || source.types === category) {
         const customUrl = source.url.replace(/\{\{IOC\}\}/g, enc);
         links.push({ name: source.name, url: customUrl, custom: true });
@@ -3916,7 +4018,20 @@ class SOCToolkit {
     return new Promise((resolve) => {
       try {
         chrome.storage.local.get(['customOsintSources'], (res) => {
-          this.customOsintSources = Array.isArray(res.customOsintSources) ? res.customOsintSources : [];
+          const stored = Array.isArray(res.customOsintSources) ? res.customOsintSources : [];
+          // Stored sources are re-validated on load (UI-8): an old or
+          // hand-edited javascript:/http: template is disabled, not rendered.
+          let disabled = 0;
+          this.customOsintSources = stored
+            .filter((src) => src && typeof src === 'object')
+            .map((src) => {
+              const safe = this._isSafeOsintUrl(src.url);
+              if (!safe) disabled++;
+              return Object.assign({}, src, { disabled: !safe });
+            });
+          if (disabled) {
+            this.showNotification(`${disabled} custom OSINT source(s) disabled: only https:// URLs are allowed. Edit them in Settings.`, 'error');
+          }
           resolve();
         });
       } catch (e) {
@@ -3929,7 +4044,7 @@ class SOCToolkit {
 
   saveCustomOsintSources() {
     try {
-      chrome.storage.local.set({ customOsintSources: this.customOsintSources });
+      this._storageSet({ customOsintSources: this.customOsintSources }, 'Failed to save OSINT sources');
       // Clear OSINT links cache when custom sources change
       this._osintLinksCache.clear();
       // Update bulk preference selector to reflect current custom sources
@@ -3959,7 +4074,8 @@ class SOCToolkit {
     chrome.storage.local.get(['socSettings'], (res) => {
       const s = res.socSettings || {};
       s.bulkLinkPreference = name;
-      chrome.storage.local.set({ socSettings: s }, () => {
+      this._storageSet({ socSettings: s }, 'Failed to save the link preference').then((ok) => {
+        if (!ok) return;
         // Update select if present
         const sel = document.getElementById('bulkLinkPreference');
         if (sel) sel.value = name;
@@ -4038,6 +4154,7 @@ class SOCToolkit {
       <div class="osint-source-item" draggable="true" data-osint-index="${index}">
         <div class="osint-source-header">
           <div class="osint-source-name">${this.escapeHtml(source.name)}</div>
+          ${source.disabled ? '<div class="osint-source-type" style="color:var(--danger-color);" title="Only https:// URLs are allowed. Edit the source to re-enable it.">disabled: https only</div>' : ''}
           <div class="osint-source-type">${this.escapeHtml(source.types)}</div>
         </div>
         <div class="osint-source-url">${this.escapeHtml(source.url)}</div>
@@ -4179,10 +4296,11 @@ class SOCToolkit {
       return;
     }
 
-    // Only http(s) schemes — block javascript:/data: and other unexpected schemes
-    // from being stored and later turned into a clickable link.
-    if (!/^https?:\/\//i.test(url)) {
-      this.showNotification('URL must start with http:// or https://', 'error');
+    // https only (UI-8): block javascript:/data:/http: from being stored and
+    // later turned into a clickable link. Checked again on load and at
+    // link-build time.
+    if (!this._isSafeOsintUrl(url)) {
+      this.showNotification('URL must start with https://', 'error');
       return;
     }
 
@@ -4203,6 +4321,394 @@ class SOCToolkit {
     this.displayCustomOsintSources();
     this.closeOsintEditor();
   }
+
+  // === popup: audit fixes (init, privacy, overlays, Ask AI, OSINT guard) ===
+
+  // Run one init step; log and continue on failure so a single bad record
+  // cannot abort init (UI-1).
+  async _initStep(name, fn) {
+    try {
+      return await fn();
+    } catch (e) {
+      console.error(`init: ${name} failed:`, e);
+      return undefined;
+    }
+  }
+
+  // Run a regex in regex_worker.js with a REGEX_TIMEOUT_MS budget (UI-3).
+  // Resolves { matches, truncated, error } or { timedOut: true }; resolves
+  // null when a newer run superseded this one. Falls back to the in-thread
+  // runRegex only where Worker is unavailable (e.g. the Node test harness).
+  _runRegexAsync(pattern, flags, text, maxMatches = 500, timeoutMs = REGEX_TIMEOUT_MS) {
+    this._cancelRegexRun();
+    if (typeof Worker !== 'function') {
+      return Promise.resolve(this.runRegex(pattern, flags, text, maxMatches));
+    }
+    let worker = this._regexWorker;
+    if (!worker) {
+      try {
+        worker = new Worker('regex_worker.js');
+      } catch (e) {
+        console.warn('Regex worker unavailable, running in the popup:', e);
+        return Promise.resolve(this.runRegex(pattern, flags, text, maxMatches));
+      }
+      this._regexWorker = worker;
+    }
+    this._regexRunId = (this._regexRunId || 0) + 1;
+    const id = this._regexRunId;
+    return new Promise((resolve) => {
+      let timer = null;
+      const finish = (result) => {
+        clearTimeout(timer);
+        if (this._regexPending && this._regexPending.id === id) this._regexPending = null;
+        resolve(result);
+      };
+      timer = setTimeout(() => {
+        // A catastrophic pattern never yields; only terminate() stops it.
+        this._terminateRegexWorker();
+        finish({ matches: [], truncated: false, error: null, timedOut: true });
+      }, timeoutMs);
+      worker.onmessage = (ev) => {
+        const d = (ev && ev.data) || {};
+        if (d.id !== id) return;
+        finish({ matches: Array.isArray(d.matches) ? d.matches : [], truncated: !!d.truncated, error: d.error || null });
+      };
+      worker.onerror = (ev) => {
+        this._terminateRegexWorker();
+        finish({ matches: [], truncated: false, error: (ev && ev.message) || 'Regex worker failed' });
+      };
+      this._regexPending = { id, cancel: () => finish(null) };
+      try {
+        worker.postMessage({ id, pattern, flags, text, maxMatches });
+      } catch (e) {
+        this._terminateRegexWorker();
+        finish({ matches: [], truncated: false, error: e && e.message ? e.message : String(e) });
+      }
+    });
+  }
+
+  // Drop an in-flight regex run. The worker may be stuck backtracking, so it
+  // is terminated rather than reused.
+  _cancelRegexRun() {
+    const pending = this._regexPending;
+    if (!pending) return;
+    this._regexPending = null;
+    this._terminateRegexWorker();
+    pending.cancel();
+  }
+
+  _terminateRegexWorker() {
+    const w = this._regexWorker;
+    this._regexWorker = null;
+    if (w) {
+      try { w.terminate(); } catch (e) { /* already gone */ }
+    }
+  }
+
+  // e.code based Alt+digit (UI-13); e.key fallback for synthetic events.
+  _altDigit(e) {
+    const m = /^(?:Digit|Numpad)([1-9])$/.exec((e && e.code) || '');
+    if (m) return m[1];
+    return e && /^[1-9]$/.test(e.key) ? e.key : null;
+  }
+
+  // WAI-ARIA tabs: Left/Right/Home/End move focus and selection.
+  _onTabKeydown(e, btn) {
+    const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
+    if (!keys.includes(e.key)) return;
+    const tabs = Array.from(document.querySelectorAll('.tab-btn'));
+    const i = tabs.indexOf(btn);
+    if (i < 0 || !tabs.length) return;
+    let next = i;
+    if (e.key === 'ArrowLeft') next = (i - 1 + tabs.length) % tabs.length;
+    else if (e.key === 'ArrowRight') next = (i + 1) % tabs.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = tabs.length - 1;
+    e.preventDefault();
+    this.switchTab(tabs[next].dataset.tab);
+    try { tabs[next].focus(); } catch (err) {}
+  }
+
+  // Ctrl/Cmd+Enter triggers the primary action of the focused field only
+  // (UI-9). Fields without a primary button do nothing.
+  _handleCtrlEnter(e) {
+    const id = e && e.target && e.target.id;
+    const actions = {
+      iocInput: () => this.analyzeIOCs(),
+      transformInput: () => this.runTextTool(),
+      cmdLineInput: () => this.runCommandLineTool(),
+      urlUnfurlInput: () => this.renderUrlUnfurl(),
+      snippetNameInput: () => this.saveSnippetFromEditor(),
+      snippetContentInput: () => this.saveSnippetFromEditor(),
+      osintNameInput: () => this.saveCustomOsintSource(),
+      osintUrlInput: () => this.saveCustomOsintSource()
+    };
+    const fn = id && actions[id];
+    if (!fn) return false;
+    if (typeof e.preventDefault === 'function') e.preventDefault();
+    fn();
+    return true;
+  }
+
+  // Close the topmost open overlay; true when Escape was consumed (UI-5).
+  _closeTopOverlay() {
+    const shown = (id, display) => {
+      const el = document.getElementById(id);
+      return el && el.style && el.style.display === display ? el : null;
+    };
+    // The consent dialog handles its own Escape (capture listener).
+    if (shown('consentModal', 'flex')) return true;
+    const menu = document.getElementById('graphNodeContextMenu');
+    if (menu && menu.parentElement) {
+      menu.parentElement.removeChild(menu);
+      return true;
+    }
+    const dropdowns = Array.from(document.querySelectorAll('.dropdown.open') || []);
+    if (dropdowns.length) {
+      dropdowns.forEach((d) => d.classList.remove('open'));
+      return true;
+    }
+    if (shown('keyboardShortcutsModal', 'flex')) { this.hideKeyboardShortcuts(); return true; }
+    const cache = shown('pdnsAsnCacheModal', 'flex');
+    if (cache) { cache.style.display = 'none'; return true; }
+    if (shown('snippetEditor', 'block')) { this.closeSnippetEditor(); return true; }
+    if (shown('osintEditor', 'block')) { this.closeOsintEditor(); return true; }
+    return false;
+  }
+
+  // Escape-clear with an ~8 s Undo toast that restores input and results.
+  _clearWithUndo() {
+    const input = document.getElementById('iocInput');
+    const snapshot = {
+      input: input ? input.value : '',
+      iocs: Array.isArray(this.lastIOCs) ? this.lastIOCs : null,
+      rawInput: this.lastIOCInput || ''
+    };
+    this.clearIOCs();
+    if (snapshot.input || (snapshot.iocs && snapshot.iocs.length)) this._showUndoClear(snapshot);
+  }
+
+  _showUndoClear(snapshot) {
+    this._dismissUndoClear();
+    this._undoSnapshot = snapshot;
+    const toast = document.createElement('div');
+    toast.className = 'notification info persistent undo-toast';
+    toast.setAttribute('role', 'status');
+    const label = document.createElement('span');
+    label.textContent = 'Analysis cleared. ';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn btn-small undo-clear-btn';
+    btn.textContent = 'Undo';
+    btn.addEventListener('click', () => this._undoClear());
+    toast.appendChild(label);
+    toast.appendChild(btn);
+    document.body.appendChild(toast);
+    this._undoToast = toast;
+    this._undoTimer = setTimeout(() => this._dismissUndoClear(), 8000);
+  }
+
+  _dismissUndoClear() {
+    clearTimeout(this._undoTimer);
+    this._undoTimer = null;
+    if (this._undoToast) {
+      try { this._undoToast.remove(); } catch (e) {}
+    }
+    this._undoToast = null;
+    this._undoSnapshot = null;
+  }
+
+  _undoClear() {
+    const snap = this._undoSnapshot;
+    this._dismissUndoClear();
+    if (!snap) return false;
+    const input = document.getElementById('iocInput');
+    if (input) input.value = snap.input;
+    this.lastIOCs = snap.iocs;
+    this.lastIOCInput = snap.rawInput;
+    if (snap.iocs && snap.iocs.length) this.displayIOCResults(snap.iocs);
+    this._persistAnalysis({ savedIOCInput: snap.input, lastAnalysisResults: snap.iocs || [] });
+    this.showNotification('Analysis restored', 'success');
+    return true;
+  }
+
+  // Persist the analyst's input / results; lastError checked (UI-6, UI-14).
+  // A no-op when "Remember pasted input" is off. The timestamp drives the
+  // "forget after N hours" expiry.
+  _persistAnalysis(fields) {
+    if (!this.rememberInput) return Promise.resolve(false);
+    return this._storageSet(Object.assign({}, fields, { savedIOCInputAt: Date.now() }), 'Failed to save the analysis');
+  }
+
+  _removeStoredSession() {
+    return new Promise((resolve) => {
+      try {
+        chrome.storage.local.remove(['savedIOCInput', 'lastAnalysisResults', 'savedIOCInputAt'], () => {
+          const err = chrome.runtime && chrome.runtime.lastError;
+          if (err) console.warn('Failed to clear stored input:', err.message || err);
+          resolve(!err);
+        });
+      } catch (e) {
+        console.warn('Failed to clear stored input:', e);
+        resolve(false);
+      }
+    });
+  }
+
+  // True when saved input is older than the configured retention. Data
+  // without a timestamp predates the setting and is treated as expired.
+  _sessionExpired(savedAt) {
+    const hours = Number(this.rememberInputHours);
+    if (!(hours > 0)) return false;
+    if (typeof savedAt !== 'number') return true;
+    return Date.now() - savedAt > hours * 3600000;
+  }
+
+  // Restore the saved input and last results, honouring "Remember pasted
+  // input" and its expiry; stale or unwanted data is deleted instead.
+  _restoreSession() {
+    return new Promise((resolve) => {
+      try {
+        chrome.storage.local.get(['savedIOCInput', 'lastAnalysisResults', 'savedIOCInputAt'], (res) => {
+          try {
+            res = res || {};
+            const results = Array.isArray(res.lastAnalysisResults) ? res.lastAnalysisResults : [];
+            if (!res.savedIOCInput && !results.length) return;
+            if (!this.rememberInput || this._sessionExpired(res.savedIOCInputAt)) {
+              this._removeStoredSession();
+              return;
+            }
+            const iocInput = document.getElementById('iocInput');
+            if (iocInput && typeof res.savedIOCInput === 'string') iocInput.value = res.savedIOCInput;
+            if (results.length) {
+              this.lastIOCs = results;
+              this.lastIOCInput = typeof res.savedIOCInput === 'string' ? res.savedIOCInput : '';
+              this.displayIOCResults(this.lastIOCs);
+            }
+          } catch (e) {
+            console.error('Failed to restore the saved analysis:', e);
+          } finally {
+            resolve();
+          }
+        });
+      } catch (e) {
+        console.error('Failed to read the saved analysis:', e);
+        resolve();
+      }
+    });
+  }
+
+  // Settings > Privacy: remember-input toggle, retention, clear button.
+  _setupPrivacyControls() {
+    document.getElementById('rememberInputToggle')?.addEventListener('change', (e) => {
+      this.rememberInput = !!e.target.checked;
+      this.saveSettings();
+      if (!this.rememberInput) {
+        this._removeStoredSession();
+        this.showNotification('Pasted input will no longer be saved', 'success');
+      }
+    });
+    document.getElementById('rememberInputHours')?.addEventListener('change', (e) => {
+      const hours = Number(e.target.value);
+      this.rememberInputHours = Number.isFinite(hours) && hours >= 0 ? hours : 24;
+      this.saveSettings();
+    });
+    document.getElementById('askAiSendLiveToggle')?.addEventListener('change', (e) => {
+      this.askAiSendLive = !!e.target.checked;
+      this.saveSettings();
+    });
+    document.getElementById('clearStoredInputBtn')?.addEventListener('click', async () => {
+      const ok = await this._removeStoredSession();
+      this.showNotification(ok ? 'Stored input and results cleared' : 'Could not clear stored input', ok ? 'success' : 'error');
+    });
+  }
+
+  // chrome.storage.local.set with a lastError check (UI-14). Resolves true on
+  // success. Errors are logged and, when a message is given, shown.
+  _storageSet(payload, errorMessage) {
+    return new Promise((resolve) => {
+      try {
+        chrome.storage.local.set(payload, () => {
+          const err = chrome.runtime && chrome.runtime.lastError;
+          if (err) {
+            console.warn('storage.set failed:', err.message || err);
+            if (errorMessage) this.showNotification(`${errorMessage}: ${err.message || err}`, 'error');
+            resolve(false);
+            return;
+          }
+          resolve(true);
+        });
+      } catch (e) {
+        console.warn('storage.set threw:', e);
+        if (errorMessage) this.showNotification(errorMessage, 'error');
+        resolve(false);
+      }
+    });
+  }
+
+  // Custom OSINT URL templates must be absolute https:// URLs (UI-8).
+  _isSafeOsintUrl(url) {
+    if (typeof url !== 'string') return false;
+    const trimmed = url.trim();
+    if (!/^https:\/\//i.test(trimmed)) return false;
+    try {
+      const u = new URL(trimmed.replace(/\{\{IOC\}\}/g, 'ioc'));
+      return u.protocol === 'https:' && !!u.hostname;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // "Submit live urlscan scan" (contract with WS bg): sends
+  // { action: 'urlscanSubmit', url } and renders the reply, escaped.
+  async _submitUrlscan(btn) {
+    const url = (btn && btn.getAttribute && btn.getAttribute('data-url')) || '';
+    if (!url) return null;
+    const ok = await this._ensureConsent('enrichment');
+    if (!ok) return null;
+    const out = btn.parentElement && btn.parentElement.querySelector
+      ? btn.parentElement.querySelector('.urlscan-submit-result')
+      : null;
+    btn.disabled = true;
+    if (out) out.textContent = 'Submitting to urlscan.io…';
+    const res = await new Promise((resolve) => {
+      try {
+        chrome.runtime.sendMessage({ action: 'urlscanSubmit', url }, (reply) => {
+          const err = chrome.runtime.lastError;
+          resolve(err ? { status: 'error', errorMessage: err.message || String(err) } : reply);
+        });
+      } catch (e) {
+        resolve({ status: 'error', errorMessage: e && e.message ? e.message : String(e) });
+      }
+    });
+    btn.disabled = false;
+    if (out) out.innerHTML = this._renderUrlscanSubmitResult(res);
+    return res;
+  }
+
+  _renderUrlscanSubmitResult(res) {
+    const err = (msg) => `<div style="color:var(--danger-color);font-size:11px;">${this.escapeHtml(msg)}</div>`;
+    if (!res || typeof res !== 'object') return err('No response from the background worker.');
+    if (res.status === 'error') {
+      return err([res.errorMessage, res.errorCode && `code: ${res.errorCode}`].filter(Boolean).join(' | ') || 'urlscan submission failed');
+    }
+    const data = res.data && typeof res.data === 'object' ? res.data : res;
+    const lines = Object.entries(data)
+      .filter(([, v]) => v !== null && v !== undefined && v !== '' && typeof v !== 'function')
+      .slice(0, 8)
+      .map(([k, v]) => {
+        const display = typeof v === 'object' ? JSON.stringify(v) : String(v);
+        return `<span class="source-data-line"><b>${this.escapeHtml(k)}:</b> ${this.escapeHtml(display.slice(0, 120))}</span>`;
+      }).join('');
+    const candidates = [res.apiUrl, data.reportUrl, data.resultUrl, data.result];
+    const link = candidates.find((u) => typeof u === 'string' && u.startsWith('https://'));
+    const linkHtml = link
+      ? `<a class="source-link" href="${this.escapeHtml(link)}" target="_blank" rel="noopener noreferrer"><i class="fa-solid fa-arrow-up-right-from-square"></i> Scan result</a>`
+      : '';
+    return `<div class="source-data">${lines || '<span style="color:var(--text-secondary);">Submitted</span>'}</div>${linkHtml}`;
+  }
+
+  // === end popup ===
 
   // === IOC Graph Visualization ===
   generateIOCGraph(iocs) {
@@ -4527,7 +5033,11 @@ class SOCToolkit {
           if (e.key === 'ArrowDown') { e.preventDefault(); focusItem(focusedIndex + 1); }
           else if (e.key === 'ArrowUp') { e.preventDefault(); focusItem(focusedIndex - 1); }
           else if (e.key === 'Enter') { e.preventDefault(); itemsEls[focusedIndex].click(); }
-          else if (e.key === 'Escape') { this._removeGraphContextIfExists(); }
+          else if (e.key === 'Escape') {
+            // Claim the Escape so the global handler does not also clear the analysis (UI-5).
+            e.preventDefault(); e.stopPropagation();
+            this._removeGraphContextIfExists();
+          }
         };
         menu.addEventListener('keydown', keyHandler);
 
@@ -4776,7 +5286,7 @@ class SOCToolkit {
           .slice(0, 6)
           .map(([k, v]) => {
             const display = typeof v === 'object' ? JSON.stringify(v) : String(v);
-            return `<span class="source-data-line"><b>${this.escapeHtml(k)}:</b> ${this.escapeHtml(display.slice(0, 80))}<button class="source-copy-btn" data-copy="${this.escapeHtml(display)}" title="Copy value"><i class="fa-solid fa-copy"></i></button></span>`;
+            return `<span class="source-data-line"><b>${this.escapeHtml(k)}:</b> ${this.escapeHtml(display.slice(0, 80))}<button class="source-copy-btn" data-copy="${this.escapeHtml(display)}" title="Copy value" aria-label="Copy ${this.escapeHtml(k)}"><i class="fa-solid fa-copy" aria-hidden="true"></i></button></span>`;
           })
           .join('') : '';
         // Defense-in-depth: only render apiUrl if it is an https:// deep link, so a
@@ -4792,6 +5302,17 @@ class SOCToolkit {
         const safeProvider = String(s.provider || 'src').replace(/[^a-z0-9]/gi, '_');
         const rawId = `raw_${safeProvider}_${Date.now()}`;
         const rawJson = JSON.stringify(s.data || {}, null, 2).slice(0, 2000);
+        // urlscan live scans are opt-in (contract with WS bg): the background
+        // only searches existing scans and sets canSubmit when a live scan is
+        // possible. Submitting makes urlscan.io fetch the URL.
+        const submitUrl = String(result.ioc || (s.data && s.data.url) || '');
+        const urlscanSubmit = String(s.provider || '').toLowerCase() === 'urlscan' && s.canSubmit === true && submitUrl
+          ? `<div class="urlscan-submit">
+    <div class="settings-hint" style="color:var(--warning-color);">urlscan.io will visit this URL; the owner may notice.</div>
+    <button type="button" class="btn btn-small urlscan-submit-btn" data-url="${this.escapeHtml(submitUrl)}">Submit live urlscan scan</button>
+    <div class="urlscan-submit-result" role="status"></div>
+  </div>`
+          : '';
         return `
 <div class="enrichment-source-card">
   <div class="source-header">
@@ -4805,6 +5326,7 @@ class SOCToolkit {
     ${cachedBadge}
     <button class="enrichment-raw-toggle" data-raw-target="${this.escapeHtml(rawId)}">View JSON</button>
   </div>
+  ${urlscanSubmit}
   <pre class="enrichment-raw-json" id="${this.escapeHtml(rawId)}">${this.escapeHtml(rawJson)}</pre>
 </div>`;
       }).join('');
@@ -4820,6 +5342,13 @@ class SOCToolkit {
           if (!el) return;
           el.classList.toggle('open');
           btn.textContent = el.classList.contains('open') ? 'Hide JSON' : 'View JSON';
+        });
+      });
+
+      sourceCards.querySelectorAll('.urlscan-submit-btn').forEach((btn) => {
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          this._submitUrlscan(btn);
         });
       });
 
@@ -5108,9 +5637,9 @@ class SOCToolkit {
   runRegexTool() {
     const pattern = document.getElementById('regexPatternInput')?.value ?? '';
     const flags = document.getElementById('regexFlagsInput')?.value || 'g';
-    const text = document.getElementById('regexTextInput')?.value ?? '';
+    let text = document.getElementById('regexTextInput')?.value ?? '';
     const out = document.getElementById('regexResults');
-    if (!out) return;
+    if (!out) return Promise.resolve();
     // One-line SR announcement: the match list itself stays out of the
     // live region so screen readers hear a summary, not the whole dump.
     const status = document.getElementById('regexStatus');
@@ -5119,28 +5648,43 @@ class SOCToolkit {
     // Empty pattern matches at every index — render the neutral state
     // instead of one row per character position.
     if (!pattern.trim()) {
+      this._cancelRegexRun();
       out.innerHTML = '';
       announce('enter a pattern to test');
-      return;
+      return Promise.resolve();
     }
-    const { matches, truncated, error } = this.runRegex(pattern, flags, text);
-    if (error) {
-      out.innerHTML = `<div class="settings-shortcut-row" style="color:var(--danger-color);"><span>Error</span><span>${this.escapeHtml(error)}</span></div>`;
-      announce(`Error: ${error}`);
-      return;
-    }
-    announce(`${matches.length} matches${truncated ? ' (showing first 500)' : ''}`);
-    if (!matches.length) {
-      out.innerHTML = '';
-      return;
-    }
-    const rows = matches.map((m, i) => {
-      const groups = m.groups.length
-        ? ` — groups: ${m.groups.map(g => this.escapeHtml(g == null ? '' : g)).join(', ')}`
-        : '';
-      return row(`#${i + 1} @ index ${m.index}`, m.text + groups);
-    }).join('');
-    out.innerHTML = rows;
+    const textCapped = text.length > REGEX_TEXT_LIMIT;
+    if (textCapped) text = text.slice(0, REGEX_TEXT_LIMIT);
+    const capNote = textCapped ? ` (input capped at ${REGEX_TEXT_LIMIT} chars)` : '';
+    // Off the main thread with a time budget (UI-3).
+    return this._runRegexAsync(pattern, flags, text).then((result) => {
+      if (!result) return; // superseded by a newer run
+      const { matches, truncated, error, timedOut } = result;
+      if (timedOut) {
+        const msg = `Pattern timed out after ${REGEX_TIMEOUT_MS} ms; simplify it (nested quantifiers) or shorten the text`;
+        out.innerHTML = `<div class="settings-shortcut-row" style="color:var(--danger-color);"><span>Timeout</span><span>${this.escapeHtml(msg)}</span></div>`;
+        announce(`Pattern timed out${capNote}`);
+        return;
+      }
+      if (error) {
+        out.innerHTML = `<div class="settings-shortcut-row" style="color:var(--danger-color);"><span>Error</span><span>${this.escapeHtml(error)}</span></div>`;
+        announce(`Error: ${error}`);
+        return;
+      }
+      announce(`${matches.length} matches${truncated ? ' (showing first 500)' : ''}${capNote}`);
+      if (!matches.length) {
+        out.innerHTML = '';
+        return;
+      }
+      const rows = matches.map((m, i) => {
+        // row() escapes once; escaping groups here too rendered &amp;amp; (UI-10).
+        const groups = m.groups.length
+          ? ` — groups: ${m.groups.map(g => (g == null ? '' : String(g))).join(', ')}`
+          : '';
+        return row(`#${i + 1} @ index ${m.index}`, m.text + groups);
+      }).join('');
+      out.innerHTML = rows;
+    });
   }
 
   // Pure URL core using the URL API; never throws.
@@ -5853,6 +6397,25 @@ Type:   ${this.selectedFile.type || 'Unknown'}`;
 // Initialize the toolkit
 const toolkit = new SOCToolkit();
 
+// Coerce a stored or imported snippet to string fields. Returns null for
+// non-object entries. A numeric name or object content used to throw in
+// escapeHtml / search and abort popup init on every open (UI-1).
+function normalizeSnippet(s) {
+  if (!s || typeof s !== 'object' || Array.isArray(s)) return null;
+  const str = (v) => {
+    if (typeof v === 'string') return v;
+    if (v == null) return '';
+    if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+    if (Array.isArray(v) && v.every((x) => typeof x === 'string')) return v.join('\n');
+    try { return JSON.stringify(v); } catch (e) { return ''; }
+  };
+  const out = Object.assign({}, s, { name: str(s.name), content: str(s.content) });
+  for (const k of ['id', 'trigger', 'description']) {
+    if (k in s) out[k] = str(s[k]);
+  }
+  return out;
+}
+
 // --- Snippet preset helpers (module scope) ---
 const SNIPPET_PRESETS = {
   internal: {
@@ -5925,7 +6488,8 @@ function importSnippetsPreset(presetKey = 'internal', options = { merge: true })
         const parsed = JSON.parse(raw);
         const preset = SNIPPET_PRESETS[presetKey] || SNIPPET_PRESETS.internal;
         const imported = preset.import(parsed);
-        const normalized = imported.map(s => ({
+        // Imported JSON is untrusted: drop non-objects, coerce every field.
+        const normalized = imported.map(normalizeSnippet).filter(Boolean).map(s => ({
           id: s.id || `imp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           name: s.name || 'Unnamed',
           trigger: s.trigger || '',
