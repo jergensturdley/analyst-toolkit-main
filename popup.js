@@ -5856,7 +5856,14 @@ class SOCToolkit {
       // at a window around the match, not just the matched text. Long
       // matches (a 100 KB blob) are clipped so the pivot stays cheap.
       const window = src.slice(Math.max(0, m.index - 80), m.index + Math.min(m[0].length, 400) + 80);
-      const hitIocs = this.extractIOCs(window).slice(0, 5);
+      // Network indicators are the pivot; paths/filenames only fill the
+      // remaining slots (sort is stable, so source order holds per rank).
+      const rank = { url: 0, ip: 1, domain: 2, network: 3, email: 4, onion: 5, hash: 6 };
+      const hitIocs = this.extractIOCs(window)
+        .map((ioc, i) => ({ ioc, i, r: rank[ioc.category] ?? 9 }))
+        .sort((a, b) => a.r - b.r || a.i - b.i)
+        .slice(0, 5)
+        .map((x) => x.ioc);
       matched.push({ ...rule, snippet: m[0].slice(0, 120), iocs: hitIocs });
     }
     return { text, findings, matched };
