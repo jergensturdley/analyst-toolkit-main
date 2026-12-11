@@ -189,10 +189,11 @@ async function main() {
       if (el) el.scrollIntoView();
       // eslint-disable-next-line no-undef
       const tk = typeof toolkit !== 'undefined' ? toolkit : null;
-      return { nodes: tk && tk.graphNodes ? tk.graphNodes.length : 0, edges: tk && tk.graphEdges ? tk.graphEdges.length : 0, canvas: !!(el && el.querySelector('canvas')) };
+      return { nodes: tk && tk.graphNodes ? tk.graphNodes.length : 0, edges: tk && tk.graphEdges ? tk.graphEdges.length : 0, knownGood: document.querySelectorAll('.ioc-item.known-good').length, canvas: !!(el && el.querySelector('canvas')) };
     });
     await sleep(1500);
-    check('IOC graph renders every category (incl. new ones)', graph.canvas && graph.nodes === summary.n, JSON.stringify(graph));
+    // Known-good (allowlisted) rows stay out of the graph by default.
+    check('IOC graph renders every non-allowlisted IOC (incl. new categories)', graph.canvas && graph.nodes === summary.n - graph.knownGood, JSON.stringify(graph));
     await page.screenshot({ path: path.join(SHOTS, 'desktop-ioc-graph.png') });
 
     // ---------- exports ----------
@@ -263,6 +264,19 @@ async function main() {
       await sleep(800);
       const granted = await page.evaluate(() => new Promise((r) => chrome.storage.local.get(['socConsent'], (x) => r(x.socConsent || null))));
       check('Enter on Allow grants Ask-AI consent', granted && granted.askAi === true, JSON.stringify(granted));
+      // f-redact: after consent, Ask AI shows the redaction preview; nothing is
+      // copied or opened until the analyst confirms.
+      const preview = await page.evaluate(() => {
+        const m = document.getElementById('askAiPreviewModal');
+        const box = m && m.querySelector('textarea, pre');
+        return { shown: m && getComputedStyle(m).display !== 'none', len: box ? (box.value || box.textContent || '').length : 0 };
+      });
+      check('Ask AI opens the redaction preview after consent', preview.shown && preview.len > 0, JSON.stringify(preview));
+      check('no AI tab opened before confirming the preview', ctx.pages().length === pagesBefore, String(ctx.pages().length - pagesBefore));
+      await page.keyboard.press('Escape');
+      await sleep(200);
+      const closed = await page.evaluate(() => getComputedStyle(document.getElementById('askAiPreviewModal')).display === 'none');
+      check('Escape cancels the redaction preview', closed, String(closed));
       for (const p of ctx.pages().slice(pagesBefore)) await p.close().catch(() => {});
     } catch (e) {
       check('consent modal keyboard flow', false, e.message.split('\n')[0]);

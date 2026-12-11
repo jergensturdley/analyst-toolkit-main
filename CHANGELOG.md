@@ -2,6 +2,49 @@
 
 All notable changes to the SOC Analyst Toolkit will be documented in this file.
 
+## [0.7.0] - 2026-12-10
+
+Full QA audit of 0.6.2 (`docs/AUDIT-0.6.2.md`) plus the features it surfaced.
+
+### Added
+
+- New IOC types: Windows/UNC/Unix paths, risky filenames, registry keys, CIDR, IP:port, non-web URL schemes (ftp, smb, tcp, ws, ldap, rdp, stratum+tcp, s3, gs), cloud identifiers (AWS ARNs and access key IDs, S3/Azure/GCS URLs), webhook and exfil endpoints, bare v3 onion, SIDs, GUIDs, SHA384, ssdeep, TLSH, JA3/JA3S/JA4, ASNs, ATT&CK tactic/software/group IDs, CWE, user-agents, named pipes, JWTs, XMR/LTC/TRX/BCH, and labelled alert fields (Hostname, User, Image)
+- Command Line Analyzer: decodes every Base64 blob up to three layers (including gzip/deflate payloads and char-code arrays), 32 new Windows/Linux/macOS rules (shadow copy and log wiping, credential dumping, Defender tampering, psexec, rclone exfil, reverse shells, tunnels, miners, sudoers/LD_PRELOAD/setuid, LaunchAgents, quarantine removal)
+- Allowlist: built-in known-good lists plus your own entries (domains, `*.domain`, IPs, CIDR, hashes); matches are marked, not deleted, and skipped by enrichment, graph, copy and export
+- STIX 2.1 bundle and MISP event export carrying enrichment verdicts; enrichment columns and a per-format defang option for CSV/JSON/Markdown
+- Ask AI shows a preview of the exact prompt with redaction of usernames, internal IPs and hosts, emails and secrets before anything is copied
+- Named investigations (cases): save, restore, compare, timeline, import/export
+- Domain enrichment: RDAP registration date with a newly-registered flag, and DNS-over-HTTPS resolution
+- MD5 in file hashing
+- Custom OSINT sources: extra placeholders (`{{IOC_RAW}}`, `{{IOC_B64}}`, `{{IOC_DEFANGED}}`, `{{DOMAIN}}`, ...), a per-source type picker and an optional recommended source pack
+- abuse.ch Auth-Key setting (MalwareBazaar and URLhaus now require it)
+- "Remember pasted input" privacy setting with expiry, and a clear-stored-data button
+- urlscan: enrichment searches existing scans; a live scan is only submitted on an explicit click
+
+### Changed
+
+- Toggle-snippets shortcut is now Alt+Shift+S (Ctrl+Shift+T collided with reopen closed tab)
+- Ask AI prompts defang indicators by default and fence pasted text as untrusted data
+- Custom OSINT sources must use https
+- Saved input from earlier versions is cleared on first open (it had no timestamp)
+
+### Fixed
+
+- Enrichment retried every HTTP error, ignored the rate limit under concurrency and after worker restarts, and cached failed lookups for up to 7 days
+- ASN and passive-DNS lookups sent private IPs to third parties
+- Clipboard context actions reported success on pages that block extensions
+- Page scripts could read snippets through the in-page snippet panel (now a closed shadow root, trusted keystrokes only)
+- IOC extraction: trailing punctuation in URLs, substring-based domain suppression, missed defang forms, credentials in URLs, IDN domains, version numbers and filenames read as IPs and domains; large pastes are about 100x faster
+- One malformed imported snippet broke the popup on every open
+- Context-menu analysis ran before the full TLD list loaded
+- Regex tester could freeze the popup (now runs in a worker with a timeout)
+- Consent dialog granted consent on Enter over Deny; Escape cleared the analysis with no undo
+- Keyboard shortcuts on macOS, screen-reader labels and tab state, storage write errors, and stale docs
+
+### Removed
+
+- Unused page-highlight code and unused transform recipes
+
 ## [0.6.2] - 2026-10-30
 
 ### Added
