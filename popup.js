@@ -307,6 +307,10 @@ class SOCToolkit {
     // mixed-case spelling (iNvOkE-eXpReSsIoN) is caught by the rules and
     // flagged separately as obfuscation by _normalizeCommandLine.
     this.CMDLINE_SEVERITY_WEIGHT = { low: 3, medium: 10, high: 20, critical: 40 };
+    // Inputs past this length are truncated before matching (a real Windows
+    // command line tops out at 32 K chars); decoding has its own budget.
+    this.CMDLINE_MAX_INPUT = 128 * 1024;
+    this.CMDLINE_DECODE_LIMITS = { maxLayers: 10, maxDepth: 3, maxBytes: 200 * 1024 };
     this.CMDLINE_RULES = [
       // --- Windows: execution + download cradles ---
       { id: 'ps-encodedcommand', sev: 'high', mitre: 'T1027', title: 'Encoded PowerShell',
@@ -316,7 +320,7 @@ class SOCToolkit {
         re: /frombase64string|frombase64string\(/i,
         why: 'Decodes Base64 at runtime and usually passes the result to code execution.' },
       { id: 'ps-iex', sev: 'medium', mitre: 'T1059.001', title: 'Execute-as-code (IEX / Invoke-Expression)',
-        re: /\b(?:iex|invoke-expression)\b/i,
+        re: /\b(?:iex|invoke-expression)\b/i, skipInertQuotes: true,
         why: 'Runs a string as code. Attackers use it to execute downloaded or decoded content.' },
       { id: 'webclient-download', sev: 'high', mitre: 'T1105', title: 'PowerShell download cradle',
         re: /webclient[\s\S]{0,120}download(?:string|file|data)\s*\(/i,
@@ -366,7 +370,7 @@ class SOCToolkit {
         re: /reg(?:\.exe)?\b[\s\S]{0,160}add[\s\S]{0,160}currentversion\\{0,2}(run|runonce)/i,
         why: 'Writes an autostart registry value. The code runs again at every logon.' },
       { id: 'shadow-delete', sev: 'high', mitre: 'T1490', title: 'Restore points deleted or recovery disabled',
-        re: /vssadmin(?:\.exe)?\b[\s\S]{0,80}delete\s+shadows|wmic(?:\.exe)?\b[\s\S]{0,120}shadowstorage\s+delete|bcdedit(?:\.exe)?\b[\s\S]{0,60}recoveryenabled\s+no/i,
+        re: /vssadmin(?:\.exe)?\b[\s\S]{0,80}(?:delete\s+shadows|resize\s+shadowstorage)|wmic(?:\.exe)?\b[\s\S]{0,120}(?:shadowstorage|shadowcopy)\s+delete|win32_shadowcopy[\s\S]{0,80}remove-(?:wmi|cim)object|bcdedit(?:\.exe)?\b[\s\S]{0,60}(?:recoveryenabled\s+no|bootstatuspolicy\s+ignoreallfailures)/i,
         why: 'Deletes restore points or turns off recovery. Ransomware does this to prevent rollback.' },
       { id: 'lsass-dump', sev: 'high', mitre: 'T1003.001', title: 'Credential dump attempt',
         re: /comsvcs\.dll[\s\S]{0,80}minidump|procdump[\s\S]{0,80}lsass|lsass\.exe?[\s\S]{0,40}\.dmp|sekurlsa::logonpasswords|ntds\.dit/i,
@@ -390,12 +394,62 @@ class SOCToolkit {
         re: /\bklist(?:\.exe)?\b[\s\S]{0,40}\bpurge\b/i,
         why: 'Clears Kerberos tickets. Done before ticket abuse, or to remove traces.' },
 
+      // --- Windows: credential access, impact, defense evasion (CL-2) ---
+      { id: 'rundll32-userdir', sev: 'high', mitre: 'T1218.011', title: 'rundll32 loads a DLL from a user-writable path or by ordinal',
+        re: /rundll32(?:\.exe)?\b[^,\n]{0,80}?(?:\\users\\public\\|\\appdata\\|\\(?:windows\\)?temp\\|\\programdata\\|\\downloads\\|%(?:temp|tmp|appdata|localappdata|public|programdata)%)[^,\n]{0,160},|rundll32(?:\.exe)?\b[^,\n]{1,200},\s*#\d+/i,
+        why: 'Runs code from a DLL that sits in Temp, AppData, ProgramData, Public or Downloads, or calls an export by number. System DLLs live in System32 and are called by name.' },
+      { id: 'eventlog-clear', sev: 'high', mitre: 'T1070.001', title: 'Windows event log cleared',
+        re: /\bwevtutil(?:\.exe)?\s+(?:cl|clear-log)\b|\bclear-eventlog\b|\bremove-eventlog\b/i,
+        why: 'Wipes an event log, removing the record of what happened on the host. Rare outside cleanup after an intrusion.' },
+      { id: 'ntds-ifm', sev: 'high', mitre: 'T1003.003', title: 'Domain database copied (ntdsutil)',
+        re: /\bntdsutil(?:\.exe)?\b[\s\S]{0,160}?(?:\bifm\b|\bac(?:tivate)?\s+i(?:nstance)?\s+ntds\b)/i,
+        why: 'Creates an offline copy of the Active Directory database, which holds every domain password hash.' },
+      { id: 'reg-hive-dump', sev: 'high', mitre: 'T1003.002', title: 'Credential registry hive saved',
+        re: /\breg(?:\.exe)?\s+(?:save|export)\s+["']?(?:hklm|hkey_local_machine)\\(?:sam|system|security)["']?(?=\s|$)/i,
+        why: 'Saves the SAM, SYSTEM or SECURITY hive to a file. Together they give offline access to local password hashes and cached secrets.' },
+      { id: 'defender-tamper', sev: 'high', mitre: 'T1562.001', title: 'Microsoft Defender disabled or excluded',
+        re: /set-mppreference\b[^\n;|]{0,200}?-disable\w+(?:\s+|:)(?:\$true|1|true)\b|add-mppreference\b[^\n;|]{0,200}?-exclusion(?:path|process|extension|ipaddress)\b|\bsc(?:\.exe)?\s+(?:stop|delete|config)\s+windefend\b|\bstop-service\b[^\n;|]{0,40}?\bwindefend\b|\breg(?:\.exe)?\s+add\b[^\n]{0,200}?windows defender[^\n]{0,120}?disable\w+/i,
+        why: 'Turns off Defender protection or excludes a path or process from scanning. Malware does this right before dropping its payload.' },
+      { id: 'remote-service-exec', sev: 'high', mitre: 'T1569.002', title: 'Remote execution via service (PsExec style)',
+        re: /\b(?:psexec(?:64)?|paexec)(?:\.exe)?\b[^\n]{0,80}?(?:\\\\[^\s\\]+|\s-s\b)|\bsc(?:\.exe)?\s+\\\\[^\s\\]+\s+create\b/i,
+        why: 'Runs a command on another host by installing a temporary service. Common admin tool, and the most common lateral movement method.' },
+      { id: 'rclone-exfil', sev: 'high', mitre: 'T1567.002', title: 'Bulk upload to a cloud remote (rclone)',
+        re: /\brclone(?:\.exe)?\b[^\n]{0,200}?\s(?:copy|copyto|sync|move|moveto)\b[^\n]{0,200}?\s["']?[a-z][\w-]+:(?!\/\/|\\)|\bmega-(?:put|sync)\b/i,
+        why: 'Copies files to cloud storage (Mega, S3, Dropbox, ...). Ransomware crews use rclone to steal data before encrypting it.' },
+      { id: 'mavinject-inject', sev: 'high', mitre: 'T1218.013', title: 'mavinject injects a DLL',
+        re: /\bmavinject(?:32|64)?(?:\.exe)?\b[^\n]{0,80}?\/injectrunning\b/i,
+        why: 'Uses a signed Microsoft binary to inject a DLL into a running process.' },
+      { id: 'lolbin-uninstall-trick', sev: 'high', mitre: 'T1218.004', title: 'Signed .NET tool runs code via uninstall hook',
+        re: /\b(?:installutil|regasm|regsvcs)(?:\.exe)?\b[^\n]{0,160}?\s\/u\b/i,
+        why: 'InstallUtil/RegAsm/RegSvcs with /U run the uninstall routine of the supplied assembly, a known way to execute arbitrary code through a signed binary.' },
+      { id: 'msbuild-proxy', sev: 'medium', mitre: 'T1127.001', title: 'MSBuild runs a project from an odd location',
+        re: /\bmsbuild(?:\.exe)?\b[^\n]{0,120}?(?:\\users\\public\\|\\appdata\\|\\temp\\|\\programdata\\|\\downloads\\|%(?:temp|tmp|appdata|localappdata|public|programdata)%|\.(?:xml|txt|log|dat)\b)/i,
+        why: 'MSBuild compiles and runs inline C# from a project file. Projects in Temp/AppData or disguised as .xml/.txt are a known way to run code past application allow-listing.' },
+      { id: 'localgroup-admin-add', sev: 'high', mitre: 'T1098', title: 'Account added to Administrators',
+        re: /\bnet1?(?:\.exe)?\s+localgroup\s+["']?(?:administrators|remote desktop users)["']?\s+[^\n]{0,60}?\/add\b|\badd-localgroupmember\b[^\n]{0,80}?\badministrators\b/i,
+        why: 'Gives an account local admin (or RDP) rights, which keeps access open for later.' },
+      { id: 'ad-discovery', sev: 'medium', mitre: 'T1482', title: 'Domain trust / directory discovery',
+        re: /\bnltest(?:\.exe)?\b[^\n]{0,40}?\/(?:domain_trusts|dclist|dsgetdc)\b|\badfind(?:\.exe)?\b|\bdsquery(?:\.exe)?\s+\*[^\n]{0,60}?-filter\b|\bget-(?:adtrust|domaintrust|netdomaintrust)\b/i,
+        why: 'Maps domain trusts, controllers or the whole directory. Typical first step before moving laterally in a domain.' },
+      { id: 'credential-manager-enum', sev: 'medium', mitre: 'T1555.004', title: 'Saved credentials listed',
+        re: /\bcmdkey(?:\.exe)?\s+\/list\b|\bvaultcmd(?:\.exe)?\s+\/list(?:creds)?\b/i,
+        why: 'Lists credentials saved in Windows Credential Manager, which may include RDP and network share passwords.' },
+      { id: 'perm-everyone-full', sev: 'medium', mitre: 'T1222.001', title: 'Full control granted to Everyone',
+        re: /\b(?:icacls|cacls)(?:\.exe)?\b[^\n]{0,200}?\/grant(?::r)?\s+["']?(?:everyone|\*s-1-1-0)["']?:(?:\([a-z]+\))*\(?f\)?(?=[\s"']|$)/i,
+        why: 'Gives every user full control of a file or folder. Ransomware does this to make sure it can encrypt everything.' },
+      { id: 'hide-file-attrib', sev: 'medium', mitre: 'T1564.001', title: 'File hidden as a system file',
+        re: /\battrib(?:\.exe)?\b(?=[^\n]{0,60}?\s\+h\b)(?=[^\n]{0,60}?\s\+s\b)/i,
+        why: 'Marks a file hidden + system so Explorer does not show it.' },
+      { id: 'usn-journal-delete', sev: 'high', mitre: 'T1070', title: 'NTFS change journal deleted',
+        re: /\bfsutil(?:\.exe)?\s+usn\s+deletejournal\b/i,
+        why: 'Deletes the NTFS change journal, which forensic tools use to reconstruct file activity.' },
+
       // --- sh / bash ---
       { id: 'curl-pipe-shell', sev: 'critical', mitre: 'T1059.004', title: 'Download piped straight to shell',
         re: /(?:curl|wget)[^|;]{0,240}\|\s*(?:sudo\s+)?(?:ba|z|da|k)?sh\b/i,
         why: 'Downloads a script and runs it without inspection. The URL decides what executes.' },
       { id: 'reverse-shell-tcp', sev: 'high', mitre: 'T1059.004', title: 'Reverse shell callback',
-        re: /bash\s+-i\b[\s\S]{0,40}(?:>&|>\s*\/dev\/tcp)|\/dev\/tcp\/|(?:nc|ncat|netcat)\b[^|]{0,80}\s-(?:e|\/e)\s|(?:socat)\b[\s\S]{0,120}(?:EXEC|SYSTEM):/i,
+        re: /bash\s+-i\b[\s\S]{0,40}(?:>&|>\s*\/dev\/tcp)|\/dev\/tcp\/|(?:nc|ncat|netcat)\b[^|]{0,80}\s-(?:e|\/e|c)\s|\bncat\b[^|\n]{0,80}\s--(?:exec|sh-exec|lua-exec)\b|\bmkfifo\b[\s\S]{0,120}?\b(?:nc|ncat|netcat|telnet|openssl\s+s_client)\b|(?:socat)\b[\s\S]{0,120}(?:EXEC|SYSTEM):/i,
         why: 'Connects out to a remote host and gives it an interactive shell.' },
       { id: 'b64-pipe-shell', sev: 'high', mitre: 'T1027', title: 'Decode-and-execute chain',
         re: /base64\b[\s\S]{0,40}(?:-d|--decode|-di)\b[\s\S]{0,120}\|\s*(?:ba|z)?sh\b|\bx?xd\b[\s\S]{0,60}-r[\s\S]{0,40}\|\s*(?:ba|z)?sh\b/i,
@@ -418,6 +472,56 @@ class SOCToolkit {
       { id: 'hist-cleanup', sev: 'low', mitre: 'T1070.003', title: 'History cleared',
         re: /history\s+-c|rm\s+[^|;&]{0,40}\/\.?(?:bash|zsh)_history|unset\s+HISTFILE|shred[\s\S]{0,40}history/i,
         why: 'Deletes command history, removing the record of what ran.' },
+
+      // --- Unix / macOS (CL-2) ---
+      { id: 'interp-reverse-shell', sev: 'high', mitre: 'T1059.006', title: 'Scripting one-liner spawns a shell or socket',
+        re: /\b(?:python[23]?|perl|ruby|php)\b[^\n]{0,200}?(?:pty\.spawn\s*\(|\bsocket\b[^\n]{0,200}?(?:subprocess|os\.dup2|\bexec\b|popen|system\s*\(|\/bin\/(?:ba)?sh)|fsockopen\s*\(|tcpsocket\.(?:new|open))/i,
+        why: 'An interpreter one-liner that opens a socket and attaches a shell, or upgrades a shell to a full TTY. Classic reverse shell shape.' },
+      { id: 'ssh-tunnel', sev: 'medium', mitre: 'T1572', title: 'SSH reverse or dynamic tunnel',
+        re: /\b(?:ssh|plink)(?:\.exe)?\b[^\n|;&]{0,120}?\s-[a-zA-Z]*[RD](?:\s+|(?=[\d[]))[\[\]\w.:*\/-]*\d/,
+        why: 'Opens a reverse (-R) or SOCKS (-D) tunnel. Used to reach internal hosts from outside or to proxy traffic through this host.' },
+      { id: 'crypto-miner', sev: 'high', mitre: 'T1496', title: 'Cryptocurrency miner',
+        re: /\bxmrig\b|stratum\+(?:tcp|ssl|tls):\/\/|--donate-level\b|\b(?:minerd|cpuminer|nbminer|lolminer)\b/i,
+        why: 'Starts a coin miner or points one at a mining pool. Usually means the host is compromised and its CPU is being resold.' },
+      { id: 'sudoers-write', sev: 'high', mitre: 'T1548.003', title: 'sudoers modified',
+        re: /(?:>>?|\btee\b[^\n|;]{0,20}?)\s*\/etc\/sudoers(?:\.d\/\S*)?\b|\b(?:cp|mv|install|sed\s+-i)\b[^\n|;]{0,120}?\/etc\/sudoers/i,
+        why: 'Writes to sudoers, usually to grant password-less root to an account.' },
+      { id: 'ld-preload-file', sev: 'high', mitre: 'T1574.006', title: 'Global library preload (ld.so.preload)',
+        re: /(?:>>?|\btee\b[^\n|;]{0,20}?|\b(?:cp|mv)\b[^\n|;]{0,120}?)\s*\/etc\/ld\.so\.preload\b/i,
+        why: 'Forces a library into every process on the system. A common rootkit technique.' },
+      { id: 'ld-preload-env', sev: 'medium', mitre: 'T1574.006', title: 'LD_PRELOAD exported',
+        re: /\bexport\s+LD_PRELOAD=|\bLD_PRELOAD=\S*\/(?:tmp|dev\/shm|var\/tmp)\//i,
+        why: 'Loads a library into every following program in this shell. Used for debugging, and for hiding or hijacking.' },
+      { id: 'setuid-bit', sev: 'high', mitre: 'T1548.001', title: 'setuid bit set',
+        re: /\bchmod\s+(?:-\w+\s+)*(?:(?:u|a|ug|ugo)?\+[rwx]*s[rwx]*|0?[46][0-7]{3})\b/i,
+        why: 'Makes a binary run as its owner (often root) for any user. Setting it on a shell or interpreter is a root backdoor.' },
+      { id: 'setcap-priv', sev: 'medium', mitre: 'T1548', title: 'Powerful capability granted (setcap)',
+        re: /\bsetcap\b[^\n]{0,80}?cap_(?:setuid|setgid|sys_admin|sys_ptrace|sys_module|dac_override|dac_read_search|chown)\b/i,
+        why: 'Grants a binary a root-level capability without setuid. On an interpreter this is a privilege escalation path.' },
+      { id: 'firewall-disable', sev: 'high', mitre: 'T1562.004', title: 'Host firewall disabled or flushed',
+        re: /\biptables\s+(?:-t\s+\w+\s+)?-F\b|\biptables\s+-P\s+INPUT\s+ACCEPT\b|\bufw\s+disable\b|\bsystemctl\s+(?:stop|disable|mask)\s+(?:--now\s+)?(?:firewalld|ufw|iptables|nftables)\b|\bnetsh(?:\.exe)?\s+(?:advfirewall\s+set\s+\w+\s+state\s+off|firewall\s+set\s+opmode\s+(?:mode=)?disable)/i,
+        why: 'Turns off or flushes the host firewall, opening every port.' },
+      { id: 'security-agent-stop', sev: 'high', mitre: 'T1562.001', title: 'Security agent stopped',
+        re: /\b(?:systemctl\s+(?:stop|disable|mask|kill)\s+(?:--now\s+)?|service\s+)\S*(?:falcon|crowdstrike|auditd|apparmor|sentinel|carbonblack|cbagent|cylance|sophos|osquery|wazuh|ossec|clamav|clamd|mdatp|elastic-agent|sysmon|qualys|tanium)\S*(?:\s+stop\b)?|\bsetenforce\s+0\b/i,
+        why: 'Stops or disables an EDR, audit or MAC service. Attackers do this before acting so nothing records it.' },
+      { id: 'macos-launch-persist', sev: 'medium', mitre: 'T1543.001', title: 'Launch agent / daemon loaded',
+        re: /\blaunchctl\s+(?:load|bootstrap)\b[^\n]{0,200}?launch(?:agents|daemons)\//i,
+        why: 'Registers a plist that macOS starts at login or boot. Installers do this; so does most macOS malware.' },
+      { id: 'gatekeeper-bypass', sev: 'high', mitre: 'T1553.001', title: 'Gatekeeper / quarantine bypassed',
+        re: /\bxattr\s+(?:-[a-z]+\s+)*-[a-z]*d[a-z]*\s+com\.apple\.quarantine\b|\bxattr\s+-(?:c|cr|rc)\s|\bspctl\s+--(?:master|global)-disable\b/i,
+        why: 'Removes the quarantine flag or turns Gatekeeper off, so an unsigned download runs without the macOS warning.' },
+      { id: 'macos-sip-disable', sev: 'high', mitre: 'T1562.001', title: 'System Integrity Protection disabled',
+        re: /\bcsrutil\s+(?:disable|authenticated-root\s+disable)\b/i,
+        why: 'Turns off SIP, which protects system files from modification even by root.' },
+      { id: 'osascript-abuse', sev: 'high', mitre: 'T1059.002', title: 'AppleScript runs shell or asks for a password',
+        re: /\bosascript\b[^\n]{0,40}?\s-e\b[\s\S]{0,300}?(?:do\s+shell\s+script|display\s+dialog[\s\S]{0,200}?(?:password|hidden\s+answer)|with\s+administrator\s+privileges)/i,
+        why: 'Runs shell commands from AppleScript or shows a fake password prompt. Common in macOS stealers.' },
+      { id: 'keychain-access', sev: 'high', mitre: 'T1555.001', title: 'Keychain secrets read',
+        re: /\bsecurity\s+(?:find-(?:generic|internet)-password|dump-keychain)\b|\bchainbreaker\b/i,
+        why: 'Reads passwords or dumps the macOS keychain.' },
+      { id: 'dscl-admin-create', sev: 'high', mitre: 'T1136.001', title: 'macOS account created or made admin',
+        re: /\bdscl\s+\.\s+-(?:create|append)\s+\/(?:users\/\S+|groups\/admin\b)|\bsysadminctl\s+-adduser\b|\bdseditgroup\b[^\n]{0,80}?-a\s+\S+[^\n]{0,40}?\badmin\b/i,
+        why: 'Creates a local macOS user or adds one to the admin group.' },
 
       // --- Generic obfuscation artifacts (also caught pre-normalization) ---
       { id: 'b64-mega-blob', sev: 'medium', mitre: 'T1027', title: 'Very large Base64 blob',
@@ -5104,6 +5208,7 @@ class SOCToolkit {
     const t = String(text || '').toLowerCase();
     if (t.length < 12) return false;
     if (/\b(powershell|pwsh|mshta|rundll32|regsvr32|certutil|bitsadmin|msiexec|schtasks|wmic|vssadmin|wscript|cscript|installutil|regasm|regsvcs|msxsl|nltest|klist|dsquery)\b/.test(t)) return true;
+    if (/\b(wevtutil|ntdsutil|psexec|paexec|rclone|mavinject|msbuild|adfind|cmdkey|icacls|fsutil|bcdedit|xmrig|osascript|launchctl|csrutil|spctl|dscl|setcap|iptables)(?:\.exe)?\s/.test(t)) return true;
     if (/(?:^|\s)(?:cmd)(?:\.exe)?\s+\/[ck]\b/.test(t)) return true;
     if (/\b(?:curl|wget)\b[^|;\n]{0,240}\|\s*(?:sudo\s+)?(?:ba|z|da|k)?sh\b/.test(t)) return true;
     if (/\b(?:bash|sh|zsh|dash|ksh)\b\s+-c\b/.test(t)) return true;
@@ -5150,26 +5255,42 @@ class SOCToolkit {
   // Try to decode Base64(-url) blobs >= 40 chars embedded in a command.
   // PowerShell -EncodedCommand payloads are UTF-16LE, so both UTF-8 and
   // UTF-16LE are attempted; a decode counts when it is mostly printable.
-  _tryDecodeBase64Blobs(text) {
+  // gzip/zlib payloads (magic bytes) are inflated first, and raw deflate is
+  // tried when the text mentions DeflateStream. maxBytes bounds the
+  // decoded output, maxBlobs the number of results.
+  _tryDecodeBase64Blobs(text, { maxBlobs = 10, maxBytes = 200 * 1024 } = {}) {
     const out = [];
-    for (const m of String(text).matchAll(/[A-Za-z0-9+/_-]{40,}={0,2}/g)) {
+    const src = String(text);
+    const deflateHint = /deflatestream/i.test(src);
+    let attempts = 0;
+    for (const m of src.matchAll(/[A-Za-z0-9+/_-]{40,}={0,2}/g)) {
+      if (out.length >= maxBlobs || maxBytes <= 0 || ++attempts > 50) break;
       let bin;
       try { bin = atob(m[0].replace(/-/g, '+').replace(/_/g, '/')); } catch (e) { continue; }
       const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
-      for (const enc of ['utf-8', 'utf-16le']) {
-        let decoded;
-        try { decoded = new TextDecoder(enc, { fatal: false }).decode(bytes); } catch (e) { continue; }
-        const printable = [...decoded].filter((ch) => ch === '\n' || ch === '\t' || (ch >= ' ' && ch <= '~')).length;
-        if (decoded.trim().length >= 8 && printable / Math.max(decoded.length, 1) > 0.9) {
-          out.push({ blob: m[0], decoded, enc });
-          break;
-        }
+      let hit = null;
+      const gzip = bytes.length > 18 && bytes[0] === 0x1f && bytes[1] === 0x8b;
+      const zlib = bytes.length > 6 && (bytes[0] & 0x0f) === 8 && ((bytes[0] << 8) | bytes[1]) % 31 === 0;
+      if (gzip || zlib) {
+        const inflated = this._cmdlineInflate(bytes, gzip ? 'gzip' : 'zlib', maxBytes);
+        if (inflated) hit = this._cmdlinePrintableDecode(inflated, gzip ? 'gzip' : 'deflate');
       }
+      if (!hit) hit = this._cmdlinePrintableDecode(bytes, 'base64');
+      if (!hit && deflateHint) {
+        const inflated = this._cmdlineInflate(bytes, 'raw', maxBytes);
+        if (inflated) hit = this._cmdlinePrintableDecode(inflated, 'deflate');
+      }
+      if (!hit) continue;
+      const decoded = hit.decoded.slice(0, maxBytes);
+      maxBytes -= decoded.length;
+      out.push({ blob: m[0], decoded, enc: hit.enc, kind: hit.kind });
     }
     return out;
   }
 
-  analyzeCommandLine(raw, depth = 0) {
+  // Run the rule bank over one piece of text (no decoding, no global IOC
+  // pass). Returns the normalized text, obfuscation findings and matches.
+  _matchCommandLineRules(raw) {
     const { text, findings } = this._normalizeCommandLine(raw);
     const rawText = String(raw);
     const matched = [];
@@ -5178,52 +5299,91 @@ class SOCToolkit {
       // obfuscation-artifact rules (carets, backticks) can still fire —
       // normalization strips exactly the characters they look for.
       let src = text;
-      let m = rule.re.exec(src);
+      let m = this._cmdlineRuleExec(rule, src);
       if (!m && rawText !== text) {
         src = rawText;
-        m = rule.re.exec(src);
+        m = this._cmdlineRuleExec(rule, src);
       }
       if (!m) continue;
       // Pivot: indicators near the matched span get OSINT links in the UI.
       // The URL often sits inside the parens the pattern stops at, so look
-      // at a window around the match, not just the matched text.
-      const window = src.slice(Math.max(0, m.index - 80), m.index + m[0].length + 80);
+      // at a window around the match, not just the matched text. Long
+      // matches (a 100 KB blob) are clipped so the pivot stays cheap.
+      const window = src.slice(Math.max(0, m.index - 80), m.index + Math.min(m[0].length, 400) + 80);
       const hitIocs = this.extractIOCs(window).slice(0, 5);
       matched.push({ ...rule, snippet: m[0].slice(0, 120), iocs: hitIocs });
     }
+    return { text, findings, matched };
+  }
 
-    // Decode embedded Base64 and run the rules against the payload too
-    // (one level deep). Encoded cradles are the whole reason this matters.
+  analyzeCommandLine(raw, depth = 0) {
+    let input = String(raw == null ? '' : raw);
+    const notes = [];
+    const maxInput = this.CMDLINE_MAX_INPUT || 128 * 1024;
+    if (input.length > maxInput) {
+      notes.push({ sev: 'info', title: 'Input truncated',
+        why: `Only the first ${Math.round(maxInput / 1024)} KB of ${Math.round(input.length / 1024)} KB were analyzed.` });
+      input = input.slice(0, maxInput);
+    }
+    const { text, findings, matched } = this._matchCommandLineRules(input);
+
+    // Decode embedded payloads (Base64, gzip/deflate Base64, char-code
+    // arrays, \x escapes), recursively, and run the rules against every
+    // layer. Encoded cradles are the whole reason this matters.
     let decodedText = null;
-    if (depth === 0) {
-      const blobs = this._tryDecodeBase64Blobs(text);
-      if (blobs.length) {
-        const first = blobs[0];
-        decodedText = first.decoded;
+    const layers = depth === 0 ? this._collectCommandLineLayers(text) : [];
+    if (layers.length) {
+      decodedText = layers[0].decoded;
+      const seenTitles = new Set(findings.map((f) => f.title));
+      layers.forEach((layer, i) => {
+        const kindTitle = {
+          base64: 'Decoded Base64 payload',
+          gzip: 'Decompressed Base64 payload (gzip)',
+          deflate: 'Decompressed Base64 payload (deflate)',
+          charcode: 'Decoded char-code string',
+          hex: 'Decoded hex escapes'
+        }[layer.kind] || 'Decoded payload';
         findings.push({
-          sev: 'medium', title: 'Decoded Base64 payload',
-          why: `The encoded block decodes (${first.enc}) to the text below; the rules also ran against it.`,
-          decodedText: first.decoded.slice(0, 600)
+          // The first decoded layer is the signal; further layers are shown
+          // for reading but do not pile up score on their own.
+          sev: i === 0 ? 'medium' : 'info',
+          title: layer.depth > 1 ? `${kindTitle} (layer ${layer.depth})` : kindTitle,
+          why: `Layer ${layer.depth}: the encoded block decodes${layer.enc ? ` (${layer.enc})` : ''} to the text below; the rules also ran against it.`,
+          decodedText: layer.decoded.slice(0, 2000),
+          layer: layer.depth
         });
-        const sub = this.analyzeCommandLine(first.decoded, 1);
+        const sub = this._matchCommandLineRules(layer.decoded);
         for (const m2 of sub.matched) {
-          if (!matched.some((m) => m.id === m2.id)) matched.push({ ...m2, via: 'decoded payload' });
+          if (!matched.some((m) => m.id === m2.id)) matched.push({ ...m2, via: `decoded layer ${layer.depth}` });
         }
-        for (const f2 of sub.findings) findings.push(f2);
+        for (const f2 of sub.findings) {
+          if (seenTitles.has(f2.title)) continue;
+          seenTitles.add(f2.title);
+          findings.push(f2);
+        }
+      });
+      const deepest = Math.max(...layers.map((l) => l.depth));
+      if (deepest > 1) {
+        findings.push({ sev: 'medium', mitre: 'T1027', title: 'Multi-layer encoding',
+          why: `The payload is encoded ${deepest} layers deep. Wrapping an encoded payload in another encoding only serves to hide it.` });
       }
     }
+    for (const n of notes) findings.push(n);
 
     const all = matched.concat(findings);
+    // 'info' notes (extra decoded layers, truncation) are shown but carry
+    // no weight and do not move the verdict off "clean".
+    const scored = all.filter((h) => this.CMDLINE_SEVERITY_WEIGHT[h.sev]);
     let score = 0;
-    for (const hit of all) score += this.CMDLINE_SEVERITY_WEIGHT[hit.sev] || 0;
+    for (const hit of scored) score += this.CMDLINE_SEVERITY_WEIGHT[hit.sev];
     score = Math.min(100, score);
     // Severity-aware verdict: a single critical or two high-severity hits
     // read as high risk; one high (or accumulated mediums) stays at
     // suspicious — heuristics should not shout "malicious" alone.
-    const highs = all.filter((h) => h.sev === 'high').length;
+    const highs = scored.filter((h) => h.sev === 'high').length;
     let verdict;
-    if (all.length === 0) verdict = 'clean';
-    else if (all.some((h) => h.sev === 'critical') || highs >= 2 || score >= 60) verdict = 'malicious';
+    if (scored.length === 0) verdict = 'clean';
+    else if (scored.some((h) => h.sev === 'critical') || highs >= 2 || score >= 60) verdict = 'malicious';
     else if (highs >= 1 || score >= 15) verdict = 'suspicious';
     else verdict = 'review';
 
@@ -5231,7 +5391,7 @@ class SOCToolkit {
     // and if present decoded) text, deduped by value.
     const seen = new Set();
     const iocs = [];
-    for (const src of [text, decodedText]) {
+    for (const src of [text, ...layers.map((l) => l.decoded)]) {
       if (!src) continue;
       for (const ioc of this.extractIOCs(src)) {
         const k = ioc.value.toLowerCase();
@@ -5241,7 +5401,7 @@ class SOCToolkit {
       }
     }
 
-    return { verdict, score, matched, findings, iocs, decodedText };
+    return { verdict, score, matched, findings, iocs, decodedText, layers };
   }
 
   runCommandLineTool() {
@@ -5281,7 +5441,7 @@ class SOCToolkit {
       const freshIocs = (hit.iocs || []).filter((i) => { const k = i.value.toLowerCase(); if (shownValues.has(k)) return false; shownValues.add(k); return true; });
       const iocs = freshIocs.length ? `<div class="osint-links cmdline-hit-iocs">${iocRows(freshIocs)}</div>` : '';
       return `<div class="cmdline-finding">
-        <div class="cmdline-finding-head"><b>${this.escapeHtml(hit.title)}</b>${mitre}</div>
+        <div class="cmdline-finding-head"><b>${this.escapeHtml(hit.title)}</b>${mitre}${hit.via ? ` <span class="cmdline-score">via ${this.escapeHtml(hit.via)}</span>` : ''}</div>
         <div class="cmdline-why">${this.escapeHtml(hit.why)}</div>
         ${snippet}
         ${decoded}
@@ -5324,6 +5484,268 @@ class SOCToolkit {
     this.runCommandLineTool();
     target.scrollIntoView?.({ block: 'start' });
   }
+
+  // === cmdline: decoding layers and rule helpers ===
+  // Decode `bytes` as UTF-8 or UTF-16LE; accept only mostly-printable text.
+  _cmdlinePrintableDecode(bytes, kind) {
+    for (const enc of ['utf-8', 'utf-16le']) {
+      let decoded;
+      try { decoded = new TextDecoder(enc, { fatal: false }).decode(bytes); } catch (e) { continue; }
+      if (decoded.trim().length < 8) continue;
+      let printable = 0;
+      for (let i = 0; i < decoded.length; i++) {
+        const c = decoded.charCodeAt(i);
+        if (c === 10 || c === 13 || c === 9 || (c >= 32 && c <= 126)) printable++;
+      }
+      if (printable / Math.max(decoded.length, 1) > 0.9) return { decoded, enc, kind };
+    }
+    return null;
+  }
+
+  // Minimal synchronous inflater (RFC 1951, gzip/zlib wrappers) so the
+  // analyzer can read [IO.Compression.GzipStream]/DeflateStream payloads
+  // without going async. Output is capped at maxOut bytes; malformed input
+  // returns null.
+  _cmdlineInflate(data, wrapper, maxOut) {
+    let pos = 0;
+    if (wrapper === 'gzip') {
+      const flg = data[3];
+      pos = 10;
+      if (flg & 4) pos += 2 + (data[10] | (data[11] << 8));
+      if (flg & 8) { while (pos < data.length && data[pos] !== 0) pos++; pos++; }
+      if (flg & 16) { while (pos < data.length && data[pos] !== 0) pos++; pos++; }
+      if (flg & 2) pos += 2;
+    } else if (wrapper === 'zlib') {
+      pos = 2;
+    }
+    const out = [];
+    let bitbuf = 0;
+    let bitcnt = 0;
+    const bits = (n) => {
+      while (bitcnt < n) {
+        if (pos >= data.length) throw new Error('eof');
+        bitbuf |= data[pos++] << bitcnt;
+        bitcnt += 8;
+      }
+      const v = bitbuf & ((1 << n) - 1);
+      bitbuf >>>= n;
+      bitcnt -= n;
+      return v;
+    };
+    const build = (lengths) => {
+      const count = new Array(16).fill(0);
+      const symbol = new Array(lengths.length).fill(0);
+      for (const l of lengths) count[l]++;
+      count[0] = 0;
+      const offs = new Array(16).fill(0);
+      for (let i = 1; i < 16; i++) offs[i] = offs[i - 1] + count[i - 1];
+      lengths.forEach((l, i) => { if (l) symbol[offs[l]++] = i; });
+      return { count, symbol };
+    };
+    const decode = (h) => {
+      let code = 0;
+      let first = 0;
+      let index = 0;
+      for (let len = 1; len < 16; len++) {
+        code |= bits(1);
+        const c = h.count[len];
+        if (code - c < first) return h.symbol[index + (code - first)];
+        index += c;
+        first = (first + c) << 1;
+        code <<= 1;
+      }
+      throw new Error('bad code');
+    };
+    const LBASE = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
+    const LEXT = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
+    const DBASE = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
+    const DEXT = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
+    const ORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+    try {
+      let last = 0;
+      while (!last && out.length < maxOut) {
+        last = bits(1);
+        const type = bits(2);
+        if (type === 0) {
+          bitbuf = 0;
+          bitcnt = 0;
+          if (pos + 4 > data.length) return null;
+          const len = data[pos] | (data[pos + 1] << 8);
+          const nlen = data[pos + 2] | (data[pos + 3] << 8);
+          if (len !== (~nlen & 0xffff)) return null;
+          pos += 4;
+          if (pos + len > data.length) return null;
+          for (let i = 0; i < len && out.length < maxOut; i++) out.push(data[pos + i]);
+          pos += len;
+          continue;
+        }
+        let lencode;
+        let distcode;
+        if (type === 1) {
+          const l = new Array(288);
+          for (let i = 0; i < 288; i++) l[i] = i < 144 ? 8 : i < 256 ? 9 : i < 280 ? 7 : 8;
+          lencode = build(l);
+          distcode = build(new Array(30).fill(5));
+        } else if (type === 2) {
+          const nlen = bits(5) + 257;
+          const ndist = bits(5) + 1;
+          const ncode = bits(4) + 4;
+          const cl = new Array(19).fill(0);
+          for (let i = 0; i < ncode; i++) cl[ORDER[i]] = bits(3);
+          const clcode = build(cl);
+          const lengths = [];
+          while (lengths.length < nlen + ndist) {
+            const sym = decode(clcode);
+            if (sym < 16) { lengths.push(sym); continue; }
+            let rep;
+            let val = 0;
+            if (sym === 16) {
+              if (!lengths.length) return null;
+              val = lengths[lengths.length - 1];
+              rep = 3 + bits(2);
+            } else if (sym === 17) rep = 3 + bits(3);
+            else rep = 11 + bits(7);
+            for (let i = 0; i < rep; i++) lengths.push(val);
+          }
+          if (lengths.length !== nlen + ndist) return null;
+          lencode = build(lengths.slice(0, nlen));
+          distcode = build(lengths.slice(nlen));
+        } else {
+          return null;
+        }
+        for (;;) {
+          let sym = decode(lencode);
+          if (sym < 256) { out.push(sym); if (out.length >= maxOut) break; continue; }
+          if (sym === 256) break;
+          sym -= 257;
+          if (sym >= 29) return null;
+          const len = LBASE[sym] + bits(LEXT[sym]);
+          const dsym = decode(distcode);
+          if (dsym >= 30) return null;
+          const dist = DBASE[dsym] + bits(DEXT[dsym]);
+          if (dist > out.length) return null;
+          for (let i = 0; i < len && out.length < maxOut; i++) out.push(out[out.length - dist]);
+          if (out.length >= maxOut) break;
+        }
+      }
+    } catch (e) {
+      if (!out.length) return null;
+    }
+    return out.length ? Uint8Array.from(out) : null;
+  }
+
+  // Non-Base64 encodings: PowerShell char-code arrays ([char]73+[char]69,
+  // [char[]](73,69,88) -join '', (73,69 | % {[char]$_})) and \xHH runs.
+  _cmdlineDecodeOther(text) {
+    const out = [];
+    const src = String(text);
+    const num = '(?:0x[0-9a-f]{1,4}|\\d{1,5})';
+    const toChars = (list) => {
+      const codes = list.map((n) => parseInt(n, /^0x/i.test(n) ? 16 : 10));
+      if (codes.some((c) => !(c === 9 || c === 10 || c === 13 || (c >= 32 && c <= 126)))) return null;
+      return String.fromCharCode(...codes);
+    };
+    const chain = new RegExp(`(?:\\[char\\]\\s*\\(?\\s*${num}\\s*\\)?\\s*\\+?\\s*){4,}`, 'gi');
+    for (const m of src.matchAll(chain)) {
+      const decoded = toChars(m[0].match(new RegExp(num, 'gi')));
+      if (decoded && decoded.trim().length >= 4) out.push({ blob: m[0], decoded, enc: '[char] codes', kind: 'charcode' });
+      if (out.length >= 10) return out;
+    }
+    const list = new RegExp(`${num}(?:\\s*,\\s*${num}){3,}`, 'gi');
+    for (const m of src.matchAll(list)) {
+      const ctx = src.slice(Math.max(0, m.index - 60), m.index + m[0].length + 60);
+      if (!/\[char/i.test(ctx)) continue;
+      const decoded = toChars(m[0].split(/\s*,\s*/));
+      if (decoded && decoded.trim().length >= 4) out.push({ blob: m[0], decoded, enc: 'char-code array', kind: 'charcode' });
+      if (out.length >= 10) return out;
+    }
+    for (const m of src.matchAll(/(?:\\x[0-9a-f]{2}){8,}/gi)) {
+      const bytes = Uint8Array.from(m[0].split(/\\x/i).filter(Boolean).map((h) => parseInt(h, 16)));
+      const hit = this._cmdlinePrintableDecode(bytes, 'hex');
+      if (hit) out.push({ blob: m[0], decoded: hit.decoded, enc: '\\x escapes', kind: 'hex' });
+      if (out.length >= 10) return out;
+    }
+    return out;
+  }
+
+  // Every decodable layer under `text`, depth-first, up to maxDepth deep,
+  // maxLayers layers and maxBytes of decoded text in total.
+  _collectCommandLineLayers(text) {
+    const limits = this.CMDLINE_DECODE_LIMITS || { maxLayers: 10, maxDepth: 3, maxBytes: 200 * 1024 };
+    const layers = [];
+    const seen = new Set();
+    let budget = limits.maxBytes;
+    const visit = (src, depth) => {
+      if (depth > limits.maxDepth) return;
+      const found = this._tryDecodeBase64Blobs(src, { maxBlobs: limits.maxLayers - layers.length, maxBytes: budget })
+        .concat(this._cmdlineDecodeOther(src));
+      for (const d of found) {
+        if (layers.length >= limits.maxLayers || budget <= 0) return;
+        if (seen.has(d.decoded)) continue;
+        seen.add(d.decoded);
+        const decoded = d.decoded.slice(0, budget);
+        budget -= decoded.length;
+        layers.push({ ...d, decoded, depth });
+        visit(decoded, depth + 1);
+      }
+    };
+    visit(String(text), 1);
+    return layers;
+  }
+
+  // rule.re.exec, except rules flagged skipInertQuotes ignore hits that
+  // sit inside a quoted argument of git/echo/Write-Host/grep (a commit
+  // message mentioning Invoke-Expression is not execution).
+  _cmdlineRuleExec(rule, src) {
+    const m = rule.re.exec(src);
+    if (!m || !rule.skipInertQuotes) return m;
+    const spans = this._cmdlineInertSpans(src);
+    if (!spans.length) return m;
+    const inside = (i) => spans.some(([a, b]) => i >= a && i < b);
+    const re = new RegExp(rule.re.source, rule.re.flags.replace('g', '') + 'g');
+    for (const hit of src.matchAll(re)) {
+      if (!inside(hit.index)) return hit;
+    }
+    return null;
+  }
+
+  // [start, end) spans of quoted strings that are only data: arguments of
+  // git, echo, Write-Host/Write-Output, grep/findstr/Select-String in a
+  // statement that is not piped or redirected anywhere.
+  _cmdlineInertSpans(src) {
+    const INERT = new Set(['git', 'echo', 'write-host', 'write-output', 'grep', 'egrep', 'fgrep', 'rg', 'findstr', 'select-string']);
+    const spans = [];
+    let stmtStart = 0;
+    let quotes = [];
+    let quote = null;
+    let qStart = 0;
+    let sink = false;
+    const close = (end, piped) => {
+      const first = src.slice(stmtStart, end).trim().split(/\s+/)[0] || '';
+      const cmd = first.replace(/^["']|["']$/g, '').split(/[\\/]/).pop().toLowerCase().replace(/\.exe$/, '');
+      if (INERT.has(cmd) && !piped && !sink) spans.push(...quotes);
+      quotes = [];
+      sink = false;
+      stmtStart = end + 1;
+    };
+    for (let i = 0; i < src.length; i++) {
+      const c = src[i];
+      if (quote) {
+        if (c === quote) { quotes.push([qStart, i + 1]); quote = null; }
+        continue;
+      }
+      if (c === '"' || c === "'") { quote = c; qStart = i; continue; }
+      if (c === '>') sink = true;
+      if (c === '|') {
+        if (src[i + 1] === '|') { close(i, false); i++; stmtStart = i + 1; } else close(i, true);
+        continue;
+      }
+      if (c === ';' || c === '&' || c === '\n') close(i, false);
+    }
+    close(src.length, false);
+    return spans;
+  }
+  // === end cmdline ===
 
   // === File Hash Analysis ===
   selectFile() {
