@@ -142,7 +142,7 @@ Individual buttons for:
 
 ### Extension Control
 - **Ctrl+Shift+S** (Cmd+Shift+S on Mac): Open SOC Toolkit
-- **Ctrl+Shift+T** (Cmd+Shift+T on Mac): Toggle snippet expansion
+- **Alt+Shift+S** (Option+Shift+S on Mac): Toggle snippet expansion
 
 ### Page-Level Actions
 - **Ctrl+Alt+L**: Show snippets for copying
