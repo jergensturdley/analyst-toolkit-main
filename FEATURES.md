@@ -87,29 +87,53 @@
 
 ## ⚡ Auto-Enrichment
 
+In Firefox 140+, turning auto-enrich on also asks for Firefox's optional "website content" data permission; declining keeps it off, and revoking it in about:addons switches it off.
+
 "Auto-enrich found IOCs" sits next to "Auto-analyze IOCs" and is off by default. When on, a finished analysis queues enrichment for the first 5 IOCs per type (IPs, domains, hashes, URLs). The Actions menu shows "Enrich remaining (N)" for anything held back.
 
-Each result row shows a verdict chip and risk score once enriched. Click the chip to expand per-provider facts, each with its own copy button; "Details" opens the full enrichment panel. The Links button toggles the OSINT link list per row.
+Each result row shows what each source reported once enriched, attributed to the source: `VT 12/70 · AbuseIPDB 85% · URLhaus: listed` ("no data" when a source has nothing). The toolkit adds no merged risk score or verdict: the input is an alert a security tool already raised, and the analyst decides. Click the line to expand per-provider facts, each with its own copy button; "Details" opens the full enrichment panel, which lists the same facts per source above the source cards. The Links button toggles the OSINT link list per row.
 
 Enrichment asks for consent on first use, honors per-provider toggles and API keys, and reads the enrichment cache, so re-analyzing the same text within the cache TTL spends no quota. Closing the popup stops an in-flight queue. Completed results stay cached, and after reopening each remaining IOC enriches in one click from its row's Enrich button, with cache hits costing no quota.
 
-## ✅ Allowlist (known-good suppression)
+## ✅ Context labels and allowlist
 
-Settings > Allowlist marks IOCs you already know are benign. Matches are never removed:
-the row is muted with a **known-good** badge and the reason, and it is skipped by
-auto-enrich, the relation graph and Copy All / Copy by type / export-all. Toggles let you
-include known-good IOCs in copies/exports or the graph, and **Hide known-good (N)** in the
-results header hides the rows. The check button on a result row adds it to your list.
+A context label says what an indicator is, not that it is harmless. Matches are never
+removed: the row shows a neutral badge with the label and the detail beside it (also in
+the tooltip).
 
-- **Built-in lists** (each toggleable): private/reserved IPs, `localhost` and
-  `.local`/`.internal`/`.corp`/`.lan` names, and a short list of major infrastructure domains
-  (microsoft.com, google.com, Akamai, cloudflare.com, github.com, amazonaws.com root only ...).
-  The infrastructure list applies to bare domains only, never to URLs or emails, and never
-  to shared/free hosting (github.io, pages.dev, workers.dev, S3 buckets, ngrok, duckdns ...).
+| Label | Examples | Low-priority |
+|---|---|---|
+| Allowlist | your entry, with the rule and line (`*.corp.example (line 3)`) | yes |
+| Internal | private, CGNAT and link-local ranges; `localhost`, `.local`, `.internal`, `.corp`, `.lan` | yes |
+| Reserved | documentation (192.0.2.0/24, 2001:db8::/32), loopback, multicast, benchmark ranges | yes |
+| Vendor | microsoft.com, windowsupdate.com, google.com, apple.com, github.com ... (detail names the vendor) | yes |
+| Cloud | provider roots: amazonaws.com, aws.amazon.com, azure.com, cloud.google.com, googleapis.com (root only) | yes |
+| CDN | Akamai, CloudFront, Fastly, cdnjs, Edgecast/Edgio, jsDelivr, unpkg, Azure CDN, Bunny ... | only with "Treat CDN hosts as low-priority" |
+| Shared hosting | github.io, pages.dev, workers.dev, S3 buckets, ngrok, duckdns ... | never |
+
+Low-priority rows are muted and skipped by auto-enrich, the relation graph and Copy All /
+Copy by type / export-all. Toggles let you include them in copies/exports ("Include
+low-priority in Copy All and exports") or the graph ("Show low-priority in the IOC graph"),
+and **Hide low-priority (N)** in the results header hides the rows. The check button on a
+result row adds it to your allowlist.
+
+CDN and shared hosting are labelled for context only and stay in enrichment, the graph and
+exports by default: they serve malicious content all the time. The label is there because
+their scope is too large to chase every host, not because they are trusted. "Treat CDN hosts as low-priority" (off by
+default) makes bare CDN host names low-priority; URLs on a CDN never are. Shared hosting
+never is, unless you allowlist an exact host.
+
+- **Built-in lists** (each toggleable): internal and reserved IPs, internal names, and a
+  short list of vendor and cloud-provider domains. Vendor and Cloud apply to bare domains
+  only, never to URLs or emails: a URL on google.com or github.com is a classic payload or
+  phishing vector.
 - **Your list**, one entry per line: `example.com`, `*.example.com` (domain and subdomains),
   `8.8.8.8`, `10.20.0.0/16`, `2001:db8::/32`, a URL, a hash, or `type:value`
   (`domain:x.com`, `file:C:\Windows\System32\svchost.exe`). `#` starts a comment.
-  Wildcards on shared hosting are refused. Import/Export as a text file.
+  Wildcards on shared hosting are refused. Import/Export as a text file. Your list wins
+  over every built-in label.
+- Exports carry the label: a `Context` CSV column, `context` in JSON, `x_soc_context` in
+  STIX and a `[label (detail)]` prefix in the MISP comment.
 
 ## 🛠️ Batch Operations
 
@@ -177,14 +201,21 @@ Individual buttons for:
 ## 🎨 Themes
 
 ### Available Themes
-- **Arc** (default), **Coffee**, **Monokai**, **Oceanic**, **Solarized**, **Earth**, **Midnight**
-- **Auto (System)**: Arc in dark mode, Coffee in light mode
+- **Arc** (default): ink-slate dark
+- **Ember**: warm, low-blue dark for night shifts
+- **Graphite**: neutral grey dark
+- **Dusk**: dim mid-dark, softer than the near-black themes
+- **Paper**: warm off-white light
+- **Frost**: cool grey-blue light
+- **High Contrast**: near-black with brighter text and borders
+- **Auto (System)**: Arc in dark mode, Paper in light mode
+- Saved choices from earlier versions move to the closest palette: Coffee and Earth → Ember, Monokai → Graphite, Oceanic and Solarized → Dusk, Midnight → Arc
 
 ### Theme Features
-- Consistent color schemes across all IOC types
-- Proper contrast for readability
-- Color-coded IOC badges
-- Themed OSINT links
+- Muted surfaces and off-white / off-black text; color is kept for provider verdicts, context labels stay neutral, and the primary action gets the accent
+- Every text and background pair meets WCAG AA (checked by `tests/verify_theme_contrast.js`)
+- Verdict colors (malicious, suspicious, clean) differ in lightness as well as hue, so they stay apart with red-green color blindness
+- The IOC graph uses the active theme's type colors and re-colors when the theme changes
 
 ## 🪟 Floating Window, Side Panel & Layout
 
@@ -263,14 +294,15 @@ Every card collapses to its header and drag-resizes via its bottom grip; both st
 - "Extract URLs" lists every URL found in pasted text (defanged URLs are refanged first)
 
 ### Command Line Analyzer
-- Paste a Windows, sh/bash or macOS command line and get a plain-English explanation of every suspicious pattern: what it does, why it is flagged, and a MITRE ATT&CK technique link
+- Paste a Windows, sh/bash or macOS command line and get a plain-English explanation of every known technique it contains: what it does, why it matters, and a MITRE ATT&CK technique link
 - ~70 local heuristics: encoded PowerShell, download cradles (IEX/DownloadString, certutil, bitsadmin, msiexec), LOLBin proxy execution (mshta, rundll32 from user-writable paths, regsvr32, mavinject, InstallUtil, MSBuild), persistence (schtasks, run keys, cron, LaunchAgents), credential access (lsass, `ntdsutil ifm`, `reg save HKLM\SAM`, `cmdkey /list`, keychain), defense evasion (Defender tampering, event log / USN journal clearing, firewall off, security agents stopped, Gatekeeper/SIP off), lateral movement (PsExec, remote `sc create`), exfiltration (rclone to cloud remotes), crypto miners, reverse shells (bash, nc/ncat, mkfifo, python/perl/php one-liners), SSH tunnels, sudoers / `ld.so.preload` / setuid backdoors, `curl | bash`, and more
 - Quoted text that is only data (a `git commit -m` message, `echo` / `Write-Host` / `grep` arguments that are not piped or redirected) does not trigger the IEX rule
 - Cuts through common obfuscation before matching: caret splitting (`c^u^r^l`), backtick escaping, mixed-case spelling (`iNvOkE-eXpReSsIoN`), string concatenation, `%VAR%` assembly, each obfuscation trick is reported as its own finding
 - Every embedded Base64 blob decodes inline (UTF-8 and UTF-16LE, covering PowerShell `-EncodedCommand`), including gzip/deflate-compressed payloads (`GzipStream` / `DeflateStream`), `[char]` code arrays (`-join`) and `\x` hex escapes. Decoding recurses up to 3 layers deep (nested `-enc`, Base64 inside Base64), capped at 10 layers and 200 KB; each layer is shown and the rules run against all of them
 - Inputs over 128 KB are truncated (and say so) so analysis stays fast
 - Indicators found in or around a match (URLs, domains, IPs, hashes) render beneath the finding with the same OSINT lookup links the IOC rows use, plus an "Indicators in this text" pivot block for everything else the line contains
-- Verdict chip + 0-100 heuristic score; results are advisory, never a claim
+- A summary line (`Observed: 5 techniques (Encoded PowerShell, PowerShell download cradle, ...)`) and the findings grouped by ATT&CK tactic (Execution, Command and control, Defense evasion, Credential access, Persistence, Privilege escalation, Discovery, Exfiltration, Impact), most notable first. No overall verdict, score or per-finding severity
+- With nothing matched: "No known techniques matched. Absence of a match is not evidence of safety."
 - When IOC analysis input looks like a command line, a small "Analyze as command line" button appears in the results header and jumps straight to the tool with the text loaded
 
 All tools run locally in the popup, no network calls.

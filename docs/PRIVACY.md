@@ -1,29 +1,86 @@
-# SOC Analyst Toolkit — Privacy Policy
+# SOC Analyst Toolkit: Privacy Policy
 
-SOC Analyst Toolkit is free, with no in-app purchases, subscriptions, ads, upsells, or premium tiers. It does not collect, transmit, or sell user data.
+Effective for version 0.7.0 and later.
 
-## Pricing
+SOC Analyst Toolkit is a free, open-source (MIT) browser extension. It has no
+account, no ads, no analytics, no telemetry and no paid tier. The author runs
+no server and receives no data from the extension.
 
-The extension is 100% free. There are no in-app purchases, no subscriptions, no ads, no premium features, and no paid tier. The source is open (MIT license) on GitHub.
+## What stays on your device
 
-## Data storage
+Everything below is stored in your browser's extension storage
+(`chrome.storage.local`, or `chrome.storage.session` where noted) and is never
+sent to the author:
 
-Settings, snippets, IOC history, and enrichment-agent results are stored locally in your browser via `chrome.storage.local`. They never leave your machine except when you initiate an OSINT lookup or consented enrichment runs.
+- Settings, theme, layout and keyboard preferences
+- Snippets you create
+- The text you paste for analysis and its results, only while "Remember pasted
+  input" is on (default on, forgotten after 24 hours; Settings > Privacy &
+  Consent turns it off, changes the retention or clears it now)
+- Named investigations (cases) you save, including notes and tags
+- Your allowlist and context-label settings
+- Custom OSINT sources and Ask AI settings
+- API keys you enter for enrichment providers
+- Cached enrichment results (expire after 10 minutes to 30 days depending on
+  indicator type and result, size-capped)
+- Rate-limit counters (session storage)
 
-The optional Paste button uses clipboard-read access only after you click it, to place clipboard text into the IOC input. Clipboard contents are not read in the background, stored automatically, or sent to the extension author.
+Uninstalling the extension deletes all of it.
 
-## Network usage
+## When data leaves your device
 
-Outbound HTTP requests only occur when you click an OSINT lookup link or run an enrichment agent. The optional auto-enrich toggle (off by default) also queues enrichment after an analysis, capped at the first five indicators per type; it runs only after you accept the one-time consent prompt, and you can switch it off at any time. Requests go to the providers configured in Settings. The default set is VirusTotal, ipinfo.io, AbuseIPDB, and IPAddress.to, plus the keyless sources crt.sh, MalwareBazaar, and urlscan. Domain enrichment also sends the domain name to rdap.org (which redirects to the registry that operates the domain's TLD) for registration data, and to Cloudflare DNS-over-HTTPS (`cloudflare-dns.com`, with Google Public DNS `dns.google` as fallback) to resolve its current records. Both can be switched off in Settings > Enrichment Providers. Ask AI is a clipboard-copy helper: it builds a triage prompt and copies it to your clipboard so you can paste it into the AI chat of your choice; the extension itself does not contact any AI provider. The extension makes no network requests outside enrichment and lookups.
+Only in these cases, and only to the service named:
 
-## Third-party access
+1. **Enrichment.** When you click Enrich (or turn on auto-enrich, which is off
+   by default and asks for consent first), the indicator value itself is sent
+   to the providers enabled in Settings > Enrichment Providers:
+   - IP addresses: ipinfo.io, IPAddress.to, AbuseIPDB*, VirusTotal*,
+     Scamalytics*
+   - Domains: VirusTotal*, crt.sh, rdap.org (which forwards to the registry
+     for that domain's TLD), Cloudflare DNS-over-HTTPS (`cloudflare-dns.com`,
+     with Google Public DNS `dns.google` as fallback)
+   - URLs: urlscan.io* (search of existing scans only), URLhaus*,
+     PhishTank, VirusTotal*
+   - File hashes: VirusTotal*, MalwareBazaar*
 
-The extension author has no access to user data. No analytics SDK, telemetry, fingerprinting, or remote code loading is included.
+   Providers marked * are only contacted when you have entered your own API
+   key; the key is sent to that provider only. In Firefox 140 and later,
+   auto-enrich also asks for Firefox's optional "website content" data
+   permission when you turn it on, and stops if you revoke it. Private, loopback, link-local
+   and other non-public IP addresses are never sent. Indicators on your
+   allowlist are not auto-enriched. Only the indicator is sent, never the
+   surrounding text.
+2. **urlscan live scan.** Only when you click "Submit live urlscan scan" for a
+   URL. urlscan.io then visits that URL; the scan is submitted as unlisted.
+3. **OSINT links.** Clicking a lookup link opens the provider's website in a
+   normal tab, exactly as if you typed the address.
+4. **Ask AI.** The extension builds a prompt, shows you a preview with
+   redaction of usernames, internal IPs and hostnames, emails and secrets,
+   and copies the result to your clipboard. It can open your chosen AI chat
+   in a new tab. The extension never sends the prompt to any AI service; you
+   decide whether to paste it.
 
-## Updates
+Each third-party service handles requests under its own privacy policy.
 
-This policy may change with new versions; the change log is in `CHANGELOG.md` in the project repository.
+## Clipboard and page access
+
+- The Paste button reads the clipboard only when you click it.
+- Copy actions write to the clipboard only when you trigger them.
+- The extension has no access to the pages you visit. When you use a
+  right-click action or the snippet shortcut, the browser grants temporary
+  access to that one tab (`activeTab`), and the extension injects a small
+  script to complete that action (clipboard copy, snippet panel). It reads no
+  page content beyond the text you selected.
+
+## Remote code
+
+None. All code ships in the extension package.
+
+## Changes
+
+Changes to this policy are recorded in `CHANGELOG.md` in the project
+repository.
 
 ## Contact
 
-Open an issue on the project GitHub repository.
+Open an issue at https://github.com/jergensturdley/analyst-toolkit-main/issues

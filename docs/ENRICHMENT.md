@@ -92,7 +92,7 @@ popup.js                     background.js                       provider
   │                             │ ├─ normalize to source format    │
   │                             │ ├─ cache under agent2_* key      │
   │ ◄──── aggregated result ────┘                                  │
-  │ render verdict chip, risk bar, source cards, graph nodes        │
+  │ render per-source facts, source cards, graph nodes              │
 ```
 
 Message-router actions (see `background.js` `onMessage`):
@@ -143,7 +143,16 @@ Each provider returns one source result; the agent aggregates them.
 }
 ```
 
-### Risk-score chain (IP)
+### What the UI shows
+
+The popup does not display `summary.verdict` or `summary.riskScore`. Rows,
+the enrichment panel, toasts, exports and saved cases show what each source
+reported, attributed to it (`features/evidence.js`, `SocEvidence.factsLine`):
+`VT 12/70 · AbuseIPDB 85% · URLhaus: listed`, or "no data". The input is an
+alert another security tool raised; the toolkit adds no rating of its own.
+`summary` is kept for compatibility (old case files, tests).
+
+### Internal summary score chain (IP, not displayed)
 
 First contributor wins; later sources only fill gaps:
 

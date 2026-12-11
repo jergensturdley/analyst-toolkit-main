@@ -339,12 +339,86 @@ async function main() {
     const stored = await new Promise((resolve) => storage.get(['socSettings'], resolve));
     assert.strictEqual(stored.socSettings && stored.socSettings.theme, 'system',
       'persisted theme: ' + JSON.stringify(stored.socSettings));
-    assert.strictEqual(document.body.getAttribute('data-theme'), 'coffee',
-      'body must carry the resolved theme');
+    assert.strictEqual(document.body.getAttribute('data-theme'), 'paper',
+      'body must carry the resolved theme (light OS -> Paper)');
     assert.strictEqual(toolkit.currentTheme, 'system');
     await toolkit.loadSettings();
     assert.strictEqual(themeSelect.value, 'system', 'select must show system after reload');
     storage.remove(['socSettings']);
+  });
+
+  await test('retired theme keys migrate to the nearest current palette and are re-saved', async () => {
+    const expected = {
+      coffee: 'ember', earth: 'ember', monokai: 'graphite', oceanic: 'dusk',
+      solarized: 'dusk', midnight: 'arc', bogus: 'arc', ember: 'ember', paper: 'paper', system: 'system',
+    };
+    const themeSelect = document.getElementById('themeSelect');
+    for (const [old, now] of Object.entries(expected)) {
+      storage.set({ socSettings: { theme: old, autoAnalyze: true, snippetSystemEnabled: false } });
+      await toolkit.loadSettings();
+      assert.strictEqual(toolkit.currentTheme, now, old + ' -> ' + toolkit.currentTheme);
+      assert.strictEqual(themeSelect.value, now, 'select shows the migrated key for ' + old);
+      const applied = now === 'system' ? 'paper' : now;
+      assert.strictEqual(document.body.getAttribute('data-theme'), applied === 'arc' ? null : applied,
+        'body theme for ' + old);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const stored = await new Promise((resolve) => storage.get(['socSettings'], resolve));
+      assert.strictEqual(stored.socSettings.theme, now, 'stored key rewritten for ' + old);
+      assert.strictEqual(stored.socSettings.snippetSystemEnabled, false, 'other settings kept for ' + old);
+    }
+    storage.remove(['socSettings']);
+  });
+
+  await test('every theme the picker offers has a palette, and no option is a retired key', async () => {
+    const html = fs.readFileSync(path.join(__dirname, '..', 'popup.html'), 'utf8');
+    const select = html.slice(html.indexOf('<select id="themeSelect"'), html.indexOf('</select>', html.indexOf('<select id="themeSelect"')));
+    const offered = [...select.matchAll(/<option value="([a-z]+)"/g)].map((m) => m[1]);
+    assert.deepStrictEqual(offered, ['system', 'arc', 'ember', 'graphite', 'dusk', 'paper', 'frost', 'contrast']);
+    for (const key of offered.filter((k) => k !== 'system' && k !== 'arc')) {
+      assert.ok(new RegExp('\\[data-theme="' + key + '"\\]\\s*\\{\\n\\s*--bg:').test(html), 'palette block for ' + key);
+    }
+    for (const old of ['coffee', 'monokai', 'oceanic', 'solarized', 'earth', 'midnight']) {
+      assert.ok(!new RegExp('\\[data-theme="' + old + '"\\]').test(html), 'retired palette still defined: ' + old);
+    }
+  });
+
+  await test('graph colors come from the active theme tokens on <body>', async () => {
+    const tokens = {
+      '--fg': '#eeeeee', '--bg': '#101010', '--accent': '#123456', '--fg-subtle': '#999999', '--fg-muted': '#aaaaaa',
+      '--t-ip': '#0000aa', '--t-domain': '#00aa00', '--t-url': '#aa00aa', '--t-email': '#aaaa00', '--t-hash': '#aa0000',
+      '--t-mac': '#00aaaa', '--t-mitre': '#550055', '--link': '#335577', '--danger': '#cc3333', '--line-strong': '#444444',
+    };
+    const prev = globals.getComputedStyle;
+    globals.getComputedStyle = (el) => ({ getPropertyValue: (n) => (el === document.body ? tokens[n] || '' : '#ffffff') });
+    try {
+      const o = toolkit._graphThemeOptions();
+      assert.strictEqual(o.nodes.font.color, '#eeeeee');
+      assert.strictEqual(o.edges.color.color, '#999999');
+      assert.strictEqual(o.edges.font.strokeColor, '#101010');
+      assert.strictEqual(o.groups.ip.color.background, '#0000aa');
+      assert.strictEqual(o.groups.domain.color.border, '#00aa00');
+      assert.strictEqual(o.groups.hash.color.background, '#aa0000');
+      assert.strictEqual(o.groups.reputation.color.background, '#cc3333');
+      assert.strictEqual(o.groups.ip.color.highlight.border, '#123456');
+      // Every IOC category popup.js assigns has a themed group (no vis-network default palette).
+      const src = fs.readFileSync(path.join(__dirname, '..', 'popup.js'), 'utf8');
+      const cats = new Set([...src.matchAll(/category: '([a-z]+)'/g)].map((m) => m[1]));
+      for (const c of cats) assert.ok(o.groups[c], 'graph group for category ' + c);
+      assert.strictEqual(o.groups.network.color.background, '#0000aa', 'network nodes use the IP color like their rows');
+      assert.strictEqual(o.groups.useDefaultGroups, false, 'unlisted groups must not use the vis palette');
+      assert.strictEqual(o.groups.malware.color.background, '#cc3333', 'malware pivots use danger');
+      for (const g of Object.values(o.groups).filter((x) => typeof x === 'object')) assert.ok(!/#ffffff/i.test(JSON.stringify(g)), 'no hardcoded/root colors');
+      // A theme switch re-colors a graph already on screen.
+      const calls = [];
+      toolkit.iocGraph = { setOptions: (opts) => calls.push(opts) };
+      toolkit.applyTheme('ember');
+      assert.strictEqual(calls.length, 1, 'setOptions on theme change');
+      assert.strictEqual(calls[0].groups.ip.color.background, '#0000aa');
+    } finally {
+      toolkit.iocGraph = null;
+      toolkit.applyTheme('arc');
+      globals.getComputedStyle = prev;
+    }
   });
 
   await test('Copy Crypto matches bitcoin/ethereum rows', async () => {

@@ -1,24 +1,47 @@
 #!/usr/bin/env node
 'use strict';
-// Capture store screenshots for the layout features (sidebar navigation,
-// floating window, side panel) from the real extension in Chromium over CDP,
-// then convert them to Chrome Web Store 1280x800 JPEGs. Dependency-free
-// (Node >= 22 for the global WebSocket); macOS not required — no synthetic
-// input is used. Regenerates screenshots/07..09.png and
-// screenshots/store/screenshot-7..9.jpg. (screenshots 01-06 come from
-// take.js + make-store-jpegs.sh.)
+// Capture the side-panel store screenshot (#9) from the real extension in
+// Chromium over CDP: the ?panel=1 layout at side-panel size, docked beside
+// the sample alert page it is triaging, composited into one 1280x800 frame.
+// Dependency-free (Node >= 22 for the global WebSocket), headless, no
+// synthetic OS input. Writes screenshots/09-side-panel.png and
+// screenshots/store/screenshot-9.jpg. Shots 1-8 come from
+// screenshots/take.js + scripts/make-store-jpegs.sh (full recipe at the top
+// of screenshots/take.js).
 //
 // Usage: node scripts/capture-feature-shots.js [chromium-binary]
+//   Default binary: $CHROME_BIN, else the newest Playwright-cached Chromium
+//   (Chrome for Testing), else /Applications/Chromium.app. Branded Google
+//   Chrome ignores --load-extension, so it will not work. HEADED=1 shows it.
 
 const { spawn, execSync } = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
-const CHROME = process.argv[2] || process.env.CHROME_BIN || '/Applications/Chromium.app/Contents/MacOS/Chromium';
+function defaultChrome() {
+  const cache = path.join(os.homedir(), 'Library/Caches/ms-playwright');
+  if (fs.existsSync(cache)) {
+    const builds = fs.readdirSync(cache).filter((d) => /^chromium-\d+$/.test(d))
+      .sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
+    for (const b of builds) {
+      for (const arch of ['chrome-mac-arm64', 'chrome-mac']) {
+        const p = path.join(cache, b, arch, 'Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing');
+        if (fs.existsSync(p)) return p;
+      }
+    }
+  }
+  return '/Applications/Chromium.app/Contents/MacOS/Chromium';
+}
+
+const CHROME = process.argv[2] || process.env.CHROME_BIN || defaultChrome();
 const ROOT = path.resolve(__dirname, '..');
+// The packaged build (bash scripts/build-store-package.sh), else the checkout.
+const EXT = fs.existsSync(path.join(ROOT, 'dist/staging/manifest.json')) ? path.join(ROOT, 'dist/staging') : ROOT;
 const PORT = Number(process.env.SHOTS_PORT || 9351);
-const PROFILE = '/tmp/soc-feature-shots';
-const SAMPLE = fs.readFileSync(path.join(ROOT, 'tools/store-assets/sample-iocs.txt'), 'utf8').trim();
+const TMP = process.env.TMPDIR || os.tmpdir();
+const PROFILE = path.join(TMP, 'soc-feature-shots');
+const SAMPLE = fs.readFileSync(path.join(ROOT, 'tools/store-assets/sample-alert-v0.7.txt'), 'utf8').trim();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function openPage(url, metrics) {
@@ -47,8 +70,9 @@ async function openPage(url, metrics) {
       fs.writeFileSync(file, Buffer.from(r.data, 'base64'));
     },
     analyze: async () => {
+      for (let i = 0; i < 40 && !(await page.eval("!!document.getElementById('iocInput')")); i++) await sleep(250);
       await page.eval(`document.getElementById('iocInput').value = ${JSON.stringify(SAMPLE)}; document.getElementById('analyzeBtn').click(); 'ok'`);
-      await sleep(900);
+      await sleep(1200);
     },
   };
   await sleep(1000);
@@ -59,55 +83,58 @@ const pad = (input, output) => execSync(
   `ffmpeg -y -v error -i "${input}" -vf "scale=w='min(1280,iw*800/ih)':h='min(800,ih*1280/iw)':flags=lanczos,pad=1280:800:(ow-iw)/2:(oh-ih)/2:color=#0d1117" -q:v 2 "${output}"`);
 
 async function main() {
-  execSync(`rm -rf ${PROFILE}`);
+  if (!fs.existsSync(CHROME)) throw new Error(`no Chromium at ${CHROME}; pass one as the first argument`);
+  fs.rmSync(PROFILE, { recursive: true, force: true });
+  // Spell-check squiggles are noise in a store shot.
+  fs.mkdirSync(path.join(PROFILE, 'Default'), { recursive: true });
+  fs.writeFileSync(path.join(PROFILE, 'Default', 'Preferences'), JSON.stringify({ browser: { enable_spellchecking: false } }));
   const chrome = spawn(CHROME, [
     `--remote-debugging-port=${PORT}`, `--user-data-dir=${PROFILE}`,
-    `--disable-extensions-except=${ROOT}`, `--load-extension=${ROOT}`,
+    `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`,
+    ...(process.env.HEADED ? [] : ['--headless=new']),
     '--no-first-run', '--window-size=1400,1000', 'about:blank',
   ], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const panelRaw = path.join(TMP, 'soc-panel-raw.png');
+  const mailRaw = path.join(TMP, 'soc-mail-raw.png');
   try {
     for (let i = 0; i < 40; i++) { try { await fetch(`http://127.0.0.1:${PORT}/json/version`); break; } catch { await sleep(250); } }
     await sleep(1500);
     const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json();
-    const id = list.find((t) => t.type === 'service_worker' && t.url.startsWith('chrome-extension://')).url.split('/')[2];
-
-    // Seed preferences (sidebar rail + expanded OSINT rows) from an extension page.
-    const seed = await openPage(`chrome-extension://${id}/popup.html`, { width: 800, height: 600, deviceScaleFactor: 1 });
-    await seed.eval(`chrome.storage.local.set({ socSettings: { navLayout: 'sidebar', linksExpanded: true } }); 'ok'`);
-
-    // 07 — sidebar navigation in the toolbar popup.
-    const sidebar = await openPage(`chrome-extension://${id}/popup.html`, { width: 800, height: 600, deviceScaleFactor: 2 });
-    await sidebar.analyze();
-    await sidebar.shot(path.join(ROOT, 'screenshots/07-sidebar-navigation.png'));
-
-    // 08 — floating window: wide, sidebar rail, resize grip in the corner.
-    const floating = await openPage(`chrome-extension://${id}/popup.html?float=1`, { width: 1040, height: 780, deviceScaleFactor: 2 });
-    await floating.analyze();
-    if (!(await floating.eval('getComputedStyle(document.getElementById("floatResizeGrip")).display')) === 'block') throw new Error('resize grip not visible');
-    await floating.shot(path.join(ROOT, 'screenshots/08-floating-window.png'));
+    // Chrome derives an unpacked extension's ID from the sha256 of its path
+    // (first 32 hex chars mapped 0-f -> a-p). Match on it: newer builds run
+    // component extensions with their own service workers too.
+    const id = require('crypto').createHash('sha256').update(EXT, 'utf8').digest('hex').slice(0, 32)
+      .replace(/[0-9a-f]/g, (c) => String.fromCharCode(97 + parseInt(c, 16)));
+    if (!list.some((t) => t.url.startsWith(`chrome-extension://${id}/`))) throw new Error('extension service worker not found (did the extension load?)');
 
     // 09 — side panel: real ?panel=1 layout at panel dimensions.
-    const panel = await openPage(`chrome-extension://${id}/popup.html?panel=1`, { width: 400, height: 800, deviceScaleFactor: 2 });
+    // Chrome's default side panel width is ~400 px; rows wrap to fit.
+    const PANEL_W = Number(process.env.PANEL_W || 420);
+    const panel = await openPage(`chrome-extension://${id}/popup.html?panel=1`, { width: PANEL_W, height: 800, deviceScaleFactor: 2 });
     await panel.analyze();
-    if (await panel.eval('document.documentElement.scrollWidth - window.innerWidth') > 0) throw new Error('panel overflows horizontally');
-    await panel.shot('/tmp/panel-raw.png');
+    await sleep(400);
+    const overflow = await panel.eval(`[document.documentElement, ...document.querySelectorAll('.tab-content.active, .ioc-list')]
+      .filter((e) => e.scrollWidth - e.clientWidth > 1).map((e) => e.id || e.className).join(', ')`);
+    if (overflow) throw new Error('panel overflows horizontally: ' + overflow);
+    await panel.shot(panelRaw);
 
     // The composite: the sample alert page beside the panel that triages it.
-    const mail = await openPage(`file://${path.join(ROOT, 'tools/store-assets/sample-alert.html')}`, { width: 868, height: 800, deviceScaleFactor: 2 });
-    await mail.shot('/tmp/mail-raw.png');
-    execSync(`ffmpeg -y -v error -i /tmp/panel-raw.png -i /tmp/mail-raw.png -filter_complex "[0]scale=400:800:flags=lanczos[p];[1]scale=868:800:flags=lanczos[m];[p][m]hstack=inputs=2,pad=1280:800:(ow-iw)/2:(oh-ih)/2:color=#0d1117" -q:v 2 "${path.join(ROOT, 'screenshots/09-side-panel.png')}"`);
+    const mail = await openPage(`file://${path.join(ROOT, 'tools/store-assets/sample-alert.html')}`, { width: 1280 - PANEL_W, height: 800, deviceScaleFactor: 2 });
+    await mail.shot(mailRaw);
+    execSync(`ffmpeg -y -v error -i "${mailRaw}" -i "${panelRaw}" -filter_complex "[0]scale=${1280 - PANEL_W}:800:flags=lanczos[m];[1]scale=${PANEL_W}:800:flags=lanczos[p];[m][p]hstack=inputs=2" "${path.join(ROOT, 'screenshots/09-side-panel.png')}"`);
 
-    pad(path.join(ROOT, 'screenshots/07-sidebar-navigation.png'), path.join(ROOT, 'screenshots/store/screenshot-7.jpg'));
-    pad(path.join(ROOT, 'screenshots/08-floating-window.png'), path.join(ROOT, 'screenshots/store/screenshot-8.jpg'));
     pad(path.join(ROOT, 'screenshots/09-side-panel.png'), path.join(ROOT, 'screenshots/store/screenshot-9.jpg'));
 
-    for (const p of [sidebar, floating, panel, mail]) {
+    for (const p of [panel, mail]) {
       if (p.logs.length) throw new Error('console noise during capture: ' + p.logs.join(' | '));
     }
-    console.log('wrote screenshots/07..09.png and screenshots/store/screenshot-7..9.jpg');
+    console.log('wrote screenshots/09-side-panel.png and screenshots/store/screenshot-9.jpg');
   } finally {
+    const exited = new Promise((r) => chrome.once('exit', r));
     chrome.kill('SIGKILL');
-    execSync(`rm -rf ${PROFILE}`);
+    await Promise.race([exited, sleep(5000)]);
+    fs.rmSync(PROFILE, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+    for (const f of [panelRaw, mailRaw]) fs.rmSync(f, { force: true });
   }
 }
 

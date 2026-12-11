@@ -40,9 +40,11 @@ REQUIRED=(
   popup.html
   triage_prompt.js
   features/allowlist.js
+  features/evidence.js
   features/export_formats.js
   features/redaction.js
   features/osint_templates.js
+  features/data_consent.js
   regex_worker.js
   tlds.js
   vis-network.js
@@ -69,7 +71,8 @@ EXCLUDED=(
   "CLAUDE.md"
   "docs/superpowers"
   "docs/PRIVACY.md"
-  "docs/STORE_LISTING.md"
+  "STORE_LISTING.md"
+  "README.md"
   "tests"
   "scripts"
   "tools"

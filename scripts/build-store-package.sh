@@ -11,7 +11,7 @@
 #
 # Refuses to run on a dirty tree (committed CSS / WIP would be packaged).
 # Excludes dev artifacts (.codegraph, .claude, .superpowers, tests, docs/superpowers,
-# CLAUDE.md, docs/PRIVACY.md, docs/STORE_LISTING.md, scripts, tools, etc).
+# CLAUDE.md, docs/PRIVACY.md, STORE_LISTING.md, scripts, tools, etc).
 
 set -euo pipefail
 
@@ -116,8 +116,9 @@ done
 #     - background.service_worker -> background.scripts (no SW support in Firefox MV3)
 #     - add browser_specific_settings.gecko (AMO requires an id; 128 = first ESR
 #       with mature MV3 + install-time host-permission prompt; data_collection
-#       disclosure is mandatory for new AMO submissions — this extension
-#       collects nothing)
+#       disclosure is mandatory for new AMO submissions. Nothing is required;
+#       "websiteContent" is optional and requested when the user turns on
+#       auto-enrich, see features/data_consent.js)
 #     - drop side_panel (Chrome-only key; Firefox has no sidePanel API)
 if [ "$TARGET" = "firefox" ]; then
   node -e '
@@ -132,7 +133,7 @@ if [ "$TARGET" = "firefox" ]; then
       gecko: {
         id: "soc-analyst-toolkit@jergensturdley.github.io",
         strict_min_version: "128.0",
-        data_collection_permissions: { required: ["none"] }
+        data_collection_permissions: { required: ["none"], optional: ["websiteContent"] }
       }
     };
     fs.writeFileSync(p, JSON.stringify(m, null, 2) + "\n");

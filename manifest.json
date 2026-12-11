@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "SOC Analyst Toolkit",
   "version": "0.7.0",
-  "description": "A comprehensive toolkit for SOC analysts with IOC analysis, OSINT integration, and snippet management",
+  "description": "Extract, defang, enrich and pivot on IOCs from alerts and command lines. Local-first triage tools for SOC analysts.",
 
   "permissions": [
     "storage",

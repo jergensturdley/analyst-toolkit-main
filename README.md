@@ -1,119 +1,221 @@
-
 # SOC Analyst Toolkit
 
-A browser extension for security operations center (SOC) analysts and cybersecurity professionals to streamline the analysis of indicators of compromise (IOCs).
+A browser extension that turns a pasted alert, log line or command line into a
+clean list of indicators of compromise (IOCs), then helps you look them up,
+explain them and share them safely. Built for SOC analysts and incident
+responders.
 
-**Install from the [Chrome Web Store](https://chromewebstore.google.com/detail/soc-analyst-toolkit/kpcfelgeomjepjdbgmpdnaadlmggohin).**
+**[Install from the Chrome Web Store](https://chromewebstore.google.com/detail/soc-analyst-toolkit/kpcfelgeomjepjdbgmpdnaadlmggohin)** · Firefox 128+ build available (see [Install](#install))
 
-## Overview
+![IOC analysis of a sample alert](screenshots/store/screenshot-1.jpg)
 
-This extension provides a suite of tools to accelerate the investigation of security alerts. It extracts IOCs (IPs, domains, URLs, hashes, etc.) from selected text, provides quick links to popular OSINT services, and includes text manipulation utilities for common analyst tasks. All processing is done locally in the browser for privacy and security.
+Runs in the toolbar popup, a resizable floating window, or Chrome's side
+panel. Processing happens in your browser; nothing reaches a network unless
+you open a lookup or run enrichment.
 
 ## Features
 
-### IOC Detection & Analysis
-- **IOC Extraction**: Automatically detects and extracts:
-  - IP addresses (IPv4 and IPv6)
-  - Domains and URLs
-  - Email addresses
-  - File hashes (MD5, SHA1, SHA256)
-  - CVE identifiers
-  - MITRE ATT&CK technique IDs (T1234, T1234.567)
-  - Cryptocurrency addresses (Bitcoin, Ethereum)
-  - MAC addresses
-  - Browser extension IDs (Chrome Web Store / Edge Add-ons)
-- **IOC Statistics**: Real-time statistics dashboard showing counts by IOC type
-- **Batch Operations**: Deduplicate and sort IOCs with one click
-- **Defanging/Refanging**: Convert IOCs to safe formats for sharing
+### Extract
 
-### OSINT Integration
-- **Threat Intelligence**: Quick lookup in 20+ OSINT platforms including:
-  - VirusTotal, AlienVault OTX, AbuseIPDB, ipinfo.io, IPAddress.to
-  - Shodan (for IPs)
-  - URLhaus, urlscan.io (for URLs/domains)
-  - MalwareBazaar, Hybrid Analysis (for hashes)
-  - MITRE ATT&CK, D3FEND (for techniques)
-  - Blockchain explorers (for crypto addresses)
-  - MAC vendor lookups
-  - Chrome Web Store and Edge Add-ons (for browser extension IDs)
-- **Agent Enrichment**: Configurable IP enrichment (ipinfo.io, IPAddress.to, AbuseIPDB, VirusTotal, Scamalytics) with caching and rate limits, triggered from the IOC graph right-click menu.
-- **Custom OSINT Sources**: Add your own internal tools and platforms
-- **Context Menu Integration**: Right-click any selected text for instant OSINT lookups
+Paste text or right-click a selection and choose **Analyze with SOC Toolkit**.
+Defanged input (`hxxp`, `[.]`, `[:]`, `(dot)`, `[at]`) is refanged
+automatically, duplicates are merged, and version numbers or filenames are not
+mistaken for IPs and domains.
 
-### Productivity Features
-- **Snippet Library**: Personal, searchable library for frequently used notes, commands, and templates
-- **Tools Tab**: All-local utilities for triage
-  - Command Line Analyzer: paste a Windows or sh/bash command line and get a plain-English explanation of what it does, heuristics match through common obfuscation (`c^u^r^l`, `iNvOkE-eXpReSsIoN`), decode embedded Base64, and link every indicator to OSINT lookups, with MITRE ATT&CK references
-  - Transform workbench: defang/refang, Base64 and URL encode/decode, ROT13, SHA-1/SHA-256 text hashing, JWT decode, Unix timestamp conversion
-  - Live regex tester with IOC pattern presets
-  - URL unfurling with decoded query parameters, plus bulk URL extraction
-  - File hash analysis (SHA-1/SHA-256)
-- **CyberChef Integration**: Open selected text in CyberChef for advanced processing and analysis
-  - Support for custom/self-hosted CyberChef instances
-  - Configurable URL in settings
-- **Export Options**: Export IOCs in multiple formats (CSV, JSON, Markdown, Obsidian-compatible)
-- **Ask AI**: Copies a triage prompt — formatted from your current IOCs and the original raw input — to your clipboard and opens your chosen AI chat in a new tab. Configure the target URL and prompt template from the Ask AI section of Settings (preset dropdown covers Claude, ChatGPT, Gemini, Copilot, Perplexity, and Mistral; pick "Custom…" for any other URL). Custom templates support `{{iocs}}` and `{{rawInput}}` placeholders. Indicators are defanged in the prompt by default (Settings can send live values), and the pasted alert text is fenced as untrusted data with a random per-prompt marker; text over 2000 characters is truncated with a visible `[truncated N chars]` marker.
-- **Keyboard Shortcuts**: Efficient workflow with customizable hotkeys
-- **Modern Themes**: 7 Bearded-inspired themes optimized for extended use:
-  - Arc (Default - GitHub-inspired)
-  - Coffee (Warm brown)
-  - Monokai (Classic vibrant)
-  - Oceanic (Cool and calming)
-  - Solarized (Precise and refined)
-  - Earth (Natural and grounded)
-  - Midnight (Deep and mysterious)
+| Group | Types |
+|---|---|
+| Network | IPv4, IPv6, CIDR, IP:port, domains, URLs (http, ftp, smb, tcp, ws, ldap, rdp, s3, gs, stratum+tcp, ...), email, MAC, ASN, onion |
+| Files and hashes | MD5, SHA-1, SHA-256, SHA-384, SHA-512, ssdeep, TLSH, Windows/UNC/Unix paths, executable and script filenames |
+| Host | Registry keys, named pipes, SIDs, GUIDs, labelled alert fields (`Hostname=`, `User=`, `ParentImage=`) |
+| Threat intel | CVE, CWE, MITRE ATT&CK techniques, tactics, software and groups |
+| Cloud and secrets | AWS ARNs and access key IDs, S3/Azure/GCS URLs, webhook and exfil endpoints, JWTs |
+| Fingerprints | JA3, JA3S, JA4, user agents |
+| Other | Bitcoin, Ethereum, Monero, Litecoin, Tron, Bitcoin Cash, browser extension IDs |
 
-### Privacy & Security
-- **Privacy-Focused**: IOC extraction and storage happen locally in your browser
-- **No Tracking**: No analytics or telemetry. Network traffic is limited to OSINT links you open, enrichment you trigger (or opt in to with auto-enrich), and the AI chat tab Ask AI opens; enrichment and Ask AI ask for consent on first use
-- **Pasted input**: Remembered between opens by default and forgotten after 24 hours; Settings → Privacy & Consent turns it off, changes the retention, or clears it now
-- **Open Source**: Fully transparent codebase for security review
+### Look up
 
-## Installation
+- **OSINT links** for every indicator: VirusTotal, AbuseIPDB, OTX, ipinfo,
+  Shodan, urlscan, URLhaus, MalwareBazaar, crt.sh, MITRE ATT&CK, blockchain
+  explorers and more. Links open in background tabs.
+- **Custom sources** with placeholders (`{{IOC}}`, `{{IOC_RAW}}`,
+  `{{IOC_B64}}`, `{{IOC_DEFANGED}}`, `{{IOC_LOWER}}`, `{{TYPE}}`,
+  `{{DOMAIN}}`, `{{IP}}`, `{{FILENAME}}`), a per-source type picker, and an
+  optional recommended pack. HTTPS only.
+- **Enrichment** that shows what each provider reported, attributed
+  (`VT 12/70 · AbuseIPDB 85% · URLhaus: listed`), from the providers you enable (see
+  [Enrichment providers](#enrichment-providers)). Manual by default;
+  auto-enrich is opt-in and asks for consent once. The toolkit adds no risk
+  score or verdict of its own: the alert already came from a security tool,
+  and you decide.
+- **Context labels**: CDN, Cloud, Vendor, Internal, Reserved, Shared hosting,
+  and Allowlist for your own domains, `*.domain`, IPs, CIDRs and hashes.
+  A label says what an indicator is, not that it is harmless. Low-priority
+  labels (Allowlist, Internal, Reserved, Vendor, Cloud) stay visible but are
+  skipped by enrichment, the graph, copy and export. CDN and shared hosting
+  are labelled for context only, since malicious content is often served from
+  them; a setting can treat CDN hosts as low-priority.
 
-### Chrome
+### Understand
 
-1. Open your browser and navigate to `chrome://extensions/`.
-2. Enable "Developer mode".
-3. Click "Load unpacked" and select the directory containing this project's files.
-4. Pin the extension to your toolbar for easy access.
+- **Command Line Analyzer** (Tools tab): explains Windows, Linux and macOS
+  command lines in plain English. 70 heuristics mapped to MITRE ATT&CK
+  techniques and grouped by tactic (Execution, Defense evasion, Command and
+  control, Persistence, ...); decodes nested Base64, gzip/deflate and
+  char-code payloads up to three layers; flags caret, backtick, mixed-case
+  and `%VAR%` obfuscation; links every indicator it finds. It lists what it
+  observed, with no score or verdict.
+- **Relationship graph** between indicators, exportable as PNG or SVG.
+- **Ask AI**: builds a triage prompt for the AI chat you pick (Claude,
+  ChatGPT, Gemini, Copilot, Perplexity, Mistral or any URL). A preview shows
+  the exact prompt and redacts usernames, internal IPs and hosts, emails and
+  secrets with stable placeholders before anything is copied. Indicators are
+  defanged and the pasted text is fenced as untrusted data. The extension
+  never sends the prompt anywhere itself.
 
-### Firefox
+### Share and keep
 
-Requires Firefox 128 or later. The checked-in `manifest.json` targets Chrome, so build the Firefox variant before loading it — Firefox MV3 has no service workers, and the build rewrites the background to an event page and adds the `browser_specific_settings.gecko` block.
+- **Export** CSV, JSON, Markdown, Markdown with links, Obsidian graph,
+  STIX 2.1 bundle or MISP event. What each enrichment source reported and
+  the context label are included when present; defanging is a per-format
+  option.
+- **Cases**: save the current analysis as a named investigation with notes
+  and tags, restore it later, compare two cases, and see a timeline.
+- **Snippets**: a searchable library for queries, notes and response
+  templates, insertable on any page.
 
-1. Run `scripts/build-store-package.sh firefox` from the repository root. The build refuses to run on a dirty tree, so commit or stash first. It writes `dist/staging-firefox/` and `dist/soc-analyst-toolkit-firefox-<version>.xpi`.
-2. Navigate to `about:debugging#/runtime/this-firefox`.
-3. Click "Load Temporary Add-on" and select `dist/staging-firefox/manifest.json`.
+### Tools
 
-Temporary add-ons are removed when Firefox closes, so repeat step 3 after each restart.
+All local: transform workbench (defang/refang, Base64, URL encoding, ROT13,
+SHA-1/SHA-256 of text, JWT decode, Unix timestamps), live regex tester (runs
+in a worker with a timeout), URL unfurl and bulk URL extraction, and MD5 /
+SHA-1 / SHA-256 file hashing.
 
-## Usage
+Right-click menu on selected text: analyze, OSINT lookups, defang and copy,
+extract IOCs, URL/Base64/hex/ROT13 decoding, hashing, and CyberChef recipes
+(your own CyberChef instance URL is configurable).
 
-- **IOC Analysis**: Select text on any webpage and right-click to "Analyze with SOC Toolkit". The popup will open with the extracted IOCs.
-- **OSINT Lookups**: Select an IOC and right-click to open it directly in an OSINT tool.
-- **Text Processing**: Right-click selected text and navigate to "Text Processing" or "Security Recipes (CyberChef)" submenu for encoding/decoding and analysis operations.
-- **CyberChef Integration**: Select text and right-click → "Security Recipes (CyberChef)" → "Open in CyberChef" to process in your configured CyberChef instance.
-- **Snippet Access**: Click the extension icon in your toolbar to open the popup and access the snippet library.
-- **Theme Customization**: Open the extension popup → Settings tab → Theme Selection to choose your preferred theme.
+## Privacy
 
-## Technical Details
+- No account, analytics, telemetry or remote code. The author runs no server.
+- Settings, snippets, cases, allowlist, API keys and caches stay in browser
+  storage.
+- Pasted input is remembered between opens by default and forgotten after 24
+  hours. Settings > Privacy & Consent turns it off, changes the retention or
+  clears it.
+- Enrichment sends only the indicator value, only to providers you enable,
+  and never sends private, loopback or documentation-range IPs.
 
-- **Manifest Version**: 3
-- **Permissions**: `storage`, `clipboardWrite`, `clipboardRead`, `contextMenus`, `notifications`, `activeTab`, `scripting`.
-- **Host Permissions**: Scoped to the 11 API hosts the background service worker fetches for enrichment. Tab-opened lookups (VirusTotal pages, CyberChef, MITRE, and other browse sites) need no host permission — see `manifest.json`.
-- **Storage**: Uses local browser storage for all user data.
+Full policy: [docs/PRIVACY.md](docs/PRIVACY.md).
+
+## Enrichment providers
+
+Toggle each provider in Settings > Enrichment Providers. Keyed providers make
+no request until you add your own key.
+
+| Indicator | Provider | Key |
+|---|---|---|
+| IP | ipinfo.io | optional token |
+| IP | IPAddress.to | none |
+| IP | AbuseIPDB | required |
+| IP | Scamalytics | required (username + key) |
+| IP, domain, URL, hash | VirusTotal | required |
+| Domain | crt.sh | none |
+| Domain | RDAP via rdap.org (age, registrar; flags domains under 30 days) | none |
+| Domain | DNS over HTTPS (Cloudflare, Google fallback) | none |
+| URL | urlscan.io (search only; live scan on explicit click) | required |
+| URL | URLhaus | abuse.ch Auth-Key |
+| URL | PhishTank | none |
+| Hash | MalwareBazaar | abuse.ch Auth-Key |
+
+Results are cached (10 minutes to 30 days depending on type) and
+rate-limited per provider. Details: [docs/ENRICHMENT.md](docs/ENRICHMENT.md).
+
+## Keyboard shortcuts
+
+| Keys | Action |
+|---|---|
+| Ctrl+Shift+S (Cmd+Shift+S) | Open the toolkit |
+| Alt+Shift+S (Option+Shift+S) | Toggle snippet expansion on the current page |
+| Ctrl+Alt+L / Ctrl+Alt+S | On a page: show snippets / toggle the snippet system |
+| Ctrl/Cmd+Enter | Analyze (in the IOC input) or run the focused tool |
+| Alt+1 to Alt+4 | IOC Analysis, Tools, Snippets, Settings |
+| Esc | Close the open menu or dialog; otherwise clear, with Undo |
+| ? | Shortcut reference |
+
+Browser-level shortcuts can be changed at `chrome://extensions/shortcuts`.
+
+## Install
+
+**Chrome / Edge / Brave:** install from the
+[Chrome Web Store](https://chromewebstore.google.com/detail/soc-analyst-toolkit/kpcfelgeomjepjdbgmpdnaadlmggohin),
+or load the source: open `chrome://extensions`, enable Developer mode, click
+**Load unpacked** and select the repository folder.
+
+**Firefox 128+:** the checked-in manifest targets Chrome, so build the Firefox
+variant first (the build rewrites the background to an event page and adds
+the gecko settings):
+
+```
+bash scripts/build-store-package.sh firefox
+```
+
+Then open `about:debugging#/runtime/this-firefox`, click **Load Temporary
+Add-on** and select `dist/staging-firefox/manifest.json`. The side panel is
+Chrome-only; use the popup or the floating window.
+
+## Development
+
+No build step: the extension runs straight from the repository.
+
+| Path | Role |
+|---|---|
+| `manifest.json` | MV3 manifest (Chrome); the Firefox build patches a copy |
+| `background.js` | Service worker: context menus, enrichment providers, caching, rate limits |
+| `popup.html`, `popup.js` | Main UI (popup, floating window and side panel share it) |
+| `features/*.js` | Feature modules: allowlist, exports, redaction, cases, MD5, OSINT templates |
+| `content.js` | Injected on demand after a user action: clipboard writes, snippet panel |
+| `triage_prompt.js` | Ask AI prompt builder |
+| `regex_worker.js` | Regex tester worker |
+| `tlds.js`, `vis-network.js` | IANA TLD list, bundled graph library |
+
+```
+npm ci                               # dev dependency: Playwright, only for screenshots and the smoke test
+npm test                             # full Node test suite, no browser needed
+node scripts/smoke-real-browser.js   # loads the unpacked extension in Chromium (needs Playwright)
+```
+
+`npm test` also checks that every version string matches `manifest.json` and
+that `STORE_LISTING.md` lists exactly the manifest's permissions and hosts.
+
+### Release
+
+1. Bump the version in `manifest.json`, `package.json`, the `#versionLabel`
+   fallback in `popup.html`, `CHANGELOG.md` and `STORE_LISTING.md`.
+2. Build from a clean tree and assemble the upload bundle:
+   ```
+   bash scripts/build-store-package.sh
+   bash scripts/build-store-package.sh firefox
+   bash tests/verify_package.sh
+   bash scripts/make-store-bundle.sh
+   ```
+3. Upload `dist/store-bundle-<version>/` contents as described in
+   [STORE_LISTING.md](STORE_LISTING.md).
+
+## Documentation
+
+- [FEATURES.md](FEATURES.md): feature reference
+- [docs/ENRICHMENT.md](docs/ENRICHMENT.md): enrichment architecture, result format, caching, rate limits, adding a provider
+- [docs/PRIVACY.md](docs/PRIVACY.md): privacy policy
+- [STORE_LISTING.md](STORE_LISTING.md): store descriptions, permission justifications, submission checklist
+- [CHANGELOG.md](CHANGELOG.md): release history
+- [docs/AUDIT-0.6.2.md](docs/AUDIT-0.6.2.md): QA audit that drove 0.7.0
 
 ## Contributing
 
-Contributions are welcome. Please feel free to submit bug reports, feature requests, or pull requests.
-
-### Developer Documentation
-
-- **[docs/ENRICHMENT.md](docs/ENRICHMENT.md)**: Enrichment architecture, providers per IOC type, result format, caching, rate limits, error handling, and the checklist for adding a new provider.
-- **[FEATURES.md](FEATURES.md)**: Detailed feature documentation for all IOC types and OSINT integrations.
-- **[UPGRADE_GUIDE.md](UPGRADE_GUIDE.md)**: Guide for upgrading between major versions.
+Bug reports and pull requests are welcome via
+[GitHub issues](https://github.com/jergensturdley/analyst-toolkit-main/issues).
+Run `npm test` before opening a PR; CI runs the same suite.
 
 ## License
 
-See the LICENSE file for details.
+MIT. See [LICENSE](LICENSE).

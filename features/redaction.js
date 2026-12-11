@@ -204,7 +204,11 @@
       if (!session.options[e.cls]) continue;
       if (e.cls === 'usernames' && e.original.length < 3) continue;
       const flags = e.cls === 'secrets' ? 'g' : 'gi';
-      const re = new RegExp('(?<![\\w.@-])' + escapeRegExp(e.original) + '(?![\\w@-]|\\.\\w)', flags);
+      // Never rewrite a value that is a label inside a longer (possibly
+      // defanged) hostname: CONTOSO\user must not touch update.contoso[.]net.
+      const DOT = '(?:\\.|\\[\\.\\]|\\(\\.\\)|\\[dot\\]|\\(dot\\))';
+      const re = new RegExp('(?<![\\w.@-])(?<!\\[\\.\\]|\\(\\.\\)|\\[dot\\]|\\(dot\\))' + escapeRegExp(e.original) +
+        '(?![\\w@-]|' + DOT + '\\w)', flags);
       out = out.replace(re, e.placeholder);
     }
     return out;

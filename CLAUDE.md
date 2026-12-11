@@ -24,7 +24,7 @@ npm test   # tests/verify_features.js + tests/verify_popup.js + tests/verify_bac
 #   0. Bump the version EVERYWHERE in one commit — CI fails `npm test` if any drifts:
 #        manifest.json, package.json, popup.html #versionLabel fallback,
 #        CHANGELOG.md (turn [Unreleased] into the dated release section),
-#        docs/STORE_LISTING.md (header + Version History row)
+#        STORE_LISTING.md (header + Version History row)
 #      then tag v<v> and push the tag.
 #   1. Build both packages above (clean tree required), then upload by hand:
 #     Chrome: dist/soc-analyst-toolkit-<v>.zip → Web Store dashboard
@@ -48,7 +48,8 @@ No linter, formatter, or bundler is configured. All three suites load the real `
 | `popup.html` / `popup.js` | The toolbar popup UI. The `SOCToolkit` class owns state, IOC parsing, OSINT link generation, graph rendering, snippets, settings, Ask-AI panel, command-line heuristics (`CMDLINE_RULES`) |
 | `background.js` | MV3 service worker. Owns cross-origin fetch (popup can't fetch directly), `RateLimiter` (background.js:51), cache I/O, the central `chrome.runtime.onMessage` router (background.js:2199), context menus, notifications |
 | `triage_prompt.js` | Ask AI prompt builder (UMD: loaded by popup.html before popup.js, `require`d by tests). Defangs IOCs by default and fences pasted context with a random per-prompt id |
-| `features/allowlist.js` | Allowlist / known-good matcher (`globalThis.SocAllowlist`, plain script loaded by popup.html before `triage_prompt.js`, `require`d by tests). popup.js glue is the `// === allowlist:` block |
+| `features/allowlist.js` | Context labels + allowlist matcher (`globalThis.SocAllowlist`: CDN, Cloud, Vendor, Internal, Reserved, Shared hosting, Allowlist; `lowPriority` decides suppression). Plain script loaded by popup.html before `triage_prompt.js`, `require`d by tests. popup.js glue is the `// === allowlist:` block |
+| `features/evidence.js` | Attributed enrichment facts (`globalThis.SocEvidence`): "VT 12/70 · AbuseIPDB 85%". The UI never shows `summary.verdict`/`riskScore`; rows, panel, toasts, exports and cases use this |
 | `regex_worker.js` | Web Worker for the Tools tab regex tester; the popup terminates it after 500 ms so catastrophic patterns cannot freeze the UI |
 | `content.js` | Injected **on demand** via `chrome.scripting.executeScript` (`ensureContentScript` in background.js) — there is no `content_scripts` block in the manifest, so it is not auto-injected into every page. Handles `copyToClipboard` (replies only after the clipboard write settles), `toggleSnippets`, page-snippet UI (closed shadow root, trusted events only). Listens via its own `chrome.runtime.onMessage` |
 | `tlds.js` | TLD allow-list used for domain extraction |
@@ -101,7 +102,7 @@ State lives in `chrome.storage.local` under namespaced keys:
 
 - `snippets`, `socSettings`, `savedIOCInput` / `lastAnalysisResults` / `savedIOCInputAt` — popup state. The saved input is only written when `socSettings.rememberInput` is on (default) and expires after `socSettings.rememberInputHours` (default 24)
 - `agent_<agentId>_<iocType>_<ioc>` — enrichment cache
-- `allowlist` — known-good suppression config (built-in toggles, user entries text, hide/include/graph toggles); see `features/allowlist.js`
+- `allowlist`: context-label / low-priority config (built-in toggles, user entries text, hide/include/graph toggles, `cdnLowPriority`); key names `hideKnownGood`/`includeKnownGood`/`graphKnownGood` predate the rename and are kept for compatibility; see `features/allowlist.js`
 - `pdns_cache_<domain>`, `asn_cache_<ip>` — passive DNS / ASN lookups
 - `virustoolApiKey` (and similar `<provider>ApiKey`) — user-supplied API keys
 - Custom OSINT sources, theme, agent config — all keys live in `chrome.storage.local`; grep there before adding new top-level keys.
@@ -114,7 +115,7 @@ API keys are user-supplied only; never hardcode one. Background fallbacks: when 
 - **Adding a message**: add an `action` to the background router at `background.js:2199`, then send from popup/content. Return `true` from the listener when async.
 - **Adding a new IOC type**: regex + classifier in `popup.js` (see existing `patterns.*` and `analyzeIOCs`), then per-type lookup function in background if there's an OSINT provider for it.
 - **Adding an enrichment agent**: follow the checklist in `docs/ENRICHMENT.md` (normalized result format, TTL, rate-limit entry, fallback to web UI). Tests live in `tests/verify_features.js` / `tests/verify_background.js` and run the real production code through the VM harnesses.
-- **Visuals**: popup pulls `vis-network.js` and `webfonts/`; themes are defined as CSS classes on `<body>`. New theme = new class in `css/`.
+- **Visuals**: popup pulls `vis-network.js` and `webfonts/`; themes are `[data-theme="..."]` token blocks in the `popup.html` `<style>` (Arc is `:root`), applied as `data-theme` on `<body>`. New theme = a block defining every token, an option in `#themeSelect`, a key in `THEME_KEYS` (popup.js); `tests/verify_theme_contrast.js` must pass. Retiring a key needs a `LEGACY_THEME_MAP` entry.
 - **Plan/spec docs under `docs/superpowers/`**: when a feature has a spec + plan there, treat them as authoritative for scope and naming before touching the code.
 
 ## Gotchas

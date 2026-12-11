@@ -56,7 +56,9 @@ async function main() {
     assert.deepStrictEqual(c.iocs[2].tags, ['cloud-storage']);
     assert.deepStrictEqual(c.tags, ['a', 'b']);
     assert.deepStrictEqual(Object.keys(c.enrichment), ['8.8.8.8']);
-    assert.deepStrictEqual(c.enrichment['8.8.8.8'], { type: 'ip', verdict: 'malicious', riskScore: 87, sources: [{ provider: 'abuseipdb', displayName: 'AbuseIPDB', status: 'success' }] });
+    // `fact` is the provider-attributed statement the UI shows (features/evidence.js);
+    // this AbuseIPDB payload carries no score, so it says "no data".
+    assert.deepStrictEqual(c.enrichment['8.8.8.8'], { type: 'ip', verdict: 'malicious', riskScore: 87, sources: [{ provider: 'abuseipdb', displayName: 'AbuseIPDB', status: 'success', fact: 'no data' }] });
     assert.deepStrictEqual(c.events.map((e) => e.type), ['created']);
   });
 
