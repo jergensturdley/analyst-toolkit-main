@@ -252,7 +252,7 @@ async function main() {
     assert.ok(!out.includes('&amp;amp;'), 'double escape: ' + out);
   });
 
-  toolkit._terminateRegexWorker();
+  if (typeof toolkit._terminateRegexWorker === "function") toolkit._terminateRegexWorker();
   delete globals.Worker;
 
   // ---------------------------------------------------------------- UI-4
@@ -728,9 +728,18 @@ async function main() {
       { value: '1.2.3.4', type: 'IPv4', category: 'ip' },
     ];
     toolkit.enableGraph = false;
-    toolkit.displayIOCResults(iocs);
-    const list = document.getElementById('iocResults');
-    assert.ok(list);
+    const results = document.getElementById('iocResults');
+    const listEl = { innerHTML: '', dataset: {}, addEventListener() {} };
+    results.__setQuerySelector('.ioc-list', listEl);
+    document.__setQuerySelector('.ioc-count', { textContent: '' });
+    try {
+      toolkit.displayIOCResults(iocs);
+    } finally {
+      results.__setQuerySelector('.ioc-list', null);
+      document.__setQuerySelector('.ioc-count', null);
+    }
+    assert.ok(listEl.innerHTML.includes('data-type="registry"'), 'new category rendered');
+    assert.ok(listEl.innerHTML.includes('data-type="unknown"'), 'missing category falls back to unknown');
     for (const fmt of ['csv', 'json', 'md', 'md-links', 'obsidian']) {
       const rows = iocs.map((i) => exportRow(i.value, i.type, i.category));
       const out = await captureExport(() => toolkit.exportIOCs(fmt, rows));
