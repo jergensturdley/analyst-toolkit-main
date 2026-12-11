@@ -1123,6 +1123,7 @@ class SOCToolkit {
       { id: 'ipinfoApiKey', storageKey: 'ipinfoApiKey', label: 'ipinfo token' },
       { id: 'abuseipdbApiKey', storageKey: 'abuseipdbApiKey', label: 'AbuseIPDB key' },
       { id: 'urlscanApiKey', storageKey: 'urlscanApiKey', label: 'urlscan.io key' },
+      { id: 'abusechApiKey', storageKey: 'abusechApiKey', label: 'abuse.ch Auth-Key' },
       { id: 'scamalyticsUsername', storageKey: 'scamalyticsUsername', label: 'Scamalytics username' },
       { id: 'scamalyticsApiKey', storageKey: 'scamalyticsApiKey', label: 'Scamalytics key' }
     ];
