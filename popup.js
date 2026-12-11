@@ -5444,7 +5444,11 @@ class SOCToolkit {
   }
 
   _casesSetActive(id) {
+    const changed = this._activeCaseId !== (id || null);
     this._activeCaseId = id || null;
+    // The list marks the open case; _casesCommit renders before callers set
+    // the new id (Save as new, Open), so re-render when it moves.
+    if (changed) this._casesRender();
     const c = id ? globalThis.SocCases.findCase(this._cases, id) : null;
     const label = document.getElementById('casesActiveLabel');
     if (label) label.textContent = c ? `Open: ${this.truncateText(c.name, 30)}` : '';

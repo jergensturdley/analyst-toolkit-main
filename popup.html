@@ -1440,6 +1440,21 @@
       display: flex;
       gap: 6px;
     }
+    /* Narrow widths (side panel, small float): the footer and the bulk bar
+       wrap instead of pushing the tab sideways. No effect when they fit. */
+    .ioc-footer { flex-wrap: wrap; row-gap: 6px; min-width: 0; }
+    .ioc-footer .ioc-bulk-actions { flex-wrap: wrap; row-gap: 6px; min-width: 0; }
+
+    /* IOC rows: the content column may shrink below its content and the
+       value/badges/actions line wraps. Wrapping only happens once the line
+       no longer fits, so the 800px popup keeps its single-line rows. */
+    .ioc-item > div { min-width: 0; }
+    .ioc-item > div > div:first-child { flex-wrap: wrap; row-gap: 4px; }
+    .ioc-item .ioc-value { min-width: 0; }
+    body.panel .ioc-item .ioc-value { flex-basis: 100%; }
+    @media (max-width: 600px) {
+      .ioc-item .ioc-value { flex-basis: 100%; }
+    }
 
     /* OSINT Sources Styles */
     .osint-source-item {
@@ -2956,7 +2971,12 @@
       .known-good-reason {
         font-size: 10px; color: var(--text-secondary); max-width: 220px;
         overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        min-width: 0; flex: 0 1 auto;
       }
+      /* Narrow side panel: the reason shrinks with an ellipsis instead of
+         widening the known-good row past the panel. */
+      body.panel .known-good-reason { max-width: 100%; }
+      @media (max-width: 600px) { .known-good-reason { max-width: 100%; } }
       .allowlist-add-btn {
         background: none; border: 1px solid var(--border-primary); border-radius: 4px;
         color: var(--text-secondary); cursor: pointer; padding: 2px 6px; font-size: 11px;
