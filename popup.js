@@ -337,238 +337,245 @@ class SOCToolkit {
     this.populateToolSelects();
 
     // === Command Line Analyzer rule bank ===
-    // Pure heuristics for triage: a match means "a human should look at
-    // this", never "this is malware". All patterns are case-insensitive so
-    // mixed-case spelling (iNvOkE-eXpReSsIoN) is caught by the rules and
-    // flagged separately as obfuscation by _normalizeCommandLine.
+    // Pure heuristics for triage: a match means "this technique appears in
+    // the text", never "this is malware", and the analyzer gives no overall
+    // verdict or score. All patterns are case-insensitive so mixed-case
+    // spelling (iNvOkE-eXpReSsIoN) is caught by the rules and flagged
+    // separately as obfuscation by _normalizeCommandLine.
+    // `tactic` is the ATT&CK tactic of the rule's `mitre` technique; results
+    // are grouped by it. `sev` is internal only: it orders findings (most
+    // notable first) and is never shown.
     this.CMDLINE_SEVERITY_WEIGHT = { low: 3, medium: 10, high: 20, critical: 40 };
+    // Group order when two tactics have equally notable findings.
+    this.CMDLINE_TACTIC_ORDER = ['Execution', 'Command and control', 'Defense evasion', 'Credential access',
+      'Persistence', 'Privilege escalation', 'Discovery', 'Exfiltration', 'Impact', 'Decoded content', 'Notes'];
     // Inputs past this length are truncated before matching (a real Windows
     // command line tops out at 32 K chars); decoding has its own budget.
     this.CMDLINE_MAX_INPUT = 128 * 1024;
     this.CMDLINE_DECODE_LIMITS = { maxLayers: 10, maxDepth: 3, maxBytes: 200 * 1024 };
     this.CMDLINE_RULES = [
       // --- Windows: execution + download cradles ---
-      { id: 'ps-encodedcommand', sev: 'high', mitre: 'T1027', title: 'Encoded PowerShell',
+      { id: 'ps-encodedcommand', sev: 'high', mitre: 'T1027', tactic: 'Defense evasion', title: 'Encoded PowerShell',
         re: /-(?:e|ec|enc|encodedcommand)\b[\s:][A-Za-z0-9+/=]{16,}/i,
         why: 'The payload is Base64. Decode it (Tools → Transform → Base64 decode) to see what runs.' },
-      { id: 'ps-frombase64', sev: 'high', mitre: 'T1027', title: 'Runtime Base64 decoding',
+      { id: 'ps-frombase64', sev: 'high', mitre: 'T1027', tactic: 'Defense evasion', title: 'Runtime Base64 decoding',
         re: /frombase64string|frombase64string\(/i,
         why: 'Decodes Base64 at runtime and usually passes the result to code execution.' },
-      { id: 'ps-iex', sev: 'medium', mitre: 'T1059.001', title: 'Execute-as-code (IEX / Invoke-Expression)',
+      { id: 'ps-iex', sev: 'medium', mitre: 'T1059.001', tactic: 'Execution', title: 'Execute-as-code (IEX / Invoke-Expression)',
         re: /\b(?:iex|invoke-expression)\b/i, skipInertQuotes: true,
         why: 'Runs a string as code. Attackers use it to execute downloaded or decoded content.' },
-      { id: 'webclient-download', sev: 'high', mitre: 'T1105', title: 'PowerShell download cradle',
+      { id: 'webclient-download', sev: 'high', mitre: 'T1105', tactic: 'Command and control', title: 'PowerShell download cradle',
         re: /webclient[\s\S]{0,120}download(?:string|file|data)\s*\(/i,
         why: 'Downloads from the internet and runs the result in the same line.' },
-      { id: 'cradle-combo', sev: 'critical', mitre: 'T1059.001', title: 'Execute downloaded code (IEX + download)',
+      { id: 'cradle-combo', sev: 'critical', mitre: 'T1059.001', tactic: 'Execution', title: 'Execute downloaded code (IEX + download)',
         re: /\b(?:iex|invoke-expression)\b[\s\S]{0,240}download(?:string|file)\s*\(|download(?:string|file)\s*\([\s\S]{0,240}\b(?:iex|invoke-expression)\b/i,
         why: 'Download and execution combined in one expression. The URL is the payload source; check where it points.' },
-      { id: 'download-api', sev: 'medium', mitre: 'T1105', title: 'Direct download call',
+      { id: 'download-api', sev: 'medium', mitre: 'T1105', tactic: 'Command and control', title: 'Direct download call',
         re: /download(?:string|file)\s*\(/i,
         why: 'Downloads from a remote host. Legitimate in installers; check the URL.' },
-      { id: 'fetch-pipe-exec', sev: 'high', mitre: 'T1059.001', title: 'Download piped into execution',
+      { id: 'fetch-pipe-exec', sev: 'high', mitre: 'T1059.001', tactic: 'Execution', title: 'Download piped into execution',
         re: /(?:invoke-webrequest|iwr|invoke-restmethod|curl|wget)[\s\S]{0,160}\|\s*(?:iex|invoke-expression|sh|bash)\b/i,
         why: 'Downloads from the internet and executes the result without touching disk.' },
-      { id: 'certutil-fetch', sev: 'high', mitre: 'T1105', title: 'certutil used as downloader',
+      { id: 'certutil-fetch', sev: 'high', mitre: 'T1105', tactic: 'Command and control', title: 'certutil used as downloader',
         re: /certutil(?:\.exe)?\b[\s\S]{0,60}\s(?:-urlcache|-split|-verifyctl|-f)\b/i,
         why: 'A certificate tool used to download files. Malware uses it because it is signed and present on every host.' },
-      { id: 'bitsadmin-fetch', sev: 'high', mitre: 'T1105', title: 'bitsadmin transfer',
+      { id: 'bitsadmin-fetch', sev: 'high', mitre: 'T1105', tactic: 'Command and control', title: 'bitsadmin transfer',
         re: /bitsadmin(?:\.exe)?\b[\s\S]{0,60}\s\/(?:transfer|create)\b/i,
         why: 'Windows update transfer service used to fetch files. Legitimate tool, uncommon in interactive use.' },
-      { id: 'msiexec-remote', sev: 'high', mitre: 'T1218.007', title: 'msiexec from URL',
+      { id: 'msiexec-remote', sev: 'high', mitre: 'T1218.007', tactic: 'Defense evasion', title: 'msiexec from URL',
         re: /msiexec(?:\.exe)?\b[\s\S]{0,120}https?:\/\//i,
         why: 'Installs an MSI from a URL. A /q flag suppresses the install UI.' },
-      { id: 'mshta-remote', sev: 'high', mitre: 'T1218.005', title: 'mshta runs remote/script content',
+      { id: 'mshta-remote', sev: 'high', mitre: 'T1218.005', tactic: 'Defense evasion', title: 'mshta runs remote/script content',
         re: /mshta(?:\.exe)?\b[\s\S]{0,80}(?:https?:|javascript:|vbscript:)/i,
         why: 'Runs script or a remote page as an HTML application. Scripted use is rare outside attacks.' },
-      { id: 'rundll32-abuse', sev: 'high', mitre: 'T1218.011', title: 'rundll32 proxy execution',
+      { id: 'rundll32-abuse', sev: 'high', mitre: 'T1218.011', tactic: 'Defense evasion', title: 'rundll32 proxy execution',
         re: /rundll32(?:\.exe)?\b[\s\S]{0,120}(?:javascript:|url\.dll|shell32\.dll,shellexec|comsvcs\.dll)/i,
         why: 'Runs script or opens URLs through a trusted Windows binary, which bypasses script host restrictions.' },
-      { id: 'regsvr32-script', sev: 'high', mitre: 'T1218.010', title: 'regsvr32 remote script (Squiblydoo)',
+      { id: 'regsvr32-script', sev: 'high', mitre: 'T1218.010', tactic: 'Defense evasion', title: 'regsvr32 remote script (Squiblydoo)',
         re: /regsvr32(?:\.exe)?\b[\s\S]{0,120}(?:\/i:|scrobj)/i,
         why: 'Loads a COM script that can come from a URL.' },
-      { id: 'wmic-process-create', sev: 'high', mitre: 'T1047', title: 'wmic spawns a process',
+      { id: 'wmic-process-create', sev: 'high', mitre: 'T1047', tactic: 'Execution', title: 'wmic spawns a process',
         re: /wmic(?:\.exe)?\b[\s\S]{0,120}process\s+call\s+create/i,
         why: 'Launches a process through WMI, which hides the real parent process.' },
-      { id: 'net-exec-lolbin', sev: 'medium', mitre: 'T1218', title: 'Trusted binary runs a payload',
+      { id: 'net-exec-lolbin', sev: 'medium', mitre: 'T1218', tactic: 'Defense evasion', title: 'Trusted binary runs a payload',
         re: /(?:installutil|regsvcs|regasm|msxsl)(?:\.exe)?\b/i,
         why: 'Signed binaries that can run supplied or embedded code. They are trusted and rarely blocked.' },
-      { id: 'script-host-silent', sev: 'medium', mitre: 'T1204.002', title: 'Script host run silently',
+      { id: 'script-host-silent', sev: 'medium', mitre: 'T1204.002', tactic: 'Execution', title: 'Script host run silently',
         re: /[wc]script(?:\.exe)?\b[\s\S]{0,60}\/\/[beh]/i,
         why: 'Runs a script with no UI and no log output.' },
 
       // --- Windows: persistence + defense evasion ---
-      { id: 'schtasks-create', sev: 'high', mitre: 'T1053.005', title: 'Scheduled task created',
+      { id: 'schtasks-create', sev: 'high', mitre: 'T1053.005', tactic: 'Persistence', title: 'Scheduled task created',
         re: /schtasks(?:\.exe)?\b[\s\S]{0,160}\/create\b/i,
         why: 'Registers a task that re-runs code on a schedule or at logon. Common persistence.' },
-      { id: 'reg-run-key', sev: 'high', mitre: 'T1547.010', title: 'Run-key persistence',
+      { id: 'reg-run-key', sev: 'high', mitre: 'T1547.001', tactic: 'Persistence', title: 'Run-key persistence',
         re: /reg(?:\.exe)?\b[\s\S]{0,160}add[\s\S]{0,160}currentversion\\{0,2}(run|runonce)/i,
         why: 'Writes an autostart registry value. The code runs again at every logon.' },
-      { id: 'shadow-delete', sev: 'high', mitre: 'T1490', title: 'Restore points deleted or recovery disabled',
+      { id: 'shadow-delete', sev: 'high', mitre: 'T1490', tactic: 'Impact', title: 'Restore points deleted or recovery disabled',
         re: /vssadmin(?:\.exe)?\b[\s\S]{0,80}(?:delete\s+shadows|resize\s+shadowstorage)|wmic(?:\.exe)?\b[\s\S]{0,120}(?:shadowstorage|shadowcopy)\s+delete|win32_shadowcopy[\s\S]{0,80}remove-(?:wmi|cim)object|bcdedit(?:\.exe)?\b[\s\S]{0,60}(?:recoveryenabled\s+no|bootstatuspolicy\s+ignoreallfailures)/i,
         why: 'Deletes restore points or turns off recovery. Ransomware does this to prevent rollback.' },
-      { id: 'lsass-dump', sev: 'high', mitre: 'T1003.001', title: 'Credential dump attempt',
+      { id: 'lsass-dump', sev: 'high', mitre: 'T1003.001', tactic: 'Credential access', title: 'Credential dump attempt',
         re: /comsvcs\.dll[\s\S]{0,80}minidump|procdump[\s\S]{0,80}lsass|lsass\.exe?[\s\S]{0,40}\.dmp|sekurlsa::logonpasswords|ntds\.dit/i,
         why: 'Reads password material from memory or the domain database.' },
-      { id: 'ps-stealth-flags', sev: 'medium', mitre: 'T1027', title: 'PowerShell stealth switches',
+      { id: 'ps-stealth-flags', sev: 'medium', mitre: 'T1027', tactic: 'Defense evasion', title: 'PowerShell stealth switches',
         re: /powershell(?:\.exe)?\b[\s\S]{0,200}?(?:-w(?:indowstyle)?\s+(?:hidden|h)|-nop\b|-noninteractive|-exec(?:utionpolicy)?\s+(?:bypass|unrestricted))/i,
         why: 'Runs PowerShell with a hidden window, or with the profile and execution-policy checks skipped.' },
-      { id: 'exec-from-userdir', sev: 'medium', mitre: 'T1204.002', title: 'Runs from a user-writable path',
+      { id: 'exec-from-userdir', sev: 'medium', mitre: 'T1204.002', tactic: 'Execution', title: 'Runs from a user-writable path',
         re: /%(?:temp|appdata|localappdata)%[\s\S]{0,60}\.exe|\\(?:temp|appdata)[\s\S]{0,80}\.exe|c:\\users\\public[\s\S]{0,60}\.exe/i,
         why: 'Runs an executable from Temp or AppData. Installed software normally lives elsewhere.' },
-      { id: 'net-user-add', sev: 'high', mitre: 'T1136.001', title: 'New local account created',
+      { id: 'net-user-add', sev: 'high', mitre: 'T1136.001', tactic: 'Persistence', title: 'New local account created',
         re: /net(?:\.exe)?\s+user\s+\S+\s+\S+\s+\/add/i,
         why: 'Creates a local account that allows later access.' },
-      { id: 'cmd-lolbin-chain', sev: 'medium', mitre: 'T1202', title: 'Indirect execution via cmd',
+      { id: 'cmd-lolbin-chain', sev: 'medium', mitre: 'T1202', tactic: 'Defense evasion', title: 'Indirect execution via cmd',
         re: /cmd(?:\.exe)?\s+\/c\s+(?:rundll32|regsvr32|mshta|certutil|bitsadmin|powershell|cscript|wscript)\b/i,
         why: 'cmd.exe launches a second interpreter, which adds a layer between the alert and what runs.' },
-      { id: 'recon-host', sev: 'low', mitre: 'T1033', title: 'Host reconnaissance',
+      { id: 'recon-host', sev: 'low', mitre: 'T1033', tactic: 'Discovery', title: 'Host reconnaissance',
         re: /\bwhoami(?:\.exe)?\s+\/(?:all|priv)\b|\bsysteminfo(?:\.exe)?\b|\bnet\s+(?:view|localgroup\s+administrators)\b|\btasklist\s+\/v\b|\bnltest\b[\s\S]{0,40}\/(?:domain_trusts|dclist)\b|\bdsquery\b/i,
         why: 'Collects host or domain inventory: current user, privileges, domain layout. Common in administration and in reconnaissance.' },
-      { id: 'kerberos-purge', sev: 'medium', mitre: 'T1550.003', title: 'Kerberos tickets purged',
+      { id: 'kerberos-purge', sev: 'medium', mitre: 'T1550.003', tactic: 'Defense evasion', title: 'Kerberos tickets purged',
         re: /\bklist(?:\.exe)?\b[\s\S]{0,40}\bpurge\b/i,
         why: 'Clears Kerberos tickets. Done before ticket abuse, or to remove traces.' },
 
       // --- Windows: credential access, impact, defense evasion (CL-2) ---
-      { id: 'rundll32-userdir', sev: 'high', mitre: 'T1218.011', title: 'rundll32 loads a DLL from a user-writable path or by ordinal',
+      { id: 'rundll32-userdir', sev: 'high', mitre: 'T1218.011', tactic: 'Defense evasion', title: 'rundll32 loads a DLL from a user-writable path or by ordinal',
         re: /rundll32(?:\.exe)?\b[^,\n]{0,80}?(?:\\users\\public\\|\\appdata\\|\\(?:windows\\)?temp\\|\\programdata\\|\\downloads\\|%(?:temp|tmp|appdata|localappdata|public|programdata)%)[^,\n]{0,160},|rundll32(?:\.exe)?\b[^,\n]{1,200},\s*#\d+/i,
         why: 'Runs code from a DLL that sits in Temp, AppData, ProgramData, Public or Downloads, or calls an export by number. System DLLs live in System32 and are called by name.' },
-      { id: 'eventlog-clear', sev: 'high', mitre: 'T1070.001', title: 'Windows event log cleared',
+      { id: 'eventlog-clear', sev: 'high', mitre: 'T1070.001', tactic: 'Defense evasion', title: 'Windows event log cleared',
         re: /\bwevtutil(?:\.exe)?\s+(?:cl|clear-log)\b|\bclear-eventlog\b|\bremove-eventlog\b/i,
         why: 'Wipes an event log, removing the record of what happened on the host. Rare outside cleanup after an intrusion.' },
-      { id: 'ntds-ifm', sev: 'high', mitre: 'T1003.003', title: 'Domain database copied (ntdsutil)',
+      { id: 'ntds-ifm', sev: 'high', mitre: 'T1003.003', tactic: 'Credential access', title: 'Domain database copied (ntdsutil)',
         re: /\bntdsutil(?:\.exe)?\b[\s\S]{0,160}?(?:\bifm\b|\bac(?:tivate)?\s+i(?:nstance)?\s+ntds\b)/i,
         why: 'Creates an offline copy of the Active Directory database, which holds every domain password hash.' },
-      { id: 'reg-hive-dump', sev: 'high', mitre: 'T1003.002', title: 'Credential registry hive saved',
+      { id: 'reg-hive-dump', sev: 'high', mitre: 'T1003.002', tactic: 'Credential access', title: 'Credential registry hive saved',
         re: /\breg(?:\.exe)?\s+(?:save|export)\s+["']?(?:hklm|hkey_local_machine)\\(?:sam|system|security)["']?(?=\s|$)/i,
         why: 'Saves the SAM, SYSTEM or SECURITY hive to a file. Together they give offline access to local password hashes and cached secrets.' },
-      { id: 'defender-tamper', sev: 'high', mitre: 'T1562.001', title: 'Microsoft Defender disabled or excluded',
+      { id: 'defender-tamper', sev: 'high', mitre: 'T1562.001', tactic: 'Defense evasion', title: 'Microsoft Defender disabled or excluded',
         re: /set-mppreference\b[^\n;|]{0,200}?-disable\w+(?:\s+|:)(?:\$true|1|true)\b|add-mppreference\b[^\n;|]{0,200}?-exclusion(?:path|process|extension|ipaddress)\b|\bsc(?:\.exe)?\s+(?:stop|delete|config)\s+windefend\b|\bstop-service\b[^\n;|]{0,40}?\bwindefend\b|\breg(?:\.exe)?\s+add\b[^\n]{0,200}?windows defender[^\n]{0,120}?disable\w+/i,
         why: 'Turns off Defender protection or excludes a path or process from scanning. Malware does this right before dropping its payload.' },
-      { id: 'remote-service-exec', sev: 'high', mitre: 'T1569.002', title: 'Remote execution via service (PsExec style)',
+      { id: 'remote-service-exec', sev: 'high', mitre: 'T1569.002', tactic: 'Execution', title: 'Remote execution via service (PsExec style)',
         re: /\b(?:psexec(?:64)?|paexec)(?:\.exe)?\b[^\n]{0,80}?(?:\\\\[^\s\\]+|\s-s\b)|\bsc(?:\.exe)?\s+\\\\[^\s\\]+\s+create\b/i,
         why: 'Runs a command on another host by installing a temporary service. Common admin tool, and the most common lateral movement method.' },
-      { id: 'rclone-exfil', sev: 'high', mitre: 'T1567.002', title: 'Bulk upload to a cloud remote (rclone)',
+      { id: 'rclone-exfil', sev: 'high', mitre: 'T1567.002', tactic: 'Exfiltration', title: 'Bulk upload to a cloud remote (rclone)',
         re: /\brclone(?:\.exe)?\b[^\n]{0,200}?\s(?:copy|copyto|sync|move|moveto)\b[^\n]{0,200}?\s["']?[a-z][\w-]+:(?!\/\/|\\)|\bmega-(?:put|sync)\b/i,
         why: 'Copies files to cloud storage (Mega, S3, Dropbox, ...). Ransomware crews use rclone to steal data before encrypting it.' },
-      { id: 'mavinject-inject', sev: 'high', mitre: 'T1218.013', title: 'mavinject injects a DLL',
+      { id: 'mavinject-inject', sev: 'high', mitre: 'T1218.013', tactic: 'Defense evasion', title: 'mavinject injects a DLL',
         re: /\bmavinject(?:32|64)?(?:\.exe)?\b[^\n]{0,80}?\/injectrunning\b/i,
         why: 'Uses a signed Microsoft binary to inject a DLL into a running process.' },
-      { id: 'lolbin-uninstall-trick', sev: 'high', mitre: 'T1218.004', title: 'Signed .NET tool runs code via uninstall hook',
+      { id: 'lolbin-uninstall-trick', sev: 'high', mitre: 'T1218.004', tactic: 'Defense evasion', title: 'Signed .NET tool runs code via uninstall hook',
         re: /\b(?:installutil|regasm|regsvcs)(?:\.exe)?\b[^\n]{0,160}?\s\/u\b/i,
         why: 'InstallUtil/RegAsm/RegSvcs with /U run the uninstall routine of the supplied assembly, a known way to execute arbitrary code through a signed binary.' },
-      { id: 'msbuild-proxy', sev: 'medium', mitre: 'T1127.001', title: 'MSBuild runs a project from an odd location',
+      { id: 'msbuild-proxy', sev: 'medium', mitre: 'T1127.001', tactic: 'Defense evasion', title: 'MSBuild runs a project from an odd location',
         re: /\bmsbuild(?:\.exe)?\b[^\n]{0,120}?(?:\\users\\public\\|\\appdata\\|\\temp\\|\\programdata\\|\\downloads\\|%(?:temp|tmp|appdata|localappdata|public|programdata)%|\.(?:xml|txt|log|dat)\b)/i,
         why: 'MSBuild compiles and runs inline C# from a project file. Projects in Temp/AppData or disguised as .xml/.txt are a known way to run code past application allow-listing.' },
-      { id: 'localgroup-admin-add', sev: 'high', mitre: 'T1098', title: 'Account added to Administrators',
+      { id: 'localgroup-admin-add', sev: 'high', mitre: 'T1098', tactic: 'Persistence', title: 'Account added to Administrators',
         re: /\bnet1?(?:\.exe)?\s+localgroup\s+["']?(?:administrators|remote desktop users)["']?\s+[^\n]{0,60}?\/add\b|\badd-localgroupmember\b[^\n]{0,80}?\badministrators\b/i,
         why: 'Gives an account local admin (or RDP) rights, which keeps access open for later.' },
-      { id: 'ad-discovery', sev: 'medium', mitre: 'T1482', title: 'Domain trust / directory discovery',
+      { id: 'ad-discovery', sev: 'medium', mitre: 'T1482', tactic: 'Discovery', title: 'Domain trust / directory discovery',
         re: /\bnltest(?:\.exe)?\b[^\n]{0,40}?\/(?:domain_trusts|dclist|dsgetdc)\b|\badfind(?:\.exe)?\b|\bdsquery(?:\.exe)?\s+\*[^\n]{0,60}?-filter\b|\bget-(?:adtrust|domaintrust|netdomaintrust)\b/i,
         why: 'Maps domain trusts, controllers or the whole directory. Typical first step before moving laterally in a domain.' },
-      { id: 'credential-manager-enum', sev: 'medium', mitre: 'T1555.004', title: 'Saved credentials listed',
+      { id: 'credential-manager-enum', sev: 'medium', mitre: 'T1555.004', tactic: 'Credential access', title: 'Saved credentials listed',
         re: /\bcmdkey(?:\.exe)?\s+\/list\b|\bvaultcmd(?:\.exe)?\s+\/list(?:creds)?\b/i,
         why: 'Lists credentials saved in Windows Credential Manager, which may include RDP and network share passwords.' },
-      { id: 'perm-everyone-full', sev: 'medium', mitre: 'T1222.001', title: 'Full control granted to Everyone',
+      { id: 'perm-everyone-full', sev: 'medium', mitre: 'T1222.001', tactic: 'Defense evasion', title: 'Full control granted to Everyone',
         re: /\b(?:icacls|cacls)(?:\.exe)?\b[^\n]{0,200}?\/grant(?::r)?\s+["']?(?:everyone|\*s-1-1-0)["']?:(?:\([a-z]+\))*\(?f\)?(?=[\s"']|$)/i,
         why: 'Gives every user full control of a file or folder. Ransomware does this to make sure it can encrypt everything.' },
-      { id: 'hide-file-attrib', sev: 'medium', mitre: 'T1564.001', title: 'File hidden as a system file',
+      { id: 'hide-file-attrib', sev: 'medium', mitre: 'T1564.001', tactic: 'Defense evasion', title: 'File hidden as a system file',
         re: /\battrib(?:\.exe)?\b(?=[^\n]{0,60}?\s\+h\b)(?=[^\n]{0,60}?\s\+s\b)/i,
         why: 'Marks a file hidden + system so Explorer does not show it.' },
-      { id: 'usn-journal-delete', sev: 'high', mitre: 'T1070', title: 'NTFS change journal deleted',
+      { id: 'usn-journal-delete', sev: 'high', mitre: 'T1070', tactic: 'Defense evasion', title: 'NTFS change journal deleted',
         re: /\bfsutil(?:\.exe)?\s+usn\s+deletejournal\b/i,
         why: 'Deletes the NTFS change journal, which forensic tools use to reconstruct file activity.' },
 
       // --- sh / bash ---
-      { id: 'curl-pipe-shell', sev: 'critical', mitre: 'T1059.004', title: 'Download piped straight to shell',
+      { id: 'curl-pipe-shell', sev: 'critical', mitre: 'T1059.004', tactic: 'Execution', title: 'Download piped straight to shell',
         re: /(?:curl|wget)[^|;]{0,240}\|\s*(?:sudo\s+)?(?:ba|z|da|k)?sh\b/i,
         why: 'Downloads a script and runs it without inspection. The URL decides what executes.' },
-      { id: 'reverse-shell-tcp', sev: 'high', mitre: 'T1059.004', title: 'Reverse shell callback',
+      { id: 'reverse-shell-tcp', sev: 'high', mitre: 'T1059.004', tactic: 'Execution', title: 'Reverse shell callback',
         re: /bash\s+-i\b[\s\S]{0,40}(?:>&|>\s*\/dev\/tcp)|\/dev\/tcp\/|(?:nc|ncat|netcat)\b[^|]{0,80}\s-(?:e|\/e|c)\s|\bncat\b[^|\n]{0,80}\s--(?:exec|sh-exec|lua-exec)\b|\bmkfifo\b[\s\S]{0,120}?\b(?:nc|ncat|netcat|telnet|openssl\s+s_client)\b|(?:socat)\b[\s\S]{0,120}(?:EXEC|SYSTEM):/i,
         why: 'Connects out to a remote host and gives it an interactive shell.' },
-      { id: 'b64-pipe-shell', sev: 'high', mitre: 'T1027', title: 'Decode-and-execute chain',
+      { id: 'b64-pipe-shell', sev: 'high', mitre: 'T1027', tactic: 'Defense evasion', title: 'Decode-and-execute chain',
         re: /base64\b[\s\S]{0,40}(?:-d|--decode|-di)\b[\s\S]{0,120}\|\s*(?:ba|z)?sh\b|\bx?xd\b[\s\S]{0,60}-r[\s\S]{0,40}\|\s*(?:ba|z)?sh\b/i,
         why: 'Decodes Base64 or hex and pipes the result into a shell. The payload is not readable in the command itself.' },
-      { id: 'interp-exec-string', sev: 'high', mitre: 'T1059', title: 'Interpreter runs inline/encoded code',
+      { id: 'interp-exec-string', sev: 'high', mitre: 'T1059', tactic: 'Execution', title: 'Interpreter runs inline/encoded code',
         re: /(?:python3?|perl|ruby|node)\b[\s\S]{0,40}(?:-c\s|c )[\s\S]{0,40}(?:base64|exec|eval|popen|system\()/i,
         why: 'Runs an inline one-liner through a script interpreter, often encoded or built with eval.' },
-      { id: 'exec-from-tmpfs', sev: 'medium', mitre: 'T1105', title: 'Execution from world-writable dirs',
+      { id: 'exec-from-tmpfs', sev: 'medium', mitre: 'T1105', tactic: 'Command and control', title: 'Execution from world-writable dirs',
         re: /\/dev\/shm\/\S|\/(?:var\/)?tmp\/\S+\.(?:sh|py|pl|bin)|chmod\s+[0-7]*\+?x\s+\/(?:tmp|dev\/shm|var\/tmp)\//i,
         why: 'Stages or executes a file in /tmp or /dev/shm. Common in build tooling, unusual on servers.' },
-      { id: 'linux-persistence', sev: 'medium', mitre: 'T1053.003', title: 'Linux persistence mechanism',
+      { id: 'linux-persistence', sev: 'medium', mitre: 'T1053.003', tactic: 'Persistence', title: 'Linux persistence mechanism',
         re: /crontab\b[\s\S]{0,60}(?:-e|-l|-r|\/etc\/)|\/etc\/cron(?:tab|\.d)\/|systemctl\s+(?:enable|start)\s+\S+|\/etc\/rc\.local/i,
         why: 'Arranges for code to run again later: cron, systemd, or boot scripts.' },
-      { id: 'ssh-key-access', sev: 'medium', mitre: 'T1552.004', title: 'SSH key material read',
+      { id: 'ssh-key-access', sev: 'medium', mitre: 'T1552.004', tactic: 'Credential access', title: 'SSH key material read',
         re: /\.ssh\/(?:id_rsa|id_ed25519|authorized_keys)/i,
         why: 'Reads private keys or modifies authorized_keys, which allows later access without a password.' },
-      { id: 'binary-overwrite', sev: 'medium', mitre: 'T1222.002', title: 'Download overwrites system binary',
+      { id: 'binary-overwrite', sev: 'medium', mitre: 'T1222.002', tactic: 'Defense evasion', title: 'Download overwrites system binary',
         re: /(?:curl|wget)[^|;]{0,160}\/(?:usr\/)?(?:bin|sbin|local\/bin)\//i,
         why: 'Replaces a system executable with a downloaded file.' },
-      { id: 'hist-cleanup', sev: 'low', mitre: 'T1070.003', title: 'History cleared',
+      { id: 'hist-cleanup', sev: 'low', mitre: 'T1070.003', tactic: 'Defense evasion', title: 'History cleared',
         re: /history\s+-c|rm\s+[^|;&]{0,40}\/\.?(?:bash|zsh)_history|unset\s+HISTFILE|shred[\s\S]{0,40}history/i,
         why: 'Deletes command history, removing the record of what ran.' },
 
       // --- Unix / macOS (CL-2) ---
-      { id: 'interp-reverse-shell', sev: 'high', mitre: 'T1059.006', title: 'Scripting one-liner spawns a shell or socket',
+      { id: 'interp-reverse-shell', sev: 'high', mitre: 'T1059.006', tactic: 'Execution', title: 'Scripting one-liner spawns a shell or socket',
         re: /\b(?:python[23]?|perl|ruby|php)\b[^\n]{0,200}?(?:pty\.spawn\s*\(|\bsocket\b[^\n]{0,200}?(?:subprocess|os\.dup2|\bexec\b|popen|system\s*\(|\/bin\/(?:ba)?sh)|fsockopen\s*\(|tcpsocket\.(?:new|open))/i,
         why: 'An interpreter one-liner that opens a socket and attaches a shell, or upgrades a shell to a full TTY. Classic reverse shell shape.' },
-      { id: 'ssh-tunnel', sev: 'medium', mitre: 'T1572', title: 'SSH reverse or dynamic tunnel',
+      { id: 'ssh-tunnel', sev: 'medium', mitre: 'T1572', tactic: 'Command and control', title: 'SSH reverse or dynamic tunnel',
         re: /\b(?:ssh|plink)(?:\.exe)?\b[^\n|;&]{0,120}?\s-[a-zA-Z]*[RD](?:\s+|(?=[\d[]))[\[\]\w.:*\/-]*\d/,
         why: 'Opens a reverse (-R) or SOCKS (-D) tunnel. Used to reach internal hosts from outside or to proxy traffic through this host.' },
-      { id: 'crypto-miner', sev: 'high', mitre: 'T1496', title: 'Cryptocurrency miner',
+      { id: 'crypto-miner', sev: 'high', mitre: 'T1496', tactic: 'Impact', title: 'Cryptocurrency miner',
         re: /\bxmrig\b|stratum\+(?:tcp|ssl|tls):\/\/|--donate-level\b|\b(?:minerd|cpuminer|nbminer|lolminer)\b/i,
         why: 'Starts a coin miner or points one at a mining pool. Usually means the host is compromised and its CPU is being resold.' },
-      { id: 'sudoers-write', sev: 'high', mitre: 'T1548.003', title: 'sudoers modified',
+      { id: 'sudoers-write', sev: 'high', mitre: 'T1548.003', tactic: 'Privilege escalation', title: 'sudoers modified',
         re: /(?:>>?|\btee\b[^\n|;]{0,20}?)\s*\/etc\/sudoers(?:\.d\/\S*)?\b|\b(?:cp|mv|install|sed\s+-i)\b[^\n|;]{0,120}?\/etc\/sudoers/i,
         why: 'Writes to sudoers, usually to grant password-less root to an account.' },
-      { id: 'ld-preload-file', sev: 'high', mitre: 'T1574.006', title: 'Global library preload (ld.so.preload)',
+      { id: 'ld-preload-file', sev: 'high', mitre: 'T1574.006', tactic: 'Persistence', title: 'Global library preload (ld.so.preload)',
         re: /(?:>>?|\btee\b[^\n|;]{0,20}?|\b(?:cp|mv)\b[^\n|;]{0,120}?)\s*\/etc\/ld\.so\.preload\b/i,
         why: 'Forces a library into every process on the system. A common rootkit technique.' },
-      { id: 'ld-preload-env', sev: 'medium', mitre: 'T1574.006', title: 'LD_PRELOAD exported',
+      { id: 'ld-preload-env', sev: 'medium', mitre: 'T1574.006', tactic: 'Defense evasion', title: 'LD_PRELOAD exported',
         re: /\bexport\s+LD_PRELOAD=|\bLD_PRELOAD=\S*\/(?:tmp|dev\/shm|var\/tmp)\//i,
         why: 'Loads a library into every following program in this shell. Used for debugging, and for hiding or hijacking.' },
-      { id: 'setuid-bit', sev: 'high', mitre: 'T1548.001', title: 'setuid bit set',
+      { id: 'setuid-bit', sev: 'high', mitre: 'T1548.001', tactic: 'Privilege escalation', title: 'setuid bit set',
         re: /\bchmod\s+(?:-\w+\s+)*(?:(?:u|a|ug|ugo)?\+[rwx]*s[rwx]*|0?[46][0-7]{3})\b/i,
         why: 'Makes a binary run as its owner (often root) for any user. Setting it on a shell or interpreter is a root backdoor.' },
-      { id: 'setcap-priv', sev: 'medium', mitre: 'T1548', title: 'Powerful capability granted (setcap)',
+      { id: 'setcap-priv', sev: 'medium', mitre: 'T1548', tactic: 'Privilege escalation', title: 'Powerful capability granted (setcap)',
         re: /\bsetcap\b[^\n]{0,80}?cap_(?:setuid|setgid|sys_admin|sys_ptrace|sys_module|dac_override|dac_read_search|chown)\b/i,
         why: 'Grants a binary a root-level capability without setuid. On an interpreter this is a privilege escalation path.' },
-      { id: 'firewall-disable', sev: 'high', mitre: 'T1562.004', title: 'Host firewall disabled or flushed',
+      { id: 'firewall-disable', sev: 'high', mitre: 'T1562.004', tactic: 'Defense evasion', title: 'Host firewall disabled or flushed',
         re: /\biptables\s+(?:-t\s+\w+\s+)?-F\b|\biptables\s+-P\s+INPUT\s+ACCEPT\b|\bufw\s+disable\b|\bsystemctl\s+(?:stop|disable|mask)\s+(?:--now\s+)?(?:firewalld|ufw|iptables|nftables)\b|\bnetsh(?:\.exe)?\s+(?:advfirewall\s+set\s+\w+\s+state\s+off|firewall\s+set\s+opmode\s+(?:mode=)?disable)/i,
         why: 'Turns off or flushes the host firewall, opening every port.' },
-      { id: 'security-agent-stop', sev: 'high', mitre: 'T1562.001', title: 'Security agent stopped',
+      { id: 'security-agent-stop', sev: 'high', mitre: 'T1562.001', tactic: 'Defense evasion', title: 'Security agent stopped',
         re: /\b(?:systemctl\s+(?:stop|disable|mask|kill)\s+(?:--now\s+)?|service\s+)\S*(?:falcon|crowdstrike|auditd|apparmor|sentinel|carbonblack|cbagent|cylance|sophos|osquery|wazuh|ossec|clamav|clamd|mdatp|elastic-agent|sysmon|qualys|tanium)\S*(?:\s+stop\b)?|\bsetenforce\s+0\b/i,
         why: 'Stops or disables an EDR, audit or MAC service. Attackers do this before acting so nothing records it.' },
-      { id: 'macos-launch-persist', sev: 'medium', mitre: 'T1543.001', title: 'Launch agent / daemon loaded',
+      { id: 'macos-launch-persist', sev: 'medium', mitre: 'T1543.001', tactic: 'Persistence', title: 'Launch agent / daemon loaded',
         re: /\blaunchctl\s+(?:load|bootstrap)\b[^\n]{0,200}?launch(?:agents|daemons)\//i,
         why: 'Registers a plist that macOS starts at login or boot. Installers do this; so does most macOS malware.' },
-      { id: 'gatekeeper-bypass', sev: 'high', mitre: 'T1553.001', title: 'Gatekeeper / quarantine bypassed',
+      { id: 'gatekeeper-bypass', sev: 'high', mitre: 'T1553.001', tactic: 'Defense evasion', title: 'Gatekeeper / quarantine bypassed',
         re: /\bxattr\s+(?:-[a-z]+\s+)*-[a-z]*d[a-z]*\s+com\.apple\.quarantine\b|\bxattr\s+-(?:c|cr|rc)\s|\bspctl\s+--(?:master|global)-disable\b/i,
         why: 'Removes the quarantine flag or turns Gatekeeper off, so an unsigned download runs without the macOS warning.' },
-      { id: 'macos-sip-disable', sev: 'high', mitre: 'T1562.001', title: 'System Integrity Protection disabled',
+      { id: 'macos-sip-disable', sev: 'high', mitre: 'T1562.001', tactic: 'Defense evasion', title: 'System Integrity Protection disabled',
         re: /\bcsrutil\s+(?:disable|authenticated-root\s+disable)\b/i,
         why: 'Turns off SIP, which protects system files from modification even by root.' },
-      { id: 'osascript-abuse', sev: 'high', mitre: 'T1059.002', title: 'AppleScript runs shell or asks for a password',
+      { id: 'osascript-abuse', sev: 'high', mitre: 'T1059.002', tactic: 'Execution', title: 'AppleScript runs shell or asks for a password',
         re: /\bosascript\b[^\n]{0,40}?\s-e\b[\s\S]{0,300}?(?:do\s+shell\s+script|display\s+dialog[\s\S]{0,200}?(?:password|hidden\s+answer)|with\s+administrator\s+privileges)/i,
         why: 'Runs shell commands from AppleScript or shows a fake password prompt. Common in macOS stealers.' },
-      { id: 'keychain-access', sev: 'high', mitre: 'T1555.001', title: 'Keychain secrets read',
+      { id: 'keychain-access', sev: 'high', mitre: 'T1555.001', tactic: 'Credential access', title: 'Keychain secrets read',
         re: /\bsecurity\s+(?:find-(?:generic|internet)-password|dump-keychain)\b|\bchainbreaker\b/i,
         why: 'Reads passwords or dumps the macOS keychain.' },
-      { id: 'dscl-admin-create', sev: 'high', mitre: 'T1136.001', title: 'macOS account created or made admin',
+      { id: 'dscl-admin-create', sev: 'high', mitre: 'T1136.001', tactic: 'Persistence', title: 'macOS account created or made admin',
         re: /\bdscl\s+\.\s+-(?:create|append)\s+\/(?:users\/\S+|groups\/admin\b)|\bsysadminctl\s+-adduser\b|\bdseditgroup\b[^\n]{0,80}?-a\s+\S+[^\n]{0,40}?\badmin\b/i,
         why: 'Creates a local macOS user or adds one to the admin group.' },
 
       // --- Generic obfuscation artifacts (also caught pre-normalization) ---
-      { id: 'b64-mega-blob', sev: 'medium', mitre: 'T1027', title: 'Very large Base64 blob',
+      { id: 'b64-mega-blob', sev: 'medium', mitre: 'T1027', tactic: 'Defense evasion', title: 'Very large Base64 blob',
         re: /[A-Za-z0-9+/]{300,}={0,2}/,
         why: 'A very large encoded block. Decode it to see what runs or gets written.' },
-      { id: 'caret-split', sev: 'high', mitre: 'T1027', title: 'Caret-split command (c^u^r^l)',
+      { id: 'caret-split', sev: 'high', mitre: 'T1027', tactic: 'Defense evasion', title: 'Caret-split command (c^u^r^l)',
         re: /\w\^\w\^\w|\^\w\^\w/,
         why: 'cmd.exe removes carets before running, so c^u^r^l reads as "curl". Splitting ordinary letters this way only serves to evade matching.' },
-      { id: 'string-concat-split', sev: 'medium', mitre: 'T1027', title: 'String built by concatenation',
+      { id: 'string-concat-split', sev: 'medium', mitre: 'T1027', tactic: 'Defense evasion', title: 'String built by concatenation',
         re: /["'][\s\S]{0,40}["']\s*\+\s*["']|["']\s*\+\s*["'][\s\S]{0,40}["']/,
         why: 'Builds a command from glued string fragments. The parts only mean something joined.' },
-      { id: 'ps-backtick-split', sev: 'medium', mitre: 'T1027', title: 'Backtick-escaped PowerShell',
+      { id: 'ps-backtick-split', sev: 'medium', mitre: 'T1027', tactic: 'Defense evasion', title: 'Backtick-escaped PowerShell',
         re: /`\w[\s\S]{0,4}`/,
         why: 'PowerShell ignores backticks inside names (In`voke-Ex`pression), which splits recognizable words.' },
     ];
@@ -6823,11 +6830,11 @@ class SOCToolkit {
     let text = String(raw || '');
     const caretHits = (text.match(/\^/g) || []).length;
     if (caretHits >= 2) {
-      findings.push({ sev: 'medium', title: 'Caret insertion (cmd.exe)', why: 'cmd.exe removes carets before running, so c^u^r^l means "curl". The rules below matched the caret-stripped text.' });
+      findings.push({ sev: 'medium', tactic: 'Defense evasion', title: 'Caret insertion (cmd.exe)', why: 'cmd.exe removes carets before running, so c^u^r^l means "curl". The rules below matched the caret-stripped text.' });
       text = text.replace(/\^/g, '');
     }
     if (/`\w/.test(text)) {
-      findings.push({ sev: 'medium', title: 'Backtick escaping (PowerShell)', why: 'PowerShell ignores backticks inside names. Here they break up recognizable words.' });
+      findings.push({ sev: 'medium', tactic: 'Defense evasion', title: 'Backtick escaping (PowerShell)', why: 'PowerShell ignores backticks inside names. Here they break up recognizable words.' });
       text = text.replace(/`/g, '');
     }
     // Mixed-case spelling of well-known tokens (iNvOkE-eXpReSsIoN): the
@@ -6839,13 +6846,13 @@ class SOCToolkit {
       if (i < 0) continue;
       const spelling = text.slice(i, i + token.length);
       if (spelling !== token && spelling !== token.toUpperCase() && /[a-z]/.test(spelling) && /[A-Z]/.test(spelling)) {
-        findings.push({ sev: 'medium', title: 'Mixed-case spelling', why: `The command "${token}" is spelled "${spelling}". Mixed case only helps hide from pattern matching.` });
+        findings.push({ sev: 'medium', tactic: 'Defense evasion', title: 'Mixed-case spelling', why: `The command "${token}" is spelled "${spelling}". Mixed case only helps hide from pattern matching.` });
         break; // one finding is enough to make the point
       }
     }
     const envVars = new Set(text.match(/%[a-z_][a-z0-9_]*%/gi) || []);
     if (envVars.size >= 2) {
-      findings.push({ sev: 'medium', title: 'Environment-variable assembly', why: `Parts of the command sit inside ${envVars.size} %variables%. Expand them before judging the line.` });
+      findings.push({ sev: 'medium', tactic: 'Defense evasion', title: 'Environment-variable assembly', why: `Parts of the command sit inside ${envVars.size} %variables%. Expand them before judging the line.` });
     }
     return { text, findings };
   }
@@ -6926,7 +6933,7 @@ class SOCToolkit {
     const notes = [];
     const maxInput = this.CMDLINE_MAX_INPUT || 128 * 1024;
     if (input.length > maxInput) {
-      notes.push({ sev: 'info', title: 'Input truncated',
+      notes.push({ sev: 'info', tactic: 'Notes', title: 'Input truncated',
         why: `Only the first ${Math.round(maxInput / 1024)} KB of ${Math.round(input.length / 1024)} KB were analyzed.` });
       input = input.slice(0, maxInput);
     }
@@ -6952,6 +6959,7 @@ class SOCToolkit {
           // The first decoded layer is the signal; further layers are shown
           // for reading but do not pile up score on their own.
           sev: i === 0 ? 'medium' : 'info',
+          tactic: 'Decoded content',
           title: layer.depth > 1 ? `${kindTitle} (layer ${layer.depth})` : kindTitle,
           why: `Layer ${layer.depth}: the encoded block decodes${layer.enc ? ` (${layer.enc})` : ''} to the text below; the rules also ran against it.`,
           decodedText: layer.decoded.slice(0, 2000),
@@ -6969,28 +6977,39 @@ class SOCToolkit {
       });
       const deepest = Math.max(...layers.map((l) => l.depth));
       if (deepest > 1) {
-        findings.push({ sev: 'medium', mitre: 'T1027', title: 'Multi-layer encoding',
+        findings.push({ sev: 'medium', mitre: 'T1027', tactic: 'Defense evasion', title: 'Multi-layer encoding',
           why: `The payload is encoded ${deepest} layers deep. Wrapping an encoded payload in another encoding only serves to hide it.` });
       }
     }
     for (const n of notes) findings.push(n);
 
-    const all = matched.concat(findings);
-    // 'info' notes (extra decoded layers, truncation) are shown but carry
-    // no weight and do not move the verdict off "clean".
-    const scored = all.filter((h) => this.CMDLINE_SEVERITY_WEIGHT[h.sev]);
-    let score = 0;
-    for (const hit of scored) score += this.CMDLINE_SEVERITY_WEIGHT[hit.sev];
-    score = Math.min(100, score);
-    // Severity-aware verdict: a single critical or two high-severity hits
-    // read as high risk; one high (or accumulated mediums) stays at
-    // suspicious — heuristics should not shout "malicious" alone.
-    const highs = scored.filter((h) => h.sev === 'high').length;
-    let verdict;
-    if (scored.length === 0) verdict = 'clean';
-    else if (scored.some((h) => h.sev === 'critical') || highs >= 2 || score >= 60) verdict = 'malicious';
-    else if (highs >= 1 || score >= 15) verdict = 'suspicious';
-    else verdict = 'review';
+    // No verdict and no score: list what was observed, grouped by ATT&CK
+    // tactic, most notable first (the internal weights only order the list).
+    const weight = (h) => this.CMDLINE_SEVERITY_WEIGHT[h.sev] || 0;
+    const ordered = matched.concat(findings)
+      .map((h, i) => ({ h, i }))
+      .sort((a, b) => weight(b.h) - weight(a.h) || a.i - b.i)
+      .map((x) => x.h);
+    // Techniques: rule matches and obfuscation findings. Decoded layers are
+    // reading aids and info notes are context; neither counts.
+    const observed = ordered.filter((h) => h.tactic !== 'Decoded content' && h.tactic !== 'Notes' && weight(h) > 0);
+    const groupMap = new Map();
+    for (const h of ordered) {
+      const tactic = h.tactic || 'Other';
+      if (!groupMap.has(tactic)) groupMap.set(tactic, []);
+      groupMap.get(tactic).push(h);
+    }
+    const tacticRank = (t) => { const i = this.CMDLINE_TACTIC_ORDER.indexOf(t); return i === -1 ? 99 : i; };
+    const groups = Array.from(groupMap, ([tactic, hits]) => ({ tactic, hits, top: Math.max(...hits.map(weight)) }))
+      .sort((a, b) => {
+        const tail = (t) => (t === 'Decoded content' || t === 'Notes' ? 1 : 0);
+        return tail(a.tactic) - tail(b.tactic) || b.top - a.top || tacticRank(a.tactic) - tacticRank(b.tactic);
+      })
+      .map(({ tactic, hits }) => ({ tactic, hits }));
+    const names = observed.slice(0, 4).map((h) => h.title);
+    const summary = observed.length
+      ? `Observed: ${observed.length} technique${observed.length === 1 ? '' : 's'} (${names.join(', ')}${observed.length > 4 ? ', ...' : ''})`
+      : 'No known techniques matched. Absence of a match is not evidence of safety.';
 
     // Global indicator pivot: everything extractable from the (normalized,
     // and if present decoded) text, deduped by value.
@@ -7006,7 +7025,7 @@ class SOCToolkit {
       }
     }
 
-    return { verdict, score, matched, findings, iocs, decodedText, layers };
+    return { summary, observed, groups, matched, findings, iocs, decodedText, layers };
   }
 
   runCommandLineTool() {
@@ -7019,13 +7038,8 @@ class SOCToolkit {
     const out = document.getElementById('cmdLineResults');
     const verdictEl = document.getElementById('cmdLineVerdict');
     if (!out) return;
-    const chipClass = { malicious: 'malicious', suspicious: 'suspicious', review: 'unknown', clean: 'clean' }[result.verdict];
-    const verdictText = { malicious: 'high risk', suspicious: 'suspicious', review: 'review', clean: 'no patterns matched' }[result.verdict];
-    if (verdictEl) verdictEl.innerHTML =
-      `<span class="row-status-chip ${chipClass}">${this.escapeHtml(verdictText)}</span>` +
-      (result.matched.length + result.findings.length
-        ? ` <span class="cmdline-score">score ${result.score}/100 · heuristic</span>`
-        : ' <span class="cmdline-score">heuristic — absence of matches is not proof of safety</span>');
+    // A neutral summary line, no verdict chip and no score.
+    if (verdictEl) verdictEl.innerHTML = `<span class="cmdline-summary">${this.escapeHtml(result.summary)}</span>`;
     const osintLinks = (ioc) => this.generateOSINTLinks(ioc.value, ioc.category)
       .map((l) => `<a class="osint-link" href="${this.escapeHtml(l.url)}" target="_blank" rel="noopener noreferrer" title="${this.escapeHtml(l.name)}">${this.escapeHtml(l.name)}</a>`)
       .join('');
@@ -7033,11 +7047,10 @@ class SOCToolkit {
       .map((ioc) => `<div class="cmdline-ioc"><span class="cmdline-ioc-value">${this.escapeHtml(ioc.value)}</span><span class="cmdline-ioc-links">${osintLinks(ioc)}</span></div>`)
       .join('');
 
-    const hits = result.matched.concat(result.findings);
     // A URL near several matches would repeat per finding; show each value
     // once above the Indicators block, which lists them all.
     const shownValues = new Set();
-    const findingsHtml = hits.map((hit) => {
+    const findingHtml = (hit) => {
       const mitre = hit.mitre
         ? ` <a class="cmdline-mitre" href="https://attack.mitre.org/techniques/${this.escapeHtml(hit.mitre.replace('.', '/'))}/" target="_blank" rel="noopener noreferrer" title="MITRE ATT&CK technique">${this.escapeHtml(hit.mitre)}</a>`
         : '';
@@ -7045,15 +7058,19 @@ class SOCToolkit {
       const decoded = hit.decodedText ? `<pre class="cmdline-snippet cmdline-decoded">${this.escapeHtml(hit.decodedText)}</pre>` : '';
       const freshIocs = (hit.iocs || []).filter((i) => { const k = i.value.toLowerCase(); if (shownValues.has(k)) return false; shownValues.add(k); return true; });
       const iocs = freshIocs.length ? `<div class="osint-links cmdline-hit-iocs">${iocRows(freshIocs)}</div>` : '';
-      const sev = this.escapeHtml(hit.sev || 'none');
-      return `<div class="cmdline-finding sev-${sev}">
-        <div class="cmdline-finding-head">${hit.sev ? `<span class="cmdline-sev">${sev}</span>` : ''}<b>${this.escapeHtml(hit.title)}</b>${mitre}${hit.via ? ` <span class="cmdline-score">via ${this.escapeHtml(hit.via)}</span>` : ''}</div>
+      return `<div class="cmdline-finding">
+        <div class="cmdline-finding-head"><b>${this.escapeHtml(hit.title)}</b>${mitre}${hit.via ? ` <span class="cmdline-score">via ${this.escapeHtml(hit.via)}</span>` : ''}</div>
         <div class="cmdline-why">${this.escapeHtml(hit.why)}</div>
         ${snippet}
         ${decoded}
         ${iocs}
       </div>`;
-    }).join('');
+    };
+    const groups = Array.isArray(result.groups) ? result.groups : [];
+    const findingsHtml = groups.map((g) => `<div class="cmdline-tactic" data-tactic="${this.escapeHtml(g.tactic)}">
+        <div class="cmdline-tactic-head">${this.escapeHtml(g.tactic)} <span class="cmdline-tactic-count">${g.hits.length}</span></div>
+        ${g.hits.map(findingHtml).join('')}
+      </div>`).join('');
 
     const iocs = result.iocs || [];
     const shown = iocs.slice(0, 10);
@@ -7064,7 +7081,7 @@ class SOCToolkit {
       : '';
 
     out.innerHTML = (findingsHtml ||
-      '<div class="settings-hint">No known suspicious patterns matched. This is a heuristic check, not a verdict.</div>') + iocsHtml;
+      '<div class="settings-hint">No known techniques matched. Absence of a match is not evidence of safety.</div>') + iocsHtml;
   }
 
   // Auto-offer in the IOC results header: shows the small "command line"
