@@ -761,6 +761,57 @@ async function main() {
     }
   });
 
+  // ---------------------------------------------------------------- contract: urlscan submit
+  console.log('\n--- contract: urlscan live-scan button ---');
+
+  await test('urlscan canSubmit renders the submit button with the visit warning', () => {
+    document.getElementById('enrichmentDetailPanel').scrollIntoView = () => {};
+    const cards = document.getElementById('enrichmentSourceCards');
+    const btn = { _l: {}, addEventListener(t, f) { this._l[t] = f; } };
+    cards.__setQuerySelectorAll('.urlscan-submit-btn', [btn]);
+    toolkit.showEnrichmentPanel({ ioc: 'http://evil.com/"><img src=x>', iocType: 'url', summary: {}, sources: [
+      { provider: 'urlscan', displayName: 'urlscan.io', status: 'no_data', canSubmit: true, data: {} },
+      { provider: 'urlhaus', status: 'success', canSubmit: true, data: {} },
+    ] });
+    cards.__setQuerySelectorAll('.urlscan-submit-btn', []);
+    const html = cards.innerHTML;
+    assert.strictEqual((html.match(/Submit live urlscan scan/g) || []).length, 1, 'only the urlscan card gets the button');
+    assert.ok(html.includes('urlscan.io will visit this URL; the owner may notice.'), 'warning missing');
+    assert.ok(!html.includes('"><img') && html.includes('&quot;&gt;&lt;img'), 'url must be escaped in data-url');
+    assert.ok(typeof btn._l.click === 'function', 'submit button must be wired');
+    toolkit.showEnrichmentPanel({ ioc: 'http://a.com/', iocType: 'url', summary: {}, sources: [
+      { provider: 'urlscan', status: 'success', data: {} }] });
+    assert.ok(!cards.innerHTML.includes('Submit live urlscan scan'), 'no button without canSubmit');
+  });
+
+  await test('urlscan submit sends urlscanSubmit and renders the reply escaped', async () => {
+    storage.set({ socConsent: { enrichment: true } });
+    const sent = [];
+    const origSend = globals.chrome.runtime.sendMessage;
+    globals.chrome.runtime.sendMessage = (msg, cb) => {
+      sent.push(msg);
+      cb({ status: 'success', apiUrl: 'https://urlscan.io/result/abc/', data: { uuid: '<script>x</script>', verdict: 'malicious' } });
+    };
+    const out = { innerHTML: '', textContent: '' };
+    const btn = { getAttribute: () => 'http://evil.com/x', parentElement: { querySelector: () => out } };
+    try {
+      await toolkit._submitUrlscan(btn);
+    } finally {
+      globals.chrome.runtime.sendMessage = origSend;
+    }
+    assert.strictEqual(JSON.stringify(sent), JSON.stringify([{ action: 'urlscanSubmit', url: 'http://evil.com/x' }]));
+    assert.ok(out.innerHTML.includes('&lt;script&gt;') && !out.innerHTML.includes('<script>'), out.innerHTML);
+    assert.ok(out.innerHTML.includes('href="https://urlscan.io/result/abc/"'), 'result link');
+    globals.chrome.runtime.sendMessage = (msg, cb) => { globals.chrome.runtime.lastError = { message: 'Could not establish connection' }; cb(); globals.chrome.runtime.lastError = null; };
+    try {
+      await toolkit._submitUrlscan(btn);
+    } finally {
+      globals.chrome.runtime.sendMessage = origSend;
+      storage.remove(['socConsent']);
+    }
+    assert.ok(/Could not establish connection/.test(out.innerHTML), 'lastError surfaced: ' + out.innerHTML);
+  });
+
   console.log('\nTest Summary:');
   console.log('  Passed:', passed);
   console.log('  Failed:', failed);

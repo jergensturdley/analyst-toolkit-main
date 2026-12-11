@@ -3986,6 +3986,55 @@ class SOCToolkit {
     }
   }
 
+  // "Submit live urlscan scan" (contract with WS bg): sends
+  // { action: 'urlscanSubmit', url } and renders the reply, escaped.
+  async _submitUrlscan(btn) {
+    const url = (btn && btn.getAttribute && btn.getAttribute('data-url')) || '';
+    if (!url) return null;
+    const ok = await this._ensureConsent('enrichment');
+    if (!ok) return null;
+    const out = btn.parentElement && btn.parentElement.querySelector
+      ? btn.parentElement.querySelector('.urlscan-submit-result')
+      : null;
+    btn.disabled = true;
+    if (out) out.textContent = 'Submitting to urlscan.io…';
+    const res = await new Promise((resolve) => {
+      try {
+        chrome.runtime.sendMessage({ action: 'urlscanSubmit', url }, (reply) => {
+          const err = chrome.runtime.lastError;
+          resolve(err ? { status: 'error', errorMessage: err.message || String(err) } : reply);
+        });
+      } catch (e) {
+        resolve({ status: 'error', errorMessage: e && e.message ? e.message : String(e) });
+      }
+    });
+    btn.disabled = false;
+    if (out) out.innerHTML = this._renderUrlscanSubmitResult(res);
+    return res;
+  }
+
+  _renderUrlscanSubmitResult(res) {
+    const err = (msg) => `<div style="color:var(--danger-color);font-size:11px;">${this.escapeHtml(msg)}</div>`;
+    if (!res || typeof res !== 'object') return err('No response from the background worker.');
+    if (res.status === 'error') {
+      return err([res.errorMessage, res.errorCode && `code: ${res.errorCode}`].filter(Boolean).join(' | ') || 'urlscan submission failed');
+    }
+    const data = res.data && typeof res.data === 'object' ? res.data : res;
+    const lines = Object.entries(data)
+      .filter(([, v]) => v !== null && v !== undefined && v !== '' && typeof v !== 'function')
+      .slice(0, 8)
+      .map(([k, v]) => {
+        const display = typeof v === 'object' ? JSON.stringify(v) : String(v);
+        return `<span class="source-data-line"><b>${this.escapeHtml(k)}:</b> ${this.escapeHtml(display.slice(0, 120))}</span>`;
+      }).join('');
+    const candidates = [res.apiUrl, data.reportUrl, data.resultUrl, data.result];
+    const link = candidates.find((u) => typeof u === 'string' && u.startsWith('https://'));
+    const linkHtml = link
+      ? `<a class="source-link" href="${this.escapeHtml(link)}" target="_blank" rel="noopener noreferrer"><i class="fa-solid fa-arrow-up-right-from-square"></i> Scan result</a>`
+      : '';
+    return `<div class="source-data">${lines || '<span style="color:var(--text-secondary);">Submitted</span>'}</div>${linkHtml}`;
+  }
+
   // === end popup ===
 
   // === IOC Graph Visualization ===
@@ -4580,6 +4629,17 @@ class SOCToolkit {
         const safeProvider = String(s.provider || 'src').replace(/[^a-z0-9]/gi, '_');
         const rawId = `raw_${safeProvider}_${Date.now()}`;
         const rawJson = JSON.stringify(s.data || {}, null, 2).slice(0, 2000);
+        // urlscan live scans are opt-in (contract with WS bg): the background
+        // only searches existing scans and sets canSubmit when a live scan is
+        // possible. Submitting makes urlscan.io fetch the URL.
+        const submitUrl = String(result.ioc || (s.data && s.data.url) || '');
+        const urlscanSubmit = String(s.provider || '').toLowerCase() === 'urlscan' && s.canSubmit === true && submitUrl
+          ? `<div class="urlscan-submit">
+    <div class="settings-hint" style="color:var(--warning-color);">urlscan.io will visit this URL; the owner may notice.</div>
+    <button type="button" class="btn btn-small urlscan-submit-btn" data-url="${this.escapeHtml(submitUrl)}">Submit live urlscan scan</button>
+    <div class="urlscan-submit-result" role="status"></div>
+  </div>`
+          : '';
         return `
 <div class="enrichment-source-card">
   <div class="source-header">
@@ -4593,6 +4653,7 @@ class SOCToolkit {
     ${cachedBadge}
     <button class="enrichment-raw-toggle" data-raw-target="${this.escapeHtml(rawId)}">View JSON</button>
   </div>
+  ${urlscanSubmit}
   <pre class="enrichment-raw-json" id="${this.escapeHtml(rawId)}">${this.escapeHtml(rawJson)}</pre>
 </div>`;
       }).join('');
@@ -4608,6 +4669,13 @@ class SOCToolkit {
           if (!el) return;
           el.classList.toggle('open');
           btn.textContent = el.classList.contains('open') ? 'Hide JSON' : 'View JSON';
+        });
+      });
+
+      sourceCards.querySelectorAll('.urlscan-submit-btn').forEach((btn) => {
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          this._submitUrlscan(btn);
         });
       });
 
