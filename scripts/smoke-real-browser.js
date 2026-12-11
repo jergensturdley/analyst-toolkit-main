@@ -373,6 +373,44 @@ async function main() {
       check(`side panel ${tab} fits 360px (no horizontal overflow)`, ov <= 1, `overflow=${ov}px`);
       await panel.screenshot({ path: path.join(SHOTS, `panel360-${tab}.png`) });
     }
+
+    // Analyzed state: known-good rows present and the bulk bar visible
+    // (rows selected). The tab content is the scroll container, so measure it
+    // and every element's right edge as well as the document.
+    await panel.click('.tab-btn[data-tab="ioc"]');
+    await panel.fill('#iocInput', fs.readFileSync(path.join(ROOT, 'tools', 'store-assets', 'sample-alert-v0.7.txt'), 'utf8'));
+    await panel.click('#analyzeBtn');
+    await panel.waitForFunction(() => document.querySelectorAll('#iocResults .ioc-item[data-value]').length > 0, null, { timeout: 15000 }).catch(() => {});
+    await sleep(600);
+    await panel.evaluate(() => { const all = document.getElementById('selectAllIOCs'); if (all && !all.checked) all.click(); });
+    await sleep(200);
+    for (const w of [320, 360, 400, 480, 560]) {
+      await panel.setViewportSize({ width: w, height: 640 });
+      await sleep(250);
+      const m = await panel.evaluate(() => {
+        const de = document.documentElement;
+        const tab = document.getElementById('ioc-tab');
+        const footer = document.querySelector('.ioc-footer');
+        const bulk = document.querySelector('.ioc-bulk-actions');
+        let edge = 0;
+        for (const el of tab.querySelectorAll('*')) {
+          if (el.offsetParent === null) continue;
+          edge = Math.max(edge, Math.round(el.getBoundingClientRect().right - window.innerWidth));
+        }
+        return {
+          doc: de.scrollWidth - de.clientWidth,
+          tab: tab.scrollWidth - tab.clientWidth,
+          footer: footer ? footer.scrollWidth - footer.clientWidth : -1,
+          edge,
+          knownGood: document.querySelectorAll('.ioc-item.known-good').length,
+          selected: document.querySelectorAll('.ioc-select:checked').length,
+          bulk: !!bulk && bulk.offsetWidth > 0,
+        };
+      });
+      const ov = Math.max(m.doc, m.tab, m.footer, m.edge);
+      check(`side panel analyzed results fit ${w}px (known-good rows, bulk bar)`, ov <= 1 && m.knownGood > 0 && m.selected > 0 && m.bulk, JSON.stringify(m));
+      await panel.screenshot({ path: path.join(SHOTS, `panel${w}-results.png`) });
+    }
     await panel.close();
 
     await contentPhase(origin);

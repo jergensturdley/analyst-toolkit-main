@@ -3,10 +3,13 @@
  * UI polish regressions:
  *   - Cases card: after "Save as new" (and Open) the list marks the case the
  *     header names as (open), not the previously open one.
+ *   - Side panel / narrow widths: the CSS that keeps known-good rows and the
+ *     bulk actions bar from overflowing horizontally is present.
  * Run with: node tests/verify_uipolish_feat.js
  */
 
 const assert = require('assert');
+const fs = require('fs');
 const path = require('path');
 const { loadPopupToolkit } = require('./popup_harness.js');
 
@@ -36,6 +39,13 @@ function openRows(doc) {
     if (m[0].includes('<b>(open)</b>')) ids.push(m[1]);
   }
   return ids;
+}
+
+// Pull one CSS rule body for an exact selector out of popup.html.
+function ruleBody(css, selector) {
+  const esc = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const m = new RegExp(`(?:^|[}\\s])${esc}\\s*\\{([^}]*)\\}`, 'm').exec(css);
+  return m ? m[1] : null;
 }
 
 async function main() {
@@ -101,6 +111,43 @@ async function main() {
     tk.clearIOCs();
     assert.strictEqual(tk._activeCaseId, null);
     assert.deepStrictEqual(openRows(doc), [], 'clear unmarks every case');
+  });
+
+  console.log('--- Side panel: narrow-width overflow CSS ---');
+  const html = fs.readFileSync(path.join(ROOT, 'popup.html'), 'utf8');
+  const css = Array.from(html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)).map((m) => m[1]).join('\n');
+
+  await test('bulk actions bar and footer wrap instead of overflowing', () => {
+    const footer = ruleBody(css, '.ioc-footer');
+    assert.ok(footer && /display:\s*flex/.test(footer), 'footer is flex');
+    const wrapFooter = /\.ioc-footer\s*\{[^}]*flex-wrap:\s*wrap/.test(css);
+    assert.ok(wrapFooter, '.ioc-footer flex-wrap: wrap');
+    assert.ok(/\.ioc-footer \.ioc-bulk-actions\s*\{[^}]*flex-wrap:\s*wrap[^}]*min-width:\s*0/.test(css), '.ioc-bulk-actions flex-wrap: wrap + min-width: 0');
+  });
+
+  await test('IOC rows: content column shrinks and the value/badge line wraps', () => {
+    assert.ok(/\.ioc-item > div\s*\{[^}]*min-width:\s*0/.test(css), '.ioc-item > div min-width: 0');
+    assert.ok(/\.ioc-item > div > div:first-child\s*\{[^}]*flex-wrap:\s*wrap/.test(css), 'row header line wraps');
+    assert.ok(/body\.panel \.ioc-item \.ioc-value\s*\{[^}]*flex-basis:\s*100%/.test(css), 'side panel: value on its own line');
+    assert.ok(/@media \(max-width: 600px\)\s*\{\s*\.ioc-item \.ioc-value\s*\{[^}]*flex-basis:\s*100%/.test(css), 'narrow windows: value on its own line');
+  });
+
+  await test('known-good reason ellipsizes within the panel width', () => {
+    const block = /<!-- allowlist -->\s*<style>([\s\S]*?)<\/style>/.exec(html);
+    assert.ok(block, 'allowlist style block present');
+    const reason = ruleBody(block[1], '.known-good-reason');
+    assert.ok(reason, '.known-good-reason rule');
+    for (const decl of [/text-overflow:\s*ellipsis/, /white-space:\s*nowrap/, /overflow:\s*hidden/, /min-width:\s*0/, /flex:\s*0 1 auto/]) {
+      assert.ok(decl.test(reason), `.known-good-reason ${decl}`);
+    }
+    assert.ok(/body\.panel \.known-good-reason\s*\{\s*max-width:\s*100%/.test(block[1]), 'side panel: reason capped at row width');
+  });
+
+  await test('row markup still matches the selectors the CSS targets', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'popup.js'), 'utf8');
+    // .ioc-item > div > div:first-child is the value/badges/actions line.
+    assert.ok(/<div class="ioc-item\$\{knownGood \? ' known-good' : ''\}"[^>]*>\s*<input type="checkbox" class="ioc-select"[^>]*\/>\s*<div style="flex: 1;">\s*<div style="display: flex;[^"]*">\s*<div class="ioc-value"/.test(src), 'row structure unchanged');
+    assert.ok(/<div class="ioc-footer">[\s\S]*?<div class="ioc-bulk-actions">[\s\S]*?id="openVTSelectedBtn"/.test(html), 'footer structure unchanged');
   });
 
   console.log(`\nUI polish: ${passed} passed, ${failed} failed`);
