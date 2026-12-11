@@ -5748,7 +5748,11 @@ class SOCToolkit {
     const out = document.getElementById('urlUnfurlResults');
     if (!inputEl || !out) return;
     // Refang first so defanged indicators still extract, matching the IOC input.
-    const urls = this.fangText(inputEl.value).match(this.patterns.url) || [];
+    // patterns.url is only a candidate; extractIOCs trims trailing
+    // punctuation, quotes and userinfo the same way the IOC tab does.
+    const urls = this.extractIOCs(this.fangText(inputEl.value))
+      .filter((ioc) => ioc.category === 'url')
+      .map((ioc) => ioc.value);
     const row = (label, value) => `<div class="settings-shortcut-row"><span>${this.escapeHtml(label)}</span><span>${this.escapeHtml(value)}</span></div>`;
     out.innerHTML = row('URLs found', String(urls.length)) +
       urls.map(u => row('', u)).join('');
