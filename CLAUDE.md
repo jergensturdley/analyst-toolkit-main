@@ -49,7 +49,7 @@ No linter, formatter, or bundler is configured. All three suites load the real `
 | `background.js` | MV3 service worker. Owns cross-origin fetch (popup can't fetch directly), `RateLimiter` (background.js:51), cache I/O, the central `chrome.runtime.onMessage` router (background.js:2199), context menus, notifications |
 | `triage_prompt.js` | Ask AI prompt builder (UMD: loaded by popup.html before popup.js, `require`d by tests). Defangs IOCs by default and fences pasted context with a random per-prompt id |
 | `regex_worker.js` | Web Worker for the Tools tab regex tester; the popup terminates it after 500 ms so catastrophic patterns cannot freeze the UI |
-| `content.js` | Injected **on demand** via `chrome.scripting.executeScript` (`ensureContentScript` in background.js) — there is no `content_scripts` block in the manifest, so it is not auto-injected into every page. Handles `copyToClipboard`, `toggleSnippets`, `highlightIOCs`, page-snippet UI. Listens via its own `chrome.runtime.onMessage` |
+| `content.js` | Injected **on demand** via `chrome.scripting.executeScript` (`ensureContentScript` in background.js) — there is no `content_scripts` block in the manifest, so it is not auto-injected into every page. Handles `copyToClipboard` (replies only after the clipboard write settles), `toggleSnippets`, page-snippet UI (closed shadow root, trusted events only). Listens via its own `chrome.runtime.onMessage` |
 | `tlds.js` | TLD allow-list used for domain extraction |
 | `vis-network.js` | Vendored graph viz library (the popup's IOC graph) |
 | `css/`, `icons/`, `webfonts/` | Static assets for the popup UI |

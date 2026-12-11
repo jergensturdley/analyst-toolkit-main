@@ -876,6 +876,16 @@ async function main() {
     assert.ok(!/popup\.js:\d+/.test(head), 'popup.js header must not point at a line number');
   });
 
+  await test('BG-5 seam: stored abuse.ch Auth-Key is loaded back into the settings field', async () => {
+    const t = await loadPopupToolkit(ROOT, { seed: { abusechApiKey: 'abc-key-123' } });
+    const tk = t.toolkit || t.popup || t;
+    await new Promise((r) => setTimeout(r, 50));
+    const doc = t.document || (tk && tk.__document);
+    const el = doc ? doc.getElementById('abusechApiKey') : null;
+    assert.ok(el, 'harness must expose document');
+    assert.strictEqual(el.value, 'abc-key-123');
+  });
+
   console.log('\nTest Summary:');
   console.log('  Passed:', passed);
   console.log('  Failed:', failed);

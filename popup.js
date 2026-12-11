@@ -2257,7 +2257,7 @@ class SOCToolkit {
   async loadSettings() {
     await new Promise((resolve) => {
       try {
-        chrome.storage.local.get(['socSettings', 'savedIOCInput', 'lastAnalysisResults', 'cyberchefUrl', 'virustotalApiKey', 'ipinfoApiKey', 'abuseipdbApiKey', 'urlscanApiKey', 'scamalyticsUsername', 'scamalyticsApiKey', 'scamalyticsNode'], (res) => {
+        chrome.storage.local.get(['socSettings', 'savedIOCInput', 'lastAnalysisResults', 'cyberchefUrl', 'virustotalApiKey', 'ipinfoApiKey', 'abuseipdbApiKey', 'urlscanApiKey', 'abusechApiKey', 'scamalyticsUsername', 'scamalyticsApiKey', 'scamalyticsNode'], (res) => {
           const defaults = { autoAnalyze: true, enableGraph: true, theme: 'arc', autoEnrich: false, graphCollapsed: false, linksExpanded: false };
           const s = res.socSettings || defaults;
           // A throw inside this callback would leave the promise pending
@@ -2322,6 +2322,8 @@ class SOCToolkit {
           if (abuseInput && res.abuseipdbApiKey) abuseInput.value = res.abuseipdbApiKey;
           const urlscanInput = document.getElementById('urlscanApiKey');
           if (urlscanInput && res.urlscanApiKey) urlscanInput.value = res.urlscanApiKey;
+          const abusechInput = document.getElementById('abusechApiKey');
+          if (abusechInput && res.abusechApiKey) abusechInput.value = res.abusechApiKey;
           const scamUsernameInput = document.getElementById('scamalyticsUsername');
           if (scamUsernameInput && res.scamalyticsUsername) scamUsernameInput.value = res.scamalyticsUsername;
           const scamKeyInput = document.getElementById('scamalyticsApiKey');
