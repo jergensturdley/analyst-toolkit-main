@@ -125,6 +125,40 @@ async function main() {
     });
   }
 
+  // Real Firefox 160: the Tools cards are <details open>, which fire `toggle`
+  // during parse, before loadSettings() has read storage. That early toggle
+  // used to call saveSettings() with constructor defaults, so auto-enrich
+  // (and every other setting) reset to off on the next popup open.
+  await test('popup: a tool-card toggle before settings load does not reset auto-enrich', async () => {
+    const seed = { socSettings: { autoEnrich: true, autoAnalyze: false, theme: 'dark' } };
+    const { toolkit, storage } = await loadPopupToolkit(ROOT, {
+      seed,
+      beforeRun: (sandbox) => {
+        const local = sandbox.chrome.storage.local;
+        const get = local.get;
+        // Slow down only loadSettings' read so the toggle lands first.
+        local.get = function (keys, cb) {
+          if (Array.isArray(keys) && keys.includes('savedIOCInput')) {
+            setTimeout(() => get.call(local, keys, cb), 30);
+            return;
+          }
+          return get.call(local, keys, cb);
+        };
+        setTimeout(() => {
+          const card = sandbox.document.getElementById('toolCard_transform');
+          card.open = true;
+          if (card._listeners.toggle) card._listeners.toggle({ target: card });
+        }, 0);
+      },
+    });
+    await tick(60);
+    const saved = await new Promise((r) => storage.get(['socSettings'], (x) => r(x.socSettings)));
+    assert.strictEqual(toolkit.autoEnrich, true);
+    assert.strictEqual(saved.autoEnrich, true, 'stored autoEnrich was overwritten: ' + JSON.stringify(saved));
+    assert.strictEqual(saved.autoAnalyze, false);
+    assert.strictEqual(saved.theme, 'dark');
+  });
+
   await test('Firefox build declares websiteContent as optional data collection', () => {
     const out = fs.mkdtempSync(path.join(os.tmpdir(), 'atk-ff-'));
     // Run only the manifest rewrite step of the build on a copy.

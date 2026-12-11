@@ -2464,6 +2464,7 @@ class SOCToolkit {
           } catch (err) {
             console.error('Failed to apply settings:', err);
           }
+          this._settingsLoaded = true;
           resolve();
         });
       } catch (e) {
@@ -2476,6 +2477,7 @@ class SOCToolkit {
         this.toolCards = this._normalizeToolCards();
         this.applyTheme(this.currentTheme);
         this.applyToolCardState();
+        this._settingsLoaded = true;
         resolve();
       }
     });
@@ -2541,6 +2543,11 @@ class SOCToolkit {
   }
 
   saveSettings() {
+    // Never write before loadSettings() has applied storage: early events
+    // (the Tools <details open> cards fire `toggle` during parse) would
+    // otherwise persist constructor defaults over the user's settings,
+    // e.g. switching auto-enrich off on every popup open.
+    if (!this._settingsLoaded) return;
     try {
       // Read-modify-write: socSettings is shared with content.js
       // (snippetSystemEnabled) and other popup paths (bulkLinkPreference).
