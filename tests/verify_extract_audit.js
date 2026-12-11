@@ -283,6 +283,65 @@ async function main() {
     eq(values(iocs, 'URL'), ['http://evil.com/A', 'http://evil.com/a'], show(iocs));
   });
 
+  console.log('\n--- New types: host artifacts ---');
+
+  await test('Windows paths: drive, UNC, %ENV%, spaced and quoted forms', () => {
+    const iocs = extract('C:\\Users\\bob\\AppData\\Roaming\\svch0st.exe \\\\10.0.0.5\\C$\\Windows\\Temp\\p.exe %TEMP%\\p.exe C:\\Program Files (x86)\\App\\y.dll "C:\\Users\\bob\\My Docs\\x.lnk" \\\\evil.com@SSL\\DavWWWRoot\\a.dll');
+    for (const v of ['C:\\Users\\bob\\AppData\\Roaming\\svch0st.exe', '\\\\10.0.0.5\\C$\\Windows\\Temp\\p.exe', '%TEMP%\\p.exe',
+      'C:\\Program Files (x86)\\App\\y.dll', 'C:\\Users\\bob\\My Docs\\x.lnk', '\\\\evil.com@SSL\\DavWWWRoot\\a.dll']) {
+      assert.ok(has(iocs, 'Windows Path', v), `${v} missing: ` + show(iocs));
+    }
+    assert.ok(iocs.filter(i => i.type === 'Windows Path').every(i => i.category === 'file'));
+    // Filenames inside a path are not repeated as Filename rows.
+    assert.ok(!iocs.some(i => i.type === 'Filename'), show(iocs));
+  });
+
+  await test('Quoted command line is not swallowed as one path', () => {
+    const iocs = extract('CommandLine="C:\\Windows\\system32\\cmd.exe /c whoami"');
+    assert.ok(has(iocs, 'Windows Path', 'C:\\Windows\\system32\\cmd.exe'), show(iocs));
+  });
+
+  await test('Unix paths from known roots, two or more segments', () => {
+    const iocs = extract('dropped /tmp/.x/kworker and /dev/shm/m and /etc/passwd, see /var/log/auth.log. /tmp/ and https://x.com/tmp/a');
+    eq(values(iocs, 'Unix Path'), ['/tmp/.x/kworker', '/dev/shm/m', '/etc/passwd', '/var/log/auth.log'], show(iocs));
+  });
+
+  await test('Filenames with risky extensions', () => {
+    const iocs = extract('rundll32.exe kernel32.dll invoice.pdf.exe update.js payload.ps1 run.bat report.docm a.lnk notes.txt Calculator.app');
+    for (const v of ['rundll32.exe', 'kernel32.dll', 'invoice.pdf.exe', 'update.js', 'payload.ps1', 'run.bat', 'report.docm', 'a.lnk']) {
+      assert.ok(has(iocs, 'Filename', v), `${v} missing: ` + show(iocs));
+    }
+    assert.ok(!has(iocs, 'Filename', 'notes.txt') && !has(iocs, 'Filename', 'Calculator.app'), show(iocs));
+  });
+
+  await test('Registry keys, including spaced segments and PowerShell drive form', () => {
+    const iocs = extract('HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\upd and "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon" and HKCU:\\Software\\x and HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\evil.');
+    for (const v of ['HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\upd', 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon',
+      'HKCU:\\Software\\x', 'HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\evil']) {
+      assert.ok(iocs.some(i => i.type === 'Registry Key' && i.value === v && i.category === 'registry'), `${v} missing: ` + show(iocs));
+    }
+  });
+
+  await test('Named pipes, Windows SIDs and GUIDs', () => {
+    const iocs = extract('\\\\.\\pipe\\msagent_12 S-1-5-21-3623811015-3361044348-30300820-1013 {3F2504E0-4F89-11D3-9A0C-0305E82C3301} 550e8400-e29b-41d4-a716-446655440000');
+    assert.ok(has(iocs, 'Named Pipe', '\\\\.\\pipe\\msagent_12'), show(iocs));
+    assert.ok(has(iocs, 'SID', 'S-1-5-21-3623811015-3361044348-30300820-1013'), show(iocs));
+    assert.ok(has(iocs, 'GUID', '{3F2504E0-4F89-11D3-9A0C-0305E82C3301}'), show(iocs));
+    assert.ok(has(iocs, 'GUID', '550E8400-E29B-41D4-A716-446655440000'), show(iocs));
+  });
+
+  await test('Windows 4688 alert yields Username / FilePath / Hostname / SID', () => {
+    const iocs = extract('EventID=4688 SubjectUserName=svc_backup TargetUserName=Administrator Domain=CORP SID S-1-5-21-1-2-3-1013 ParentImage=C:\\Windows\\System32\\cmd.exe Image=C:\\Program Files\\Foo\\bar.exe CommandLine="powershell -enc SQBFAFgA" Hostname=WS-FIN-022.corp.local {"Computer": "web01", "User": "alice"}');
+    assert.ok(iocs.length > 0, 'zero IOCs');
+    for (const [type, v] of [['Username', 'svc_backup'], ['Username', 'Administrator'], ['Username', 'alice'],
+      ['FilePath', 'C:\\Windows\\System32\\cmd.exe'], ['FilePath', 'C:\\Program Files\\Foo\\bar.exe'],
+      ['Hostname', 'WS-FIN-022.corp.local'], ['Hostname', 'web01'], ['SID', 'S-1-5-21-1-2-3-1013']]) {
+      assert.ok(has(iocs, type, v), `${type}=${v} missing: ` + show(iocs));
+    }
+    // A public FQDN in Hostname= stays a (enrichable) Domain row.
+    assert.ok(has(extract('Hostname=www.evil.com'), 'Domain', 'www.evil.com'));
+  });
+
   console.log('\n========================================');
   console.log('Test Summary:');
   console.log(`  Passed: ${passed}`);

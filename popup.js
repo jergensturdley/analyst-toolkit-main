@@ -215,6 +215,13 @@ class SOCToolkit {
     // u flag (REGEX_PRESETS recompiles some of them with plain 'gi').
     const IDN = '\\u00c0-\\u00d6\\u00d8-\\u00f6\\u00f8-\\u024f\\u0300-\\u036f\\u0370-\\u03ff\\u0400-\\u04ff\\u0530-\\u058f\\u0590-\\u05ff\\u0600-\\u06ff\\u0900-\\u0dff\\u0e00-\\u0eff\\u10a0-\\u10ff\\u1100-\\u11ff\\u3040-\\u30ff\\u3400-\\u4dbf\\u4e00-\\u9fff\\uac00-\\ud7af';
     const LBL = 'a-z0-9' + IDN;
+    // Windows path / registry segments that legitimately contain spaces;
+    // any other segment ends at whitespace (quote the path to keep spaces).
+    const SPACED = 'Program Files \\(x86\\)|Program Files|Common Files|Windows NT|Windows Defender|Windows Mail|Windows Media Player|Windows PowerShell|Internet Explorer|Microsoft Office|Application Data|Local Settings|Documents and Settings|Start Menu|All Users|Default User|Image File Execution Options|Windows Error Reporting|Terminal Server Client|Group Policy|Application Support';
+    const WSEG = String.raw`(?:(?:${SPACED})(?![^\\/:*?"<>|\s])|[^\\/:*?"<>|\s]+)`;
+    const RSEG = String.raw`(?:(?:${SPACED})(?![^\\\s"'<>|])|[^\\\s"'<>|]+)`;
+    const RISKY_EXT = 'exe|dll|psm1|ps1|bat|cmd|vbs|vbe|jse|js|hta|lnk|scr|msi|iso|img|vhdx|vhd|docm|xlsm|pptm|one|jar|sh|elf|apk|dmg|pkg|app';
+    const UNIX_ROOTS = 'tmp|var|etc|home|usr|opt|dev/shm|Library|Users|root|bin|sbin|lib|lib32|lib64|proc|private|Applications|System|srv|mnt|run|boot|Volumes|snap|media';
     this.patterns = {
       // Candidate only: _cutUrl/_parseUrl trim trailing punctuation,
       // unbalanced closers and quote-delimited ends (EX-1, EX-5, EX-7).
@@ -249,6 +256,15 @@ class SOCToolkit {
       sha256: /\b[a-f0-9]{64}\b/gi,
       sha512: /\b[a-f0-9]{128}\b/gi,
       ja3: /\b(ja3s?)(?:[\s_-]*(?:hash|fingerprint|digest|md5))?["']?[ \t]*[:=]?[ \t]*["']?([0-9a-f]{32})\b/gi,
+      sid: /\bS-1-5-21-\d{1,10}-\d{1,10}-\d{1,10}(?:-\d{1,10})?\b/g,
+      guid: /(?:\{[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b)/gi,
+      kvField: /\b(SubjectUserName|TargetUserName|UserName|User|AccountName|ComputerName|Computer|HostName|DeviceName|WorkstationName|ParentImage|Image|NewProcessName|ParentProcessName|TargetFilename)["']?[ \t]*(?:=|:(?=[ \t]*["']))[ \t]*(?:"([^"\r\n]{1,260})"|'([^'\r\n]{1,260})'|([^\s,;"'<>|]{1,260}))/gi,
+      registry: new RegExp(String.raw`\b(?:HKLM|HKCU|HKCR|HKCC|HKU|HKEY_(?:LOCAL_MACHINE|CURRENT_USER|CLASSES_ROOT|USERS|CURRENT_CONFIG|PERFORMANCE_DATA)):?(?:\\${RSEG})+\\?`, 'gi'),
+      namedPipe: /\\\\\.\\pipe\\[^\s"'<>|\\]+/gi,
+      winPath: new RegExp(String.raw`(?:\b[A-Za-z]:\\|\\\\[\w$-][\w.$@-]*\\|%[A-Za-z_][\w()]*%\\)(?:${WSEG}\\)*(?:${WSEG})?`, 'g'),
+      quotedPath: /(["'])((?:[A-Za-z]:\\|\\\\[\w$.-]|%[A-Za-z_][\w()]*%\\|(?:HKLM|HKCU|HKCR|HKCC|HKU|HKEY_[A-Z_]+):?\\|\/(?:Users|Library|home|opt|tmp|var|Applications|Volumes|private|usr|etc)\/)[^"'\r\n<>|]{1,259}?)\1/g,
+      unixPath: new RegExp(String.raw`(?<![\w.~/\\:-])/(?:${UNIX_ROOTS})/[^\s"'<>|;&:\x60*?]+`, 'g'),
+      filename: new RegExp(String.raw`(?<![\w.\\/%$@:-])\w[\w-]*(?:\.[\w-]+)*\.(?:${RISKY_EXT})(?![\w-]|\.[\w-])`, 'gi'),
     };
 
     // Regex tester presets reuse the extraction patterns above (plus a JWT
@@ -3228,6 +3244,7 @@ class SOCToolkit {
     const up = v => v.toUpperCase();
     const low = v => v.toLowerCase();
     this._iocTable = [
+      { type: 'Hostname', category: 'host', re: P.kvField, validate: (m, ctx) => this._validateKvField(m, ctx) },
       { type: 'JA3', category: 'fingerprint', re: P.ja3, validate: m => ({ type: m[1].toLowerCase() === 'ja3s' ? 'JA3S' : 'JA3', value: m[2].toLowerCase() }) },
       { type: 'IPv4', category: 'ip', re: P.ipv4, validate: (m, ctx) => this._validateIPv4Match(m, ctx) },
       { type: 'IPv6', category: 'ip', re: P.ipv6, validate: (m, ctx) => this._validateIPv6Match(m, ctx) },
@@ -3245,6 +3262,14 @@ class SOCToolkit {
       { type: 'Ethereum', category: 'crypto', re: P.eth, norm: low },
       { type: 'MAC', category: 'mac', re: P.mac, norm: up },
       { type: 'Extension ID', category: 'extension', re: P.extensionId },
+      { type: 'SID', category: 'identity', re: P.sid },
+      { type: 'GUID', category: 'guid', re: P.guid, norm: up },
+      { type: 'Windows Path', category: 'file', re: P.quotedPath, skip: ['url'], mark: 'quoted', validate: m => this._validateQuotedPath(m[2]) },
+      { type: 'Registry Key', category: 'registry', re: P.registry, skip: ['quoted'], validate: m => ({ value: this._trimTrailing(m[0]) }) },
+      { type: 'Named Pipe', category: 'file', re: P.namedPipe, skip: ['quoted'], validate: m => ({ value: this._trimTrailing(m[0]) }) },
+      { type: 'Windows Path', category: 'file', re: P.winPath, skip: ['quoted', 'url'], validate: (m, ctx) => this._validatePathMatch(m, ctx) },
+      { type: 'Unix Path', category: 'file', re: P.unixPath, skip: ['quoted', 'url'], validate: (m, ctx) => this._validatePathMatch(m, ctx) },
+      { type: 'Filename', category: 'file', re: P.filename, skip: ['quoted', 'url'], validate: m => this._validateFilename(m[0]) },
       { type: 'SHA512', category: 'hash', re: P.sha512, norm: low },
       { type: 'SHA256', category: 'hash', re: P.sha256, norm: low },
       { type: 'SHA1', category: 'hash', re: P.sha1, norm: low },
@@ -3433,6 +3458,63 @@ class SOCToolkit {
     return { value: v.toLowerCase() };
   }
 
+  // Hostname= / User= / Image= style alert fields -> Hostname / Username / FilePath.
+  _validateKvField(m, ctx) {
+    if (this._inSpans(ctx.spans.url, m.index)) return null;
+    const key = m[1].toLowerCase();
+    let v = (m[2] || m[3] || m[4] || '').trim();
+    if (!v || /^(?:-|n\/a|null|none|unknown)$/i.test(v)) return null;
+    if (['hostname', 'computer', 'computername', 'devicename', 'workstationname'].includes(key)) {
+      v = this._trimTrailing(v);
+      if (!/^[\w.-]{1,255}$/.test(v)) return null;
+      // A public FQDN belongs to the Domain extractor (enrichable).
+      if (this.isValidDomain(v.toLowerCase())) return null;
+      return { type: 'Hostname', category: 'host', value: v };
+    }
+    if (['subjectusername', 'targetusername', 'username', 'user', 'accountname'].includes(key)) {
+      v = this._trimTrailing(v);
+      if (!v || v.length > 104 || /[=<>]/.test(v)) return null;
+      return { type: 'Username', category: 'identity', value: v };
+    }
+    // Image / ParentImage / ...: unquoted values may still hold a known
+    // spaced segment (C:\Program Files\...), so re-match with the path regex.
+    if (m[4]) {
+      const sticky = this._winPathSticky || (this._winPathSticky = new RegExp(this.patterns.winPath.source, 'y'));
+      sticky.lastIndex = m.index + m[0].length - m[4].length;
+      const pm = sticky.exec(ctx.text);
+      if (pm && pm[0].length > v.length) v = pm[0];
+    }
+    v = this._trimTrailing(v);
+    if (!/^(?:[A-Za-z]:\\|\\\\|%[A-Za-z_][\w()]*%\\|\/)/.test(v)) return null;
+    return { type: 'FilePath', category: 'file', value: v };
+  }
+
+  _validateQuotedPath(v) {
+    // Only quoted paths that need the quotes (contain spaces) and are not a
+    // whole command line ("C:\x.exe /c whoami").
+    if (!/\s/.test(v) || /\s[-/]\S/.test(v)) return null;
+    const value = v.trim();
+    if (/^(?:HKLM|HKCU|HKCR|HKCC|HKU|HKEY_)/i.test(value)) return { type: 'Registry Key', category: 'registry', value };
+    if (/^\\\\\.\\pipe\\/i.test(value)) return { type: 'Named Pipe', category: 'file', value };
+    if (value.startsWith('/')) return { type: 'Unix Path', category: 'file', value };
+    return { value };
+  }
+
+  _validatePathMatch(m, ctx) {
+    let v = m[0];
+    // Cut at a closing quote when the path was opened by one.
+    const prev = m.index > 0 ? ctx.text[m.index - 1] : '';
+    if ((prev === '"' || prev === "'") && v.includes(prev)) v = v.slice(0, v.indexOf(prev));
+    v = this._trimTrailing(v);
+    if (v.startsWith('/')) {
+      // Root plus at least one more segment (/tmp/x, not /tmp/).
+      if (!/^\/(?:dev\/shm|[^/]+)\/[^/]/.test(v)) return null;
+    } else if (/^[A-Za-z]:\\$|^%[^%]+%\\$/.test(v)) {
+      return null;
+    }
+    return { value: v };
+  }
+
   // EX-9: filename-like stems (readme, config, setup, lib*) on extensions
   // that double as TLDs (.md .sh .so .py ...).
   _looksLikeFilenameStem(stem) {
@@ -3444,6 +3526,17 @@ class SOCToolkit {
     if (labels.length !== 2) return false;
     const fileExtTlds = this._fileExtTlds || (this._fileExtTlds = new Set(['md', 'sh', 'so', 'py', 'rs', 'pl', 'ps', 'pm', 'app', 'one', 'mov', 'cc', 'zip']));
     return fileExtTlds.has(labels[1]) && this._looksLikeFilenameStem(labels[0]);
+  }
+
+  _validateFilename(v) {
+    const lower = v.toLowerCase();
+    const labels = lower.split('.');
+    const ext = labels[labels.length - 1];
+    // Product names, not files.
+    if (ext === 'js' && /^(?:node|next|nuxt|vue|react|angular|express|three|d3|chart|ember|backbone|socket\.io|moment|p5|anime|alpine|solid|deno|nest|meteor|knockout|handlebars|underscore|require|ext|preact|svelte)\.js$/.test(lower)) return null;
+    // .sh / .app / .one are also TLDs: only a filename-looking stem counts.
+    if (['sh', 'app', 'one'].includes(ext) && !(labels.length === 2 && (this._looksLikeFilenameStem(labels[0]) || labels[0].includes('_')))) return null;
+    return { value: v };
   }
   // === end extract ===
 
