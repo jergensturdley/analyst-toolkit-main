@@ -1821,6 +1821,10 @@ class SOCToolkit {
   // Quick copy methods for specific IOC types
   copyIOCsByType(type) {
     const items = Array.from(document.querySelectorAll('.ioc-item')).filter(item => {
+      // Rows carry their category in data-type; matching on it covers every
+      // type label in the category (Litecoin, Monero, MITRE Tactic, ...).
+      const category = item.dataset && item.dataset.type;
+      if (category) return category === type.toLowerCase();
       const typeEl = item.querySelector('.ioc-type');
       if (!typeEl) return false;
       const itemType = typeEl.textContent.toLowerCase();

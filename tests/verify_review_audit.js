@@ -71,6 +71,39 @@ function test(name, fn) {
     assert.ok(got.includes(String.raw`C:\Program Files\Vendor\app.exe`), got.join(' | '));
   });
 
+  // ---------------------------------------------------------------- popup x extract
+  console.log('\n--- copy-by-type vs new extract types ---');
+
+  await test('Copy all Crypto / MITRE / IPs follow the row category, not a type-label list', async () => {
+    const row = (value, type, category) => ({
+      dataset: { type: category, value },
+      querySelector: (sel) => (sel === '.ioc-type' ? { textContent: type } : sel === '.ioc-value' ? { textContent: ` ${value} ` } : null),
+    });
+    harness.document.__setQuerySelectorAll('.ioc-item', [
+      row('bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq', 'Bitcoin', 'crypto'),
+      row('LdP8Qox1VAhCzLJNqrr74YovaWYyNBUWvL', 'Litecoin', 'crypto'),
+      row('TNPeeaaFB7K9cmo4uQpcU32zGK8G1NYqeL', 'Tron', 'crypto'),
+      row('T1059', 'MITRE', 'mitre'),
+      row('TA0001', 'MITRE Tactic', 'mitre'),
+      row('8.8.8.8', 'IPv4', 'ip'),
+      row('1.2.3.4:4444', 'IP:Port', 'network'),
+    ]);
+    const copied = [];
+    const orig = toolkit.copyToClipboard;
+    toolkit.copyToClipboard = (text) => { copied.push(text); };
+    try {
+      toolkit.copyIOCsByType('crypto');
+      toolkit.copyIOCsByType('mitre');
+      toolkit.copyIOCsByType('ip');
+    } finally {
+      toolkit.copyToClipboard = orig;
+      harness.document.__setQuerySelectorAll('.ioc-item', []);
+    }
+    assert.strictEqual(copied[0], 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq\nLdP8Qox1VAhCzLJNqrr74YovaWYyNBUWvL\nTNPeeaaFB7K9cmo4uQpcU32zGK8G1NYqeL');
+    assert.strictEqual(copied[1], 'T1059\nTA0001');
+    assert.strictEqual(copied[2], '8.8.8.8');
+  });
+
   // __MORE_TESTS__
 
   console.log('\nTest Summary:');
