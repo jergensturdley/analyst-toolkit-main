@@ -640,6 +640,127 @@ async function main() {
     assert.ok(/https:\/\//.test(notes.join(' ')), notes.join(' | '));
   });
 
+  // ---------------------------------------------------------------- UI-11 / UI-12 / UI-14
+  console.log('\n--- UI-11 / UI-12 / UI-14 / exports ---');
+  const exportRow = (value, type, category) => ({
+    dataset: { type: category },
+    getAttribute: (k) => (k === 'data-type' ? category : null),
+    querySelector(sel) {
+      if (sel === '.ioc-value') return { textContent: value };
+      if (sel === '.ioc-type') return { textContent: type };
+      return null;
+    },
+  });
+  const captureExport = async (fn) => {
+    const OrigBlob = globals.Blob;
+    let content = null;
+    globals.Blob = class { constructor(parts) { content = parts.join(''); } };
+    try { await withNotes(toolkit, fn); } finally { globals.Blob = OrigBlob; }
+    return content;
+  };
+
+  await test('UI-11 Obsidian export carries the row category', async () => {
+    const rows = [exportRow('1.2.3.4', 'IPv4', 'ip'), exportRow('evil.com', 'Domain', 'domain')];
+    const md = await captureExport(() => toolkit.exportIOCs('obsidian', rows));
+    assert.ok(md.includes('**Category**: ip') && md.includes('**Category**: domain'), md);
+    assert.ok(!md.includes('**Category**: unknown'), 'category must not be unknown');
+  });
+
+  await test('UI-12 rate-limit rows escape provider names and values', () => {
+    const origSend = globals.chrome.runtime.sendMessage;
+    globals.chrome.runtime.sendMessage = (msg, cb) => cb({ status: {
+      '<img src=x onerror=alert(1)>': { used: '<b>1</b>', limit: 4, resetInMs: 0 },
+    } });
+    const details = document.getElementById('rateLimitDetails');
+    try {
+      details._listeners.toggle({ target: { open: true } });
+    } finally {
+      globals.chrome.runtime.sendMessage = origSend;
+    }
+    const html = document.getElementById('rateLimitStatusContainer').innerHTML;
+    assert.ok(!html.includes('<img') && html.includes('&lt;img'), html);
+    assert.ok(!html.includes('<b>'), 'numeric fields coerced: ' + html);
+  });
+
+  await test('UI-14 _batchEnrich clears the progress toast when sendMessage throws', async () => {
+    storage.set({ socConsent: { enrichment: true } });
+    const created = [];
+    const origCreate = document.createElement;
+    document.createElement = (tag) => { const el = origCreate(tag); el.remove = () => { el.removed = true; }; created.push(el); return el; };
+    const origSend = globals.chrome.runtime.sendMessage;
+    globals.chrome.runtime.sendMessage = () => { throw new Error('Extension context invalidated.'); };
+    let notes;
+    try {
+      notes = await withNotes(toolkit, () => toolkit._batchEnrich('ip', ['8.8.8.8', '1.1.1.1']));
+    } finally {
+      globals.chrome.runtime.sendMessage = origSend;
+      document.createElement = origCreate;
+      storage.remove(['socConsent']);
+    }
+    const toast = created.find((el) => /persistent/.test(el.className || ''));
+    assert.ok(toast, 'progress toast created');
+    assert.strictEqual(toast.removed, true, 'progress toast must be removed');
+    assert.ok(/Enriched 0\/2/.test(notes.join(' ')), notes.join(' | '));
+  });
+
+  await test('UI-14 _batchEnrich still finishes when a callback reports lastError', async () => {
+    storage.set({ socConsent: { enrichment: true } });
+    const origSend = globals.chrome.runtime.sendMessage;
+    globals.chrome.runtime.sendMessage = (msg, cb) => {
+      globals.chrome.runtime.lastError = { message: 'Receiving end does not exist.' };
+      cb(undefined);
+      globals.chrome.runtime.lastError = null;
+    };
+    let notes;
+    try {
+      notes = await withNotes(toolkit, () => toolkit._batchEnrich('domain', ['evil.com']));
+    } finally {
+      globals.chrome.runtime.sendMessage = origSend;
+      storage.remove(['socConsent']);
+    }
+    assert.ok(/Enriched 0\/1/.test(notes.join(' ')), notes.join(' | '));
+  });
+
+  await test('contract: unknown / missing categories render, export and graph without crashing', async () => {
+    const iocs = [
+      { value: 'HKLM\\Software\\Run', type: 'Registry Key', category: 'registry' },
+      { value: 'C:\\Users\\x\\a.ps1', type: 'File Path' },
+      { value: '1.2.3.4', type: 'IPv4', category: 'ip' },
+    ];
+    toolkit.enableGraph = false;
+    toolkit.displayIOCResults(iocs);
+    const list = document.getElementById('iocResults');
+    assert.ok(list);
+    for (const fmt of ['csv', 'json', 'md', 'md-links', 'obsidian']) {
+      const rows = iocs.map((i) => exportRow(i.value, i.type, i.category));
+      const out = await captureExport(() => toolkit.exportIOCs(fmt, rows));
+      assert.ok(out && out.includes('1.2.3.4'), fmt + ' export failed');
+    }
+    // Graph: minimal vis stub; unknown groups must not throw.
+    globals.vis = {
+      DataSet: class { constructor() { this.items = new Map(); } add(n) { this.items.set(n.id || Math.random(), n); } get(id) { return this.items.get(id); } forEach(f) { this.items.forEach(f); } },
+      Network: class { constructor(c, data) { this.data = data; } on() {} destroy() {} },
+    };
+    globals.getComputedStyle = () => ({ getPropertyValue: () => '' });
+    toolkit.enableGraph = true;
+    try {
+      toolkit.generateIOCGraph(iocs);
+      assert.strictEqual(toolkit.graphNodes.items.size, 3, 'every IOC becomes a node');
+    } finally {
+      toolkit.clearGraph();
+      toolkit.enableGraph = false;
+      delete globals.vis;
+    }
+  });
+
+  await test('contract: CSV export neutralizes formula injection', async () => {
+    const out = await captureExport(() => toolkit.exportIOCs('csv', [exportRow('=HYPERLINK("http://x")', 'URL', 'url'),
+      exportRow('+cmd', 'Domain', 'domain'), exportRow('@SUM(1)', 'Domain', 'domain'), exportRow('-2', 'Domain', 'domain')]));
+    for (const cell of ['"\'=HYPERLINK(""http://x"")"', '"\'+cmd"', '"\'@SUM(1)"', '"\'-2"']) {
+      assert.ok(out.includes(cell), 'missing guarded cell ' + cell + ' in ' + out);
+    }
+  });
+
   console.log('\nTest Summary:');
   console.log('  Passed:', passed);
   console.log('  Failed:', failed);

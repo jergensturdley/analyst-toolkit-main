@@ -615,40 +615,57 @@ class SOCToolkit {
     // Use a delay between requests to respect rate limits
     const delay = type === 'url' ? 800 : 600;
 
-    for (let i = 0; i < values.length; i++) {
-      const val = values[i];
-      await new Promise(resolve => setTimeout(resolve, i === 0 ? 0 : delay));
-      
-      chrome.runtime.sendMessage({ action: 'agentEnrich', iocType: type, ioc: val }, (res) => {
-        void chrome.runtime.lastError;
-        completed++;
-        if (!res || res.status === 'error') {
-          failed++;
-        } else {
-          if (res.nodes || res.edges) {
-            let nodeId = null;
-            if (this.graphNodes) {
-              this.graphNodes.forEach((n) => { if (this.getNodeValue(n) === val) nodeId = n.id; });
+    // Every request settles (callback, lastError or a synchronous throw from
+    // a disconnected worker) and the progress toast is removed in finally, so
+    // it can never stay on screen forever (UI-14).
+    const pending = [];
+    try {
+      for (let i = 0; i < values.length; i++) {
+        const val = values[i];
+        await new Promise(resolve => setTimeout(resolve, i === 0 ? 0 : delay));
+        pending.push(new Promise((settle) => {
+          const handle = (res) => {
+            try {
+              completed++;
+              if (!res || res.status === 'error') {
+                failed++;
+              } else {
+                if (res.nodes || res.edges) {
+                  let nodeId = null;
+                  if (this.graphNodes) {
+                    this.graphNodes.forEach((n) => { if (this.getNodeValue(n) === val) nodeId = n.id; });
+                  }
+                  if (nodeId) this.applyAgentResultToGraph(res, nodeId, val);
+                }
+                this._recordEnrichment(type, val, res);
+                // Single-IOC batch runs are effectively a manual enrichment — show the
+                // detail panel so the source data isn't only visible in the graph.
+                if (total === 1) this.showEnrichmentPanel(res);
+              }
+              if (completed < total) updateProgress();
+            } catch (e) {
+              console.error('Enrichment result handling failed:', e);
+            } finally {
+              settle();
             }
-            if (nodeId) this.applyAgentResultToGraph(res, nodeId, val);
+          };
+          try {
+            chrome.runtime.sendMessage({ action: 'agentEnrich', iocType: type, ioc: val }, (res) => {
+              const err = chrome.runtime.lastError;
+              handle(err ? null : res);
+            });
+          } catch (e) {
+            console.warn('agentEnrich could not be sent:', e);
+            handle(null);
           }
-          this._recordEnrichment(type, val, res);
-          // Single-IOC batch runs are effectively a manual enrichment — show the
-          // detail panel so the source data isn't only visible in the graph.
-          if (total === 1) this.showEnrichmentPanel(res);
-        }
-        
-        if (completed === total) {
-          note.remove();
-          this.showNotification(`Enriched ${total - failed}/${total} ${type}s`, failed > 0 ? 'info' : 'success');
-          this._refreshEnrichRemainingItem();
-        } else {
-          updateProgress();
-        }
-
-
-      });
+        }));
+      }
+      await Promise.all(pending);
+    } finally {
+      note.remove();
     }
+    this.showNotification(`Enriched ${total - failed}/${total} ${type}s`, failed > 0 ? 'info' : 'success');
+    this._refreshEnrichRemainingItem();
   }
 
   // === First-use consent gates (privacy disclosure, store-readiness item 7) ===
@@ -679,7 +696,11 @@ class SOCToolkit {
         chrome.storage.local.get(['socConsent'], (res) => {
           const cur = (res && typeof res.socConsent === 'object' && res.socConsent) || {};
           const next = Object.assign({}, cur, partial || {});
-          chrome.storage.local.set({ socConsent: next }, () => resolve(true));
+          chrome.storage.local.set({ socConsent: next }, () => {
+            const err = chrome.runtime.lastError;
+            if (err) console.warn('Failed to save consent:', err.message || err);
+            resolve(!err);
+          });
         });
       } catch (e) {
         resolve(false);
@@ -1022,8 +1043,8 @@ class SOCToolkit {
       chrome.storage.local.get(['socSettings'], (res) => {
         const s = res.socSettings || {};
         s.bulkLinkPreference = val;
-        chrome.storage.local.set({ socSettings: s }, () => {
-          this.showNotification('Bulk link preference saved', 'success');
+        this._storageSet({ socSettings: s }, 'Failed to save the link preference').then((ok) => {
+          if (ok) this.showNotification('Bulk link preference saved', 'success');
         });
       });
     });
@@ -1076,8 +1097,9 @@ class SOCToolkit {
     // CyberChef URL input
     el('cyberchefUrl')?.addEventListener('change', (e) => {
       const url = e.target.value.trim() || 'https://gchq.github.io/CyberChef';
-      chrome.storage.local.set({ cyberchefUrl: url });
-      this.showNotification('CyberChef URL saved', 'success');
+      this._storageSet({ cyberchefUrl: url }, 'Failed to save the CyberChef URL').then((ok) => {
+        if (ok) this.showNotification('CyberChef URL saved', 'success');
+      });
     });
 
     // Ask AI settings: preset dropdown, URL, prompt template, reset
@@ -1273,15 +1295,21 @@ class SOCToolkit {
           container.innerHTML = '<div style="color:var(--danger-color);font-size:11px;">Failed to load rate limit data.</div>';
           return;
         }
+        // Every value is escaped / coerced to a number before it reaches
+        // innerHTML (UI-12).
         const rows = Object.entries(res.status).map(([provider, info]) => {
-          const pct = info.limit > 0 ? Math.round((info.used / info.limit) * 100) : 0;
+          info = info || {};
+          const used = Number(info.used) || 0;
+          const limit = Number(info.limit) || 0;
+          const pct = limit > 0 ? Math.max(0, Math.min(100, Math.round((used / limit) * 100))) : 0;
           const barClass = pct >= 90 ? 'danger' : '';
-          const resetStr = info.resetInMs > 0 ? `resets in ${Math.ceil(info.resetInMs / 60000)}m` : 'reset available';
+          const resetMs = Number(info.resetInMs) || 0;
+          const resetStr = resetMs > 0 ? `resets in ${Math.ceil(resetMs / 60000)}m` : 'reset available';
           return `<div class="rate-limit-row">
-  <span class="rate-limit-provider">${provider}</span>
+  <span class="rate-limit-provider">${this.escapeHtml(provider)}</span>
   <div class="rate-limit-bar-wrap"><div class="rate-limit-bar-fill ${barClass}" style="width:${pct}%"></div></div>
-  <span class="rate-limit-used">${info.used}/${info.limit}</span>
-  <span class="rate-limit-reset">${resetStr}</span>
+  <span class="rate-limit-used">${this.escapeHtml(`${used}/${limit}`)}</span>
+  <span class="rate-limit-reset">${this.escapeHtml(resetStr)}</span>
 </div>`;
         }).join('');
         container.innerHTML = rows || '<div style="color:var(--text-secondary);font-size:11px;">No data.</div>';
@@ -1299,7 +1327,7 @@ class SOCToolkit {
           chrome.storage.local.get(['enrichmentProviders'], (r2) => {
             const prefs = r2.enrichmentProviders || {};
             prefs[pid] = input.checked;
-            chrome.storage.local.set({ enrichmentProviders: prefs });
+            this._storageSet({ enrichmentProviders: prefs }, 'Failed to save provider settings');
           });
         });
       });
@@ -1438,6 +1466,8 @@ class SOCToolkit {
     // Build HTML in memory first, then update DOM once
     const htmlParts = [];
     for (const ioc of iocs) {
+      // New IOC types/categories may arrive from extraction; never assume one.
+      const categoryKey = String(ioc.category || 'unknown').toLowerCase();
       const osintLinks = this.generateOSINTLinks(ioc.value, ioc.category);
       const escapedValue = this.escapeHtml(ioc.value);
       const enrichType = this.normalizeEnrichType(ioc.category);
@@ -1447,14 +1477,14 @@ class SOCToolkit {
         : (enrichType ? '<button class="row-enrich-btn" title="Enrich this IOC">Enrich</button>' : '');
 
       htmlParts.push(`
-        <div class="ioc-item" data-value="${escapedValue}" data-type="${this.escapeHtml(ioc.category.toLowerCase())}">
+        <div class="ioc-item" data-value="${escapedValue}" data-type="${this.escapeHtml(categoryKey)}">
           <input type="checkbox" class="ioc-select" />
           <div style="flex: 1;">
             <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 4px;">
               <div class="ioc-value" data-copy="${escapedValue}" title="Click to copy">
                 ${escapedValue}
               </div>
-              <span class="ioc-type type-${this.escapeHtml(ioc.category.toLowerCase())}">${this.escapeHtml(ioc.type || '')}</span>
+              <span class="ioc-type type-${this.escapeHtml(categoryKey)}">${this.escapeHtml(ioc.type || '')}</span>
               <span class="row-status-cell">${statusCell}</span>
               <div class="ioc-actions" style="margin-left: auto; display: flex; gap: 4px;">
                 ${osintLinks.length ? '<button class="row-links-btn" title="Show OSINT links"><i class="fa-solid fa-link"></i> Links</button>' : ''}
@@ -1543,7 +1573,7 @@ class SOCToolkit {
         statItems.push(`
           <div class="stat-item">
             <span class="stat-value">${stats[cat]}</span>
-            <span class="stat-label">${categoryLabels[cat] || cat}</span>
+            <span class="stat-label">${this.escapeHtml(categoryLabels[cat] || cat)}</span>
           </div>
         `);
       }
@@ -1775,7 +1805,10 @@ class SOCToolkit {
     const iocs = items.map(item => {
       const value = item.querySelector('.ioc-value')?.textContent.trim() || '';
       const type = item.querySelector('.ioc-type')?.textContent.trim() || '';
-      return { value, type };
+      // Carry the row's category (data-type) so Obsidian/md-links exports do
+      // not fall back to "unknown" or a guessed category (UI-11).
+      const category = (item.dataset && item.dataset.type) || (item.getAttribute && item.getAttribute('data-type')) || '';
+      return { value, type, category };
     });
 
     if (iocs.length === 0) {
@@ -1808,7 +1841,7 @@ class SOCToolkit {
     } else if (format === 'md-links') {
       // Use preferred OSINT link for each IOC when available
       const mdLines = iocs.map(i => {
-        const category = this.inferCategoryFromType(i.type || '');
+        const category = i.category || this.inferCategoryFromType(i.type || '');
         const chosen = this.getPreferredOsintLink(i.value, category);
         if (chosen && chosen.url) {
           return `- [${chosen.name || i.value}](${chosen.url})`;
@@ -2268,7 +2301,11 @@ class SOCToolkit {
     }
     return new Promise((resolve) => {
       try {
-        chrome.storage.local.set({ askAiConfig: cfg }, () => resolve(true));
+        chrome.storage.local.set({ askAiConfig: cfg }, () => {
+          const err = chrome.runtime.lastError;
+          if (err) this.showNotification(`Ask AI: could not save (${err.message || err})`, 'error');
+          resolve(!err);
+        });
       } catch (e) {
         resolve(false);
       }
@@ -2331,7 +2368,8 @@ class SOCToolkit {
 
   async saveSnippets() {
     try {
-      await chrome.storage.local.set({ snippets: this.snippets });
+      const ok = await this._storageSet({ snippets: this.snippets }, 'Failed to save snippets');
+      if (!ok) console.error('Failed to save snippets');
     } catch (e) {
       console.error('Failed to save snippets:', e);
     }
@@ -3363,7 +3401,8 @@ class SOCToolkit {
     chrome.storage.local.get(['socSettings'], (res) => {
       const s = res.socSettings || {};
       s.bulkLinkPreference = name;
-      chrome.storage.local.set({ socSettings: s }, () => {
+      this._storageSet({ socSettings: s }, 'Failed to save the link preference').then((ok) => {
+        if (!ok) return;
         // Update select if present
         const sel = document.getElementById('bulkLinkPreference');
         if (sel) sel.value = name;
