@@ -2,7 +2,6 @@
 node_modules/
 .npm-cache/
 npm-debug.log*
-yarn-error.log*
 
 # Environment and secrets
 .env
@@ -13,25 +12,18 @@ yarn-error.log*
 *.pfx
 .secret
 
-# Build and test output
+# Build output (scripts/build-store-package.sh writes everything to dist/)
 dist/
-build/
-out/
-coverage/
-.cache/
-tmp/
-tmp_test_output.txt
-tests/output_v3.txt
 *.crx
 *.zip
+*.xpi
 
 # Local development tools and agent state
 .claude/
 .codegraph/
 .superpowers/
-.codacy/
-.dev/
-.history/
+docs/superpowers/
+brag-output/
 
 # Editor settings
 .vscode/
@@ -46,24 +38,7 @@ tests/output_v3.txt
 Thumbs.db
 desktop.ini
 
-# Logs and runtime files
+# Logs and temporary files
 *.log
-*.pid
-*.pid.lock
-*.seed
-
-# Temporary and backup files
 *.tmp
 *.temp
-content.js.backup
-content_old.js
-
-# Local tool configuration
-codacy.yaml
-cli-config.yaml
-.github/instructions/codacy.instructions.md
-.github/copilot-instructions.md
-docs/superpowers
-
-# local scratch output
-brag-output/
