@@ -134,6 +134,12 @@ function validateAskAiTargetUrl(url) {
 
 const AUTO_ENRICH_CAP = 5; // ponytail: fixed cap; expose in settings only if quota complaints arrive
 
+// Regex tester budget (UI-3): patterns run in regex_worker.js and the worker
+// is terminated after REGEX_TIMEOUT_MS; input text is capped so a huge paste
+// cannot stall the worker hand-off either.
+const REGEX_TIMEOUT_MS = 500;
+const REGEX_TEXT_LIMIT = 200000;
+
 class SOCToolkit {
   constructor() {
     this.currentTab = 'ioc';
@@ -3561,6 +3567,76 @@ class SOCToolkit {
     }
   }
 
+  // Run a regex in regex_worker.js with a REGEX_TIMEOUT_MS budget (UI-3).
+  // Resolves { matches, truncated, error } or { timedOut: true }; resolves
+  // null when a newer run superseded this one. Falls back to the in-thread
+  // runRegex only where Worker is unavailable (e.g. the Node test harness).
+  _runRegexAsync(pattern, flags, text, maxMatches = 500, timeoutMs = REGEX_TIMEOUT_MS) {
+    this._cancelRegexRun();
+    if (typeof Worker !== 'function') {
+      return Promise.resolve(this.runRegex(pattern, flags, text, maxMatches));
+    }
+    let worker = this._regexWorker;
+    if (!worker) {
+      try {
+        worker = new Worker('regex_worker.js');
+      } catch (e) {
+        console.warn('Regex worker unavailable, running in the popup:', e);
+        return Promise.resolve(this.runRegex(pattern, flags, text, maxMatches));
+      }
+      this._regexWorker = worker;
+    }
+    this._regexRunId = (this._regexRunId || 0) + 1;
+    const id = this._regexRunId;
+    return new Promise((resolve) => {
+      let timer = null;
+      const finish = (result) => {
+        clearTimeout(timer);
+        if (this._regexPending && this._regexPending.id === id) this._regexPending = null;
+        resolve(result);
+      };
+      timer = setTimeout(() => {
+        // A catastrophic pattern never yields; only terminate() stops it.
+        this._terminateRegexWorker();
+        finish({ matches: [], truncated: false, error: null, timedOut: true });
+      }, timeoutMs);
+      worker.onmessage = (ev) => {
+        const d = (ev && ev.data) || {};
+        if (d.id !== id) return;
+        finish({ matches: Array.isArray(d.matches) ? d.matches : [], truncated: !!d.truncated, error: d.error || null });
+      };
+      worker.onerror = (ev) => {
+        this._terminateRegexWorker();
+        finish({ matches: [], truncated: false, error: (ev && ev.message) || 'Regex worker failed' });
+      };
+      this._regexPending = { id, cancel: () => finish(null) };
+      try {
+        worker.postMessage({ id, pattern, flags, text, maxMatches });
+      } catch (e) {
+        this._terminateRegexWorker();
+        finish({ matches: [], truncated: false, error: e && e.message ? e.message : String(e) });
+      }
+    });
+  }
+
+  // Drop an in-flight regex run. The worker may be stuck backtracking, so it
+  // is terminated rather than reused.
+  _cancelRegexRun() {
+    const pending = this._regexPending;
+    if (!pending) return;
+    this._regexPending = null;
+    this._terminateRegexWorker();
+    pending.cancel();
+  }
+
+  _terminateRegexWorker() {
+    const w = this._regexWorker;
+    this._regexWorker = null;
+    if (w) {
+      try { w.terminate(); } catch (e) { /* already gone */ }
+    }
+  }
+
   // === end popup ===
 
   // === IOC Graph Visualization ===
@@ -4467,9 +4543,9 @@ class SOCToolkit {
   runRegexTool() {
     const pattern = document.getElementById('regexPatternInput')?.value ?? '';
     const flags = document.getElementById('regexFlagsInput')?.value || 'g';
-    const text = document.getElementById('regexTextInput')?.value ?? '';
+    let text = document.getElementById('regexTextInput')?.value ?? '';
     const out = document.getElementById('regexResults');
-    if (!out) return;
+    if (!out) return Promise.resolve();
     // One-line SR announcement: the match list itself stays out of the
     // live region so screen readers hear a summary, not the whole dump.
     const status = document.getElementById('regexStatus');
@@ -4478,28 +4554,43 @@ class SOCToolkit {
     // Empty pattern matches at every index — render the neutral state
     // instead of one row per character position.
     if (!pattern.trim()) {
+      this._cancelRegexRun();
       out.innerHTML = '';
       announce('enter a pattern to test');
-      return;
+      return Promise.resolve();
     }
-    const { matches, truncated, error } = this.runRegex(pattern, flags, text);
-    if (error) {
-      out.innerHTML = `<div class="settings-shortcut-row" style="color:var(--danger-color);"><span>Error</span><span>${this.escapeHtml(error)}</span></div>`;
-      announce(`Error: ${error}`);
-      return;
-    }
-    announce(`${matches.length} matches${truncated ? ' (showing first 500)' : ''}`);
-    if (!matches.length) {
-      out.innerHTML = '';
-      return;
-    }
-    const rows = matches.map((m, i) => {
-      const groups = m.groups.length
-        ? ` — groups: ${m.groups.map(g => this.escapeHtml(g == null ? '' : g)).join(', ')}`
-        : '';
-      return row(`#${i + 1} @ index ${m.index}`, m.text + groups);
-    }).join('');
-    out.innerHTML = rows;
+    const textCapped = text.length > REGEX_TEXT_LIMIT;
+    if (textCapped) text = text.slice(0, REGEX_TEXT_LIMIT);
+    const capNote = textCapped ? ` (input capped at ${REGEX_TEXT_LIMIT} chars)` : '';
+    // Off the main thread with a time budget (UI-3).
+    return this._runRegexAsync(pattern, flags, text).then((result) => {
+      if (!result) return; // superseded by a newer run
+      const { matches, truncated, error, timedOut } = result;
+      if (timedOut) {
+        const msg = `Pattern timed out after ${REGEX_TIMEOUT_MS} ms; simplify it (nested quantifiers) or shorten the text`;
+        out.innerHTML = `<div class="settings-shortcut-row" style="color:var(--danger-color);"><span>Timeout</span><span>${this.escapeHtml(msg)}</span></div>`;
+        announce(`Pattern timed out${capNote}`);
+        return;
+      }
+      if (error) {
+        out.innerHTML = `<div class="settings-shortcut-row" style="color:var(--danger-color);"><span>Error</span><span>${this.escapeHtml(error)}</span></div>`;
+        announce(`Error: ${error}`);
+        return;
+      }
+      announce(`${matches.length} matches${truncated ? ' (showing first 500)' : ''}${capNote}`);
+      if (!matches.length) {
+        out.innerHTML = '';
+        return;
+      }
+      const rows = matches.map((m, i) => {
+        // row() escapes once; escaping groups here too rendered &amp;amp; (UI-10).
+        const groups = m.groups.length
+          ? ` — groups: ${m.groups.map(g => (g == null ? '' : String(g))).join(', ')}`
+          : '';
+        return row(`#${i + 1} @ index ${m.index}`, m.text + groups);
+      }).join('');
+      out.innerHTML = rows;
+    });
   }
 
   // Pure URL core using the URL API; never throws.

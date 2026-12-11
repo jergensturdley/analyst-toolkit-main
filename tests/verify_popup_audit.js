@@ -31,6 +31,30 @@ function test(name, fn) {
     });
 }
 
+
+// Browser-like Worker for the vm sandbox, backed by a real worker_threads
+// thread so terminate() really stops a runaway regex. Wraps the production
+// worker file with a tiny self/postMessage shim.
+function makeHarnessWorkerClass(root) {
+  const { Worker: NodeWorker } = require('worker_threads');
+  return class HarnessWorker {
+    constructor(url) {
+      HarnessWorker.created = (HarnessWorker.created || 0) + 1;
+      const file = path.join(root, String(url).replace(/^.*\//, ''));
+      const shim = "const { parentPort } = require('worker_threads');\n" +
+        'const self = globalThis;\n' +
+        'self.postMessage = (d) => parentPort.postMessage(d);\n' +
+        "parentPort.on('message', (d) => { if (typeof self.onmessage === 'function') self.onmessage({ data: d }); });\n";
+      this._w = new NodeWorker(shim + fs.readFileSync(file, 'utf8'), { eval: true });
+      this._w.on('message', (d) => { if (this.onmessage) this.onmessage({ data: d }); });
+      this._w.on('error', (e) => { if (this.onerror) this.onerror(e); });
+      this.terminated = false;
+    }
+    postMessage(d) { this._w.postMessage(d); }
+    terminate() { this.terminated = true; HarnessWorker.terminated = (HarnessWorker.terminated || 0) + 1; this._w.terminate(); }
+  };
+}
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // Build a fresh SOCToolkit inside an already-loaded harness context, after
@@ -165,6 +189,67 @@ async function main() {
     assert.strictEqual(values, JSON.stringify(['a.online', 'b.club', 'c.com', 'd.shop', 'evil.xyz', 'login.top']));
     document.getElementById('iocInput').value = '';
   });
+
+  // ---------------------------------------------------------------- UI-3 / UI-10
+  console.log('\n--- UI-3 / UI-10: regex tester ---');
+
+  await test('UI-3 regex_worker.js is listed in the build and package checks', () => {
+    for (const f of ['scripts/build-store-package.sh', 'tests/verify_package.sh']) {
+      assert.ok(fs.readFileSync(path.join(ROOT, f), 'utf8').includes('regex_worker.js'), f + ' must list regex_worker.js');
+    }
+    assert.ok(fs.existsSync(path.join(ROOT, 'regex_worker.js')), 'regex_worker.js missing');
+  });
+
+  const HarnessWorker = makeHarnessWorkerClass(ROOT);
+  globals.Worker = HarnessWorker;
+  const setRegex = (pattern, text, flags = 'g') => {
+    document.getElementById('regexPatternInput').value = pattern;
+    document.getElementById('regexFlagsInput').value = flags;
+    document.getElementById('regexTextInput').value = text;
+  };
+
+  await test('UI-3 catastrophic pattern runs off-thread and reports a timeout', async () => {
+    setRegex('(a+)+$', 'a'.repeat(40) + '!');
+    let ticks = 0;
+    const iv = setInterval(() => { ticks++; }, 20);
+    const t0 = Date.now();
+    await toolkit.runRegexTool();
+    const elapsed = Date.now() - t0;
+    clearInterval(iv);
+    const out = document.getElementById('regexResults').innerHTML;
+    assert.ok(/timed out/i.test(out), 'timeout row expected: ' + out);
+    assert.ok(/timed out/i.test(document.getElementById('regexStatus').textContent));
+    assert.ok(elapsed < 2000, 'must give up near the 500 ms budget, took ' + elapsed);
+    assert.ok(ticks >= 10, 'main thread must stay responsive (timer ticks: ' + ticks + ')');
+    assert.ok(HarnessWorker.terminated >= 1, 'the stuck worker must be terminated');
+  });
+
+  await test('UI-3 normal patterns still match through the worker', async () => {
+    setRegex('(\\w+)@(\\w+\\.com)', 'foo@bar.com nope baz@qux.com');
+    await toolkit.runRegexTool();
+    const out = document.getElementById('regexResults').innerHTML;
+    assert.ok(out.includes('foo@bar.com') && out.includes('baz@qux.com'), out);
+    assert.strictEqual(document.getElementById('regexStatus').textContent, '2 matches');
+  });
+
+  await test('UI-3 huge test text is capped and the cap is announced', async () => {
+    setRegex('b', 'a'.repeat(250000) + 'b');
+    await toolkit.runRegexTool();
+    const status = document.getElementById('regexStatus').textContent;
+    assert.ok(/capped/.test(status), 'cap must be announced: ' + status);
+    assert.ok(/^0 matches/.test(status), 'text past the cap is not searched: ' + status);
+  });
+
+  await test('UI-10 capture groups are escaped exactly once', async () => {
+    setRegex('a(&)b', 'xa&by');
+    await toolkit.runRegexTool();
+    const out = document.getElementById('regexResults').innerHTML;
+    assert.ok(out.includes('groups: &amp;'), 'group must render as &amp;: ' + out);
+    assert.ok(!out.includes('&amp;amp;'), 'double escape: ' + out);
+  });
+
+  toolkit._terminateRegexWorker();
+  delete globals.Worker;
 
   console.log('\nTest Summary:');
   console.log('  Passed:', passed);
