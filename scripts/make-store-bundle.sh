@@ -26,7 +26,11 @@ rm -rf "$OUT"
 mkdir -p "$OUT/screenshots" "$OUT/promo"
 
 cp -p "$CHROME_ZIP" "$FIREFOX_XPI" "$OUT/"
-cp -p STORE_LISTING.md "$OUT/"
+if [ -f STORE_LISTING.md ]; then
+  cp -p STORE_LISTING.md "$OUT/"
+else
+  echo "warning: STORE_LISTING.md not found (it is local-only, gitignored); bundle has no listing copy" >&2
+fi
 cp -p docs/PRIVACY.md "$OUT/PRIVACY.md"
 cp -p icons/icon128.png "$OUT/promo/icon-128.png"
 

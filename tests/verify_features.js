@@ -501,7 +501,13 @@ async function main() {
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   const changelog = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
-  const storeListing = fs.readFileSync(path.join(root, 'STORE_LISTING.md'), 'utf8');
+  // STORE_LISTING.md is local-only (gitignored), so CI has no copy; the
+  // listing checks run wherever the file exists (the release machine).
+  const listingPath = path.join(root, 'STORE_LISTING.md');
+  const storeListing = fs.existsSync(listingPath) ? fs.readFileSync(listingPath, 'utf8') : null;
+  const listingTest = storeListing === null
+    ? async (name) => { console.log('[SKIP]', name, '(STORE_LISTING.md not present)'); }
+    : test;
 
   await test('package.json version matches the manifest', () => {
     assert.strictEqual(pkg.version, manifest.version,
@@ -518,14 +524,14 @@ async function main() {
       `CHANGELOG.md missing a '## [${manifest.version}]' section`);
   });
 
-  await test('store listing header reflects the manifest version', () => {
+  await listingTest('store listing header reflects the manifest version', () => {
     assert.ok(storeListing.includes(`reflecting v${manifest.version}`),
       `STORE_LISTING.md header must say 'reflecting v${manifest.version}'`);
   });
 
   // STORE_LISTING.md is pasted into the store dashboards verbatim, so the
   // permission and host lists, and the summary, must match the shipped manifest.
-  await test('store listing host list matches manifest host_permissions exactly', () => {
+  await listingTest('store listing host list matches manifest host_permissions exactly', () => {
     const sec = storeListing.split('## 4. Permissions reference')[1] || '';
     const block = (sec.split('**Host permissions**')[1] || '').split('```')[1] || '';
     const listed = block.split('\n').map((l) => l.trim()).filter(Boolean);
@@ -533,7 +539,7 @@ async function main() {
       'STORE_LISTING.md section 4 host block must equal manifest.json host_permissions (same order)');
   });
 
-  await test('store listing permission table matches manifest permissions exactly', () => {
+  await listingTest('store listing permission table matches manifest permissions exactly', () => {
     const sec = (storeListing.split('## 4. Permissions reference')[1] || '').split('**Host permissions**')[0];
     const listed = [...sec.matchAll(/^\| `([A-Za-z]+)` \|/gm)].map((m) => m[1]).sort();
     assert.deepStrictEqual(listed, [...manifest.permissions].sort());
@@ -542,7 +548,7 @@ async function main() {
     }
   });
 
-  await test('store listing summary equals manifest description and fits 132 chars', () => {
+  await listingTest('store listing summary equals manifest description and fits 132 chars', () => {
     const block = (storeListing.split('**Summary**')[1] || '').split('```')[1] || '';
     assert.strictEqual(block.trim(), manifest.description);
     assert.ok(manifest.description.length <= 132, `description is ${manifest.description.length} chars`);

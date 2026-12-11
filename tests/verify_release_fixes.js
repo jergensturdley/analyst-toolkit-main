@@ -50,6 +50,39 @@ async function main() {
     assert.ok(/USER_\d+ logged on/.test(out), out);
   });
 
+  await test('auto-analyze then Analyze does not look up the same indicators twice', async () => {
+    const kit = await loadPopupToolkit(ROOT);
+    const tk = kit.toolkit;
+    const sent = [];
+    kit.globals.chrome.runtime.sendMessage = (msg, cb) => {
+      if (msg && msg.action === 'agentEnrich') {
+        sent.push(`${msg.iocType}:${msg.ioc}`);
+        setTimeout(() => cb && cb({ status: 'success', summary: {} }), 5);
+        return undefined;
+      }
+      if (cb) cb({});
+      return Promise.resolve({});
+    };
+    tk._ensureConsent = async () => true;
+    tk.autoEnrich = true;
+    tk.autoAnalyze = true;
+    const input = kit.document.getElementById('iocInput');
+    input.value = '8.8.4.4 evil-example.net 1.1.1.2';
+    // Typing schedules a debounced auto-analyze; the button click then runs at once.
+    input._listeners.input && input._listeners.input({ target: input });
+    tk.analyzeIOCs();
+    tk.analyzeIOCs(); // a second explicit run while the first lookups are in flight
+    await new Promise((r) => setTimeout(r, 1700));
+    const counts = sent.reduce((m, k) => ((m[k] = (m[k] || 0) + 1), m), {});
+    assert.ok(sent.length > 0, 'expected lookups to be sent');
+    for (const [k, n] of Object.entries(counts)) assert.strictEqual(n, 1, `${k} looked up ${n} times: ${JSON.stringify(sent)}`);
+    // Re-analyzing after results arrived sends nothing new.
+    const before = sent.length;
+    tk.analyzeIOCs();
+    await new Promise((r) => setTimeout(r, 100));
+    assert.strictEqual(sent.length, before);
+  });
+
   console.log('\nTest Summary:');
   console.log('  Passed:', passed);
   console.log('  Failed:', failed);

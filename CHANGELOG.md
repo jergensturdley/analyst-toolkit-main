@@ -39,6 +39,7 @@ Full QA audit of 0.6.2 (`docs/AUDIT-0.6.2.md`) plus the features it surfaced.
 
 ### Fixed
 
+- Auto-enrich no longer looks up the same indicators twice when auto-analyze and the Analyze button (or paste) both run; already enriched or in-flight indicators are skipped
 - Enrichment retried every HTTP error, ignored the rate limit under concurrency and after worker restarts, and cached failed lookups for up to 7 days
 - ASN and passive-DNS lookups sent private IPs to third parties
 - Clipboard context actions reported success on pages that block extensions
@@ -53,6 +54,7 @@ Full QA audit of 0.6.2 (`docs/AUDIT-0.6.2.md`) plus the features it surfaced.
 
 ### Removed
 
+- `UPGRADE_GUIDE.md` (v0.3 to v0.4 notes); `STORE_LISTING.md` is now kept out of git
 - Unused page-highlight code and unused transform recipes
 
 ## [0.6.2] - 2026-10-30
