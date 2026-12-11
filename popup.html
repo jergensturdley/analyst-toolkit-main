@@ -3067,11 +3067,14 @@
           @media (max-width: 600px) { .context-detail { max-width: 100%; } }
           /* Enrichment evidence: what each source reported, attributed. */
           .row-status-chip.evidence {
-            display: inline-block; max-width: 240px; overflow: hidden; text-overflow: ellipsis;
+            display: inline-block; max-width: 300px; overflow: hidden; text-overflow: ellipsis;
             line-height: 18px; text-transform: none; letter-spacing: 0; font-weight: 500;
             font-size: 11px; font-variant-numeric: tabular-nums;
           }
-          body.panel .row-status-chip.evidence { max-width: 150px; }
+          /* Side panel: the value sits on its own line, so the evidence line
+             can use the row width and only ellipsizes past it. */
+          body.panel .row-status-chip.evidence { max-width: 100%; }
+          @media (max-width: 600px) { .row-status-chip.evidence { max-width: 100%; } }
           .summary-fact { color: var(--fg); }
           .enrichment-facts { display: grid; gap: 2px; margin-bottom: 10px; font-size: var(--fs-xs); }
           .enrichment-fact { display: flex; gap: 8px; min-width: 0; }

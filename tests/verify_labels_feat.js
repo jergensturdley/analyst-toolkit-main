@@ -176,7 +176,8 @@ async function main() {
   await test('per-source facts are attributed, in each provider\'s own terms', () => {
     assert.strictEqual(E.factsLine(ENRICHED), 'VT 12/70 · AbuseIPDB 85% · IPAddress.to: no data');
     assert.strictEqual(E.factsLine(ENRICHED, { includeFailures: true }), 'VT 12/70 · AbuseIPDB 85% · IPAddress.to: no data · Scamalytics: no API key');
-    assert.strictEqual(E.factsLine(URL_ENRICHED), 'URLhaus: listed (malware_download, online) · urlscan: malicious verdict · PhishTank: not listed · VT 9/70');
+    assert.strictEqual(E.factsLine(URL_ENRICHED), 'URLhaus: listed · urlscan: malicious verdict · PhishTank: not listed · VT 9/70');
+    assert.strictEqual(E.factsFor(URL_ENRICHED)[0].fact, 'listed (malware_download, online)', 'full fact keeps the detail');
     const facts = E.factsFor(ENRICHED);
     assert.strictEqual(facts[1].fact, '85% abuse confidence, 31 reports');
     assert.strictEqual(E.factsLine({ sources: [] }), 'no data');
@@ -185,10 +186,11 @@ async function main() {
 
   await test('more providers: MalwareBazaar, crt.sh, RDAP, DNS, Scamalytics, URLhaus not listed', () => {
     const f = (provider, data, status = 'success') => E.sourceFact({ provider, status, data }).text;
-    assert.strictEqual(f('malwarebazaar', { signature: 'AgentTesla' }), 'MalwareBazaar: sample known (AgentTesla)');
+    assert.strictEqual(f('malwarebazaar', { signature: 'AgentTesla' }), 'MalwareBazaar: AgentTesla');
     assert.strictEqual(f('malwarebazaar', null, 'no_data'), 'MalwareBazaar: not found');
-    assert.strictEqual(f('crtsh', { subdomains: ['a', 'b'] }), 'crt.sh: 2 names in certificates');
-    assert.strictEqual(f('rdap', { ageDays: 3, registered: '2026-12-08T00:00:00Z' }), 'RDAP: registered 3 days ago');
+    assert.strictEqual(f('crtsh', { subdomains: ['a', 'b'] }), 'crt.sh: 2 names');
+    assert.strictEqual(f('rdap', { ageDays: 3, registered: '2026-12-08T00:00:00Z' }), 'RDAP: 3 days old');
+    assert.strictEqual(E.sourceFact({ provider: 'rdap', status: 'success', data: { ageDays: 3 } }).fact, 'registered 3 days ago');
     assert.strictEqual(f('dns', { a: ['1.2.3.4'], aaaa: [] }), 'DNS: 1 address');
     assert.strictEqual(f('scamalytics', { score: 87, risk: 'high' }), 'Scamalytics 87/100 (high)');
     assert.strictEqual(f('urlhaus', { queryStatus: 'not_found', threat: null }, 'no_data'), 'URLhaus: not listed');
@@ -286,7 +288,7 @@ async function main() {
     assert.deepStrictEqual(done, [
       'IP enriched: VT 12/70 · AbuseIPDB 85% · IPAddress.to: no data',
       'Hash enriched: VT 12/70 · AbuseIPDB 85% · IPAddress.to: no data',
-      'URL enriched: URLhaus: listed (malware_download, online) · urlscan: malicious verdict · PhishTank: not listed · +1',
+      'URL enriched: URLhaus: listed · urlscan: malicious verdict · PhishTank: not listed · +1',
     ]);
     for (const n of done) assert.ok(!/risk|verdict:/.test(n), n);
   });

@@ -7093,7 +7093,7 @@ class SOCToolkit {
     };
     const groups = Array.isArray(result.groups) ? result.groups : [];
     const findingsHtml = groups.map((g) => `<div class="cmdline-tactic" data-tactic="${this.escapeHtml(g.tactic)}">
-        <div class="cmdline-tactic-head">${this.escapeHtml(g.tactic)} <span class="cmdline-tactic-count">${g.hits.length}</span></div>
+        <div class="cmdline-tactic-head">${this.escapeHtml(g.tactic)} <span class="cmdline-tactic-count">(${g.hits.length})</span></div>
         ${g.hits.map(findingHtml).join('')}
       </div>`).join('');
 

@@ -153,6 +153,20 @@
       const m = /^(\d+\/100(?: \([^)]*\))?)/.exec(fact);
       if (m) return `${short} ${m[1]}`;
     }
+    // Short forms for the one-line summary; the full fact keeps the detail.
+    if (provider === 'urlhaus' && fact.startsWith('listed')) return `${short}: listed`;
+    if (provider === 'malwarebazaar') {
+      const m = /^sample known \((.+)\)$/.exec(fact);
+      if (m) return `${short}: ${m[1]}`;
+    }
+    if (provider === 'rdap') {
+      const m = /^registered (\d+) days ago$/.exec(fact);
+      if (m) return `${short}: ${m[1]} days old`;
+    }
+    if (provider === 'crtsh') {
+      const m = /^(\d+ names?) in certificates$/.exec(fact);
+      if (m) return `${short}: ${m[1]}`;
+    }
     return `${short}: ${fact}`;
   }
 
