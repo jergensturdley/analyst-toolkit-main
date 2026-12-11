@@ -108,13 +108,10 @@ async function main() {
     if (!list.some((t) => t.url.startsWith(`chrome-extension://${id}/`))) throw new Error('extension service worker not found (did the extension load?)');
 
     // 09 — side panel: real ?panel=1 layout at panel dimensions.
-    const PANEL_W = Number(process.env.PANEL_W || 560);
+    // Chrome's default side panel width is ~400 px; rows wrap to fit.
+    const PANEL_W = Number(process.env.PANEL_W || 420);
     const panel = await openPage(`chrome-extension://${id}/popup.html?panel=1`, { width: PANEL_W, height: 800, deviceScaleFactor: 2 });
     await panel.analyze();
-    // Known-good rows (badge + reason) do not wrap at side-panel widths and
-    // push the list sideways; collapse them with the results' own
-    // "Hide known-good" toggle so the shot shows the actionable rows.
-    await panel.eval(`(() => { const b = document.getElementById('allowlistHideToggle'); if (b && !b.classList.contains('active')) b.click(); return 'ok'; })()`);
     await sleep(400);
     const overflow = await panel.eval(`[document.documentElement, ...document.querySelectorAll('.tab-content.active, .ioc-list')]
       .filter((e) => e.scrollWidth - e.clientWidth > 1).map((e) => e.id || e.className).join(', ')`);
