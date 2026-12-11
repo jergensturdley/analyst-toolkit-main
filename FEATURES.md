@@ -243,10 +243,12 @@ Every card collapses to its header and drag-resizes via its bottom grip; both st
 - "Extract URLs" lists every URL found in pasted text (defanged URLs are refanged first)
 
 ### Command Line Analyzer
-- Paste a Windows or sh/bash command line and get a plain-English explanation of every suspicious pattern: what it does, why it is flagged, and a MITRE ATT&CK technique link
-- ~45 local heuristics: encoded PowerShell, download cradles (IEX/DownloadString, certutil, bitsadmin, msiexec), LOLBin proxy execution (mshta, rundll32, regsvr32), persistence (schtasks, run keys, cron), credential access, reverse shells, `curl | bash`, and more
+- Paste a Windows, sh/bash or macOS command line and get a plain-English explanation of every suspicious pattern: what it does, why it is flagged, and a MITRE ATT&CK technique link
+- ~70 local heuristics: encoded PowerShell, download cradles (IEX/DownloadString, certutil, bitsadmin, msiexec), LOLBin proxy execution (mshta, rundll32 from user-writable paths, regsvr32, mavinject, InstallUtil, MSBuild), persistence (schtasks, run keys, cron, LaunchAgents), credential access (lsass, `ntdsutil ifm`, `reg save HKLM\SAM`, `cmdkey /list`, keychain), defense evasion (Defender tampering, event log / USN journal clearing, firewall off, security agents stopped, Gatekeeper/SIP off), lateral movement (PsExec, remote `sc create`), exfiltration (rclone to cloud remotes), crypto miners, reverse shells (bash, nc/ncat, mkfifo, python/perl/php one-liners), SSH tunnels, sudoers / `ld.so.preload` / setuid backdoors, `curl | bash`, and more
+- Quoted text that is only data (a `git commit -m` message, `echo` / `Write-Host` / `grep` arguments that are not piped or redirected) does not trigger the IEX rule
 - Cuts through common obfuscation before matching: caret splitting (`c^u^r^l`), backtick escaping, mixed-case spelling (`iNvOkE-eXpReSsIoN`), string concatenation, `%VAR%` assembly, each obfuscation trick is reported as its own finding
-- Embedded Base64 decodes inline (UTF-8 and UTF-16LE, covering PowerShell `-EncodedCommand`); the decoded text is shown and the rules run against it
+- Every embedded Base64 blob decodes inline (UTF-8 and UTF-16LE, covering PowerShell `-EncodedCommand`), including gzip/deflate-compressed payloads (`GzipStream` / `DeflateStream`), `[char]` code arrays (`-join`) and `\x` hex escapes. Decoding recurses up to 3 layers deep (nested `-enc`, Base64 inside Base64), capped at 10 layers and 200 KB; each layer is shown and the rules run against all of them
+- Inputs over 128 KB are truncated (and say so) so analysis stays fast
 - Indicators found in or around a match (URLs, domains, IPs, hashes) render beneath the finding with the same OSINT lookup links the IOC rows use, plus an "Indicators in this text" pivot block for everything else the line contains
 - Verdict chip + 0-100 heuristic score; results are advisory, never a claim
 - When IOC analysis input looks like a command line, a small "Analyze as command line" button appears in the results header and jumps straight to the tool with the text loaded
