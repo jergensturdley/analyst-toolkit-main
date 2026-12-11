@@ -188,6 +188,7 @@ class SOCToolkit {
     this.activeFilter = 'all';
     this.iocSearchQuery = '';
     this.enrichmentByIoc = new Map();   // value -> { type, result }
+    this._enrichInFlight = new Set();   // "type:value" lookups sent, not yet answered
     this._enrichmentRemainder = {};     // type -> value[] held back by the cap
     // Cache for debounce timeouts
     this._debounceTimers = {};
@@ -725,9 +726,14 @@ class SOCToolkit {
     }
     const groups = this.groupEnrichableByType(iocs);
     this._enrichmentRemainder = {};
-    Object.entries(groups).forEach(([type, values]) => {
+    Object.entries(groups).forEach(([type, all]) => {
+      // Auto-analyze re-runs on every pause in typing, on paste and on the
+      // Analyze button; only look up what is not already enriched or queued.
+      const values = all.filter((v) => !this.enrichmentByIoc.has(v) && !this._enrichInFlight.has(`${type}:${v}`));
       const { queued, remainder } = this.splitEnrichmentCap(values, AUTO_ENRICH_CAP);
       if (remainder.length) this._enrichmentRemainder[type] = remainder;
+      // Mark as in flight now: _batchEnrich awaits consent before sending.
+      queued.forEach((v) => this._enrichInFlight.add(`${type}:${v}`));
       if (queued.length) this._batchEnrich(type, queued);
     });
     this._refreshEnrichRemainingItem();
@@ -821,7 +827,11 @@ class SOCToolkit {
   // Helper for batch enrichment with a single tracking notification
   async _batchEnrich(type, values) {
     if (!values.length) return;
-    const ok = await this._ensureConsent('enrichment'); if (!ok) return;
+    const ok = await this._ensureConsent('enrichment');
+    if (!ok) {
+      values.forEach((v) => this._enrichInFlight.delete(`${type}:${v}`));
+      return;
+    }
     
     const total = values.length;
     let completed = 0;
@@ -848,9 +858,12 @@ class SOCToolkit {
     try {
       for (let i = 0; i < values.length; i++) {
         const val = values[i];
+        const flightKey = `${type}:${val}`;
+        this._enrichInFlight.add(flightKey);
         await new Promise(resolve => setTimeout(resolve, i === 0 ? 0 : delay));
         pending.push(new Promise((settle) => {
           const handle = (res) => {
+            this._enrichInFlight.delete(flightKey);
             try {
               completed++;
               if (!res || res.status === 'error') {
@@ -1658,6 +1671,9 @@ class SOCToolkit {
 
   // IOC Analysis Functions
   analyzeIOCs() {
+    // An explicit run (button, paste, shortcut) supersedes a pending
+    // debounced auto-analyze, so the same input is not analyzed twice.
+    clearTimeout(this._debounceTimers.autoAnalyze);
     // Keep what the analyst typed (often defanged) for persistence and the
     // Ask AI context; only extraction works on the refanged copy (UI-6).
     const originalInput = document.getElementById('iocInput').value;

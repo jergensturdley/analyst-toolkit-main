@@ -24,7 +24,7 @@ npm test   # tests/verify_features.js + tests/verify_popup.js + tests/verify_bac
 #   0. Bump the version EVERYWHERE in one commit — CI fails `npm test` if any drifts:
 #        manifest.json, package.json, popup.html #versionLabel fallback,
 #        CHANGELOG.md (turn [Unreleased] into the dated release section),
-#        STORE_LISTING.md (header + Version History row)
+#        STORE_LISTING.md (local, gitignored: header + Version History row)
 #      then tag v<v> and push the tag.
 #   1. Build both packages above (clean tree required), then upload by hand:
 #     Chrome: dist/soc-analyst-toolkit-<v>.zip → Web Store dashboard
@@ -59,7 +59,7 @@ No linter, formatter, or bundler is configured. All three suites load the real `
 | `tests/popup_harness.js` / `tests/verify_popup.js` | VM loader for the real `popup.js` and the behavior tests that drive it (dedupe, IPv6 extraction, row actions, settings, snippets, export) |
 | `tests/background_harness.js` / `tests/verify_background.js` | VM loader for the real `background.js` (fetch-stubbed) and the enrichment-agent tests (error taxonomy, VT shapes, URLhaus status, cache eviction, rate budget) |
 | `docs/ENRICHMENT.md` | Enrichment design doc (providers per IOC type, result format, caching, rate limits, error taxonomy), read before touching enrichment code |
-| `FEATURES.md`, `UPGRADE_GUIDE.md`, `CHANGELOG.md` | User-facing/upgrade docs |
+| `FEATURES.md`, `CHANGELOG.md` | User-facing/upgrade docs |
 | `docs/superpowers/` | Design specs and implementation plans (e.g. Ask AI + QA/security/UX work) — current planned-but-not-shipped work lives here |
 
 ## Architecture

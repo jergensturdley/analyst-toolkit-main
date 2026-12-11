@@ -184,13 +184,15 @@ npm test                             # full Node test suite, no browser needed
 node scripts/smoke-real-browser.js   # loads the unpacked extension in Chromium (needs Playwright)
 ```
 
-`npm test` also checks that every version string matches `manifest.json` and
-that `STORE_LISTING.md` lists exactly the manifest's permissions and hosts.
+`npm test` also checks that every version string matches `manifest.json`. On
+the release machine it also checks that the local `STORE_LISTING.md` lists
+exactly the manifest's permissions and hosts (the file is gitignored; CI skips
+those checks).
 
 ### Release
 
 1. Bump the version in `manifest.json`, `package.json`, the `#versionLabel`
-   fallback in `popup.html`, `CHANGELOG.md` and `STORE_LISTING.md`.
+   fallback in `popup.html`, `CHANGELOG.md` and the local `STORE_LISTING.md`.
 2. Build from a clean tree and assemble the upload bundle:
    ```
    bash scripts/build-store-package.sh
@@ -198,15 +200,14 @@ that `STORE_LISTING.md` lists exactly the manifest's permissions and hosts.
    bash tests/verify_package.sh
    bash scripts/make-store-bundle.sh
    ```
-3. Upload `dist/store-bundle-<version>/` contents as described in
-   [STORE_LISTING.md](STORE_LISTING.md).
+3. Upload `dist/store-bundle-<version>/` contents as described in the local
+   `STORE_LISTING.md` (store copy, kept out of git).
 
 ## Documentation
 
 - [FEATURES.md](FEATURES.md): feature reference
 - [docs/ENRICHMENT.md](docs/ENRICHMENT.md): enrichment architecture, result format, caching, rate limits, adding a provider
 - [docs/PRIVACY.md](docs/PRIVACY.md): privacy policy
-- [STORE_LISTING.md](STORE_LISTING.md): store descriptions, permission justifications, submission checklist
 - [CHANGELOG.md](CHANGELOG.md): release history
 - [docs/AUDIT-0.6.2.md](docs/AUDIT-0.6.2.md): QA audit that drove 0.7.0
 
