@@ -2,6 +2,15 @@
 
 All notable changes to the SOC Analyst Toolkit will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- New theme set built for long shifts: Arc (default), Ember, Graphite, Dusk, Paper, Frost and High Contrast. Coffee, Monokai, Oceanic, Solarized, Earth and Midnight are retired; a saved choice moves to the closest new theme (Coffee/Earth → Ember, Monokai → Graphite, Oceanic/Solarized → Dusk, Midnight → Arc)
+- Auto (System) uses Paper in light mode
+- All palettes meet WCAG AA for text, and verdict colors stay distinct for red-green color blindness
+- The IOC graph follows the active theme instead of always drawing Arc colors
+
 ## [0.7.0] - 2026-12-10
 
 Full QA audit of 0.6.2 (`docs/AUDIT-0.6.2.md`) plus the features it surfaced.

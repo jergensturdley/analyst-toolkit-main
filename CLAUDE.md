@@ -114,7 +114,7 @@ API keys are user-supplied only; never hardcode one. Background fallbacks: when 
 - **Adding a message**: add an `action` to the background router at `background.js:2199`, then send from popup/content. Return `true` from the listener when async.
 - **Adding a new IOC type**: regex + classifier in `popup.js` (see existing `patterns.*` and `analyzeIOCs`), then per-type lookup function in background if there's an OSINT provider for it.
 - **Adding an enrichment agent**: follow the checklist in `docs/ENRICHMENT.md` (normalized result format, TTL, rate-limit entry, fallback to web UI). Tests live in `tests/verify_features.js` / `tests/verify_background.js` and run the real production code through the VM harnesses.
-- **Visuals**: popup pulls `vis-network.js` and `webfonts/`; themes are defined as CSS classes on `<body>`. New theme = new class in `css/`.
+- **Visuals**: popup pulls `vis-network.js` and `webfonts/`; themes are `[data-theme="..."]` token blocks in the `popup.html` `<style>` (Arc is `:root`), applied as `data-theme` on `<body>`. New theme = a block defining every token, an option in `#themeSelect`, a key in `THEME_KEYS` (popup.js); `tests/verify_theme_contrast.js` must pass. Retiring a key needs a `LEGACY_THEME_MAP` entry.
 - **Plan/spec docs under `docs/superpowers/`**: when a feature has a spec + plan there, treat them as authoritative for scope and naming before touching the code.
 
 ## Gotchas

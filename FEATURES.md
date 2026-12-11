@@ -179,14 +179,21 @@ Individual buttons for:
 ## 🎨 Themes
 
 ### Available Themes
-- **Arc** (default), **Coffee**, **Monokai**, **Oceanic**, **Solarized**, **Earth**, **Midnight**
-- **Auto (System)**: Arc in dark mode, Coffee in light mode
+- **Arc** (default): ink-slate dark
+- **Ember**: warm, low-blue dark for night shifts
+- **Graphite**: neutral grey dark
+- **Dusk**: dim mid-dark, softer than the near-black themes
+- **Paper**: warm off-white light
+- **Frost**: cool grey-blue light
+- **High Contrast**: near-black with brighter text and borders
+- **Auto (System)**: Arc in dark mode, Paper in light mode
+- Saved choices from earlier versions move to the closest palette: Coffee and Earth → Ember, Monokai → Graphite, Oceanic and Solarized → Dusk, Midnight → Arc
 
 ### Theme Features
-- Consistent color schemes across all IOC types
-- Proper contrast for readability
-- Color-coded IOC badges
-- Themed OSINT links
+- Muted surfaces and off-white / off-black text; color is kept for verdicts, severity, known-good and the primary action
+- Every text and background pair meets WCAG AA (checked by `tests/verify_theme_contrast.js`)
+- Verdict colors (malicious, suspicious, clean) differ in lightness as well as hue, so they stay apart with red-green color blindness
+- The IOC graph uses the active theme's type colors and re-colors when the theme changes
 
 ## 🪟 Floating Window, Side Panel & Layout
 
