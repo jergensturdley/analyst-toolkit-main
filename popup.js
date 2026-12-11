@@ -1635,7 +1635,11 @@ class SOCToolkit {
       const categoryKey = String(ioc.category || 'unknown').toLowerCase();
       const osintLinks = this.generateOSINTLinks(ioc.value, ioc.category);
       const escapedValue = this.escapeHtml(ioc.value);
-      const enrichType = this.normalizeEnrichType(ioc.category);
+      // Providers only take web URLs (see groupEnrichableByType): no Enrich
+      // button for tcp://, ftp://, s3:// ... the background rejects them.
+      const enrichType = this.normalizeEnrichType(ioc.category) === 'url' && !/^https?:\/\//i.test(String(ioc.value || ''))
+        ? null
+        : this.normalizeEnrichType(ioc.category);
       const stored = this.enrichmentByIoc.get(ioc.value);
       const statusCell = stored
         ? this._renderRowStatusCellInner(stored)
@@ -4900,7 +4904,7 @@ class SOCToolkit {
           items.push({ id: 'open-vt', label: 'Open in VirusTotal' });
           items.push({ id: 'open-cyberchef', label: 'Open in CyberChef' });
         } else if (node.group === 'url') {
-          items.push({ id: 'url-agent-enrich', label: 'Enrich URL (Agents)' });
+          if (/^https?:\/\//i.test(this.getNodeValue(node))) items.push({ id: 'url-agent-enrich', label: 'Enrich URL (Agents)' });
           items.push({ id: 'open-vt', label: 'Open in VirusTotal' });
           items.push({ id: 'open-cyberchef', label: 'Open in CyberChef' });
         } else {

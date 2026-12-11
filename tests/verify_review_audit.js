@@ -246,6 +246,34 @@ function test(name, fn) {
   });
 
 
+  // ---------------------------------------------------------------- rows x extract (new URL schemes)
+  console.log('\n--- row Enrich button vs non-web URL schemes ---');
+
+  await test('no row Enrich button for tcp:// / ftp:// / s3:// URLs (background rejects them)', () => {
+    const iocs = [
+      { value: 'https://evil.example/a', type: 'URL', category: 'url' },
+      { value: 'tcp://1.2.3.4:4444', type: 'URL', category: 'url' },
+      { value: 'ftp://files.evil.com/x.exe', type: 'URL', category: 'url' },
+      { value: 's3://exfil-bucket/data', type: 'URL', category: 'url' },
+    ];
+    toolkit.enableGraph = false;
+    const results = harness.document.getElementById('iocResults');
+    const listEl = { innerHTML: '', dataset: {}, addEventListener() {} };
+    results.__setQuerySelector('.ioc-list', listEl);
+    harness.document.__setQuerySelector('.ioc-count', { textContent: '' });
+    try {
+      toolkit.displayIOCResults(iocs);
+    } finally {
+      results.__setQuerySelector('.ioc-list', null);
+      harness.document.__setQuerySelector('.ioc-count', null);
+      toolkit.enableGraph = true;
+    }
+    const rows = listEl.innerHTML.split('<div class="ioc-item"').slice(1);
+    assert.strictEqual(rows.length, 4);
+    assert.ok(rows[0].includes('row-enrich-btn'), 'https URL keeps Enrich');
+    for (const r of rows.slice(1)) assert.ok(!r.includes('row-enrich-btn'), 'non-web URL must not offer Enrich: ' + r.slice(0, 80));
+  });
+
   console.log('\nTest Summary:');
   console.log(`  Passed: ${passed}`);
   console.log(`  Failed: ${failed}`);
