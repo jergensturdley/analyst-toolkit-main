@@ -1,6 +1,6 @@
 'use strict';
 /**
- * SOC Analyst Toolkit - allowlist / known-good suppression (features/allowlist.js).
+ * SOC Analyst Toolkit - allowlist / low-priority suppression (features/allowlist.js).
  *
  * Pure-unit tests of the SocAllowlist matcher via require(), plus popup
  * integration through tests/popup_harness.js (real popup.js + the feature
@@ -51,10 +51,10 @@ function rowHtml(listHtml, value) {
   return listHtml.slice(start, next === -1 ? undefined : next);
 }
 
-function makeRow(document, value, category, knownGood) {
+function makeRow(document, value, category, lowPriority) {
   const row = document.createElement('div');
   row.classList.add('ioc-item');
-  if (knownGood) row.classList.add('known-good');
+  if (lowPriority) row.classList.add('low-priority');
   row.dataset.value = value;
   row.dataset.type = category;
   row.setAttribute('data-value', value);
@@ -158,8 +158,10 @@ async function main() {
       assert.ok(/shared\/free hosting/.test(errors[0].reason), errors[0].reason);
     }
     const c = A.compile({ entries: 'myteam.github.io' });
-    assert.ok(c.match(ioc('domain', 'myteam.github.io')));
-    assert.ok(!c.match(ioc('domain', 'evil.github.io')));
+    assert.ok(c.isLowPriority(ioc('domain', 'myteam.github.io')));
+    // Other hosts there only get a context label, never low-priority.
+    assert.ok(!c.isLowPriority(ioc('domain', 'evil.github.io')));
+    assert.strictEqual(c.match(ioc('domain', 'evil.github.io')).label, 'Shared hosting');
   });
 
   await test('built-in private/reserved IPs mirror background isPrivateIP', () => {
@@ -196,15 +198,18 @@ async function main() {
 
   await test('built-in major infrastructure: registrable-domain suffix, bare domains only', () => {
     const c = A.compile({});
+    // Akamai edge hosts (a1.akamaiedge.net) moved to the CDN list: labelled,
+    // not low-priority by default (see verify_labels_feat.js).
     for (const d of ['microsoft.com', 'update.microsoft.com', 'ctldl.windowsupdate.com', 'www.google.com',
-      'fonts.gstatic.com', 'a1.akamaiedge.net', 'cloudflare.com', 'amazonaws.com', 'github.com']) {
+      'fonts.gstatic.com', 'cloudflare.com', 'amazonaws.com', 'github.com']) {
       const m = c.match(ioc('domain', d));
-      assert.ok(m && m.source === 'majorInfra', d);
+      assert.ok(m && m.source === 'majorInfra' && m.lowPriority, d);
     }
     // Look-alikes, payload URLs and emails are never suppressed by the built-in.
-    for (const d of ['microsoft.com.evil.net', 'evilmicrosoft.com', 'trycloudflare.com', 'x.trycloudflare.com']) {
+    for (const d of ['microsoft.com.evil.net', 'evilmicrosoft.com', 'trycloudflare.com']) {
       assert.strictEqual(c.match(ioc('domain', d)), null, d);
     }
+    assert.ok(!c.isLowPriority(ioc('domain', 'x.trycloudflare.com')), 'tunnel host: context label only');
     assert.strictEqual(c.match(ioc('url', 'https://github.com/evil/repo/releases/download/x.exe')), null);
     assert.strictEqual(c.match(ioc('url', 'https://docs.google.com/forms/d/phish')), null);
     assert.strictEqual(c.match(ioc('email', 'attacker@google.com')), null);
@@ -215,7 +220,9 @@ async function main() {
     for (const d of ['bucket.s3.amazonaws.com', 'ec2-1-2-3-4.compute-1.amazonaws.com', 'evil.github.io',
       'raw.githubusercontent.com', 'x.pages.dev', 'x.workers.dev', 'x.blogspot.com', 'x.ngrok-free.app',
       'x.azurewebsites.net', 'x.firebaseapp.com', 'x.duckdns.org', 'storage.googleapis.com']) {
-      assert.strictEqual(c.match(ioc('domain', d)), null, d);
+      // Labelled "Shared hosting" for context, never low-priority.
+      const m = c.match(ioc('domain', d));
+      assert.ok(m && m.label === 'Shared hosting' && !m.lowPriority, d);
     }
     for (const e of A.MAJOR_INFRA) {
       assert.ok(!A.ABUSABLE_SUFFIXES.some((s) => e.domain === s && e.mode === 'suffix'), e.domain);
@@ -264,7 +271,7 @@ async function main() {
     assert.ok(typeof globals.SocAllowlist === 'object');
   });
 
-  await test('analyze: known-good rows are flagged (muted class, badge, reason), others are not', async () => {
+  await test('analyze: low-priority rows are flagged (muted class, badge, reason), others are not', async () => {
     await toolkit._allowlistSave({ entries: '*.acme-corp.com' });
     const listEl = captureList(document);
     toolkit.enableGraph = false;
@@ -273,17 +280,17 @@ async function main() {
     toolkit.analyzeIOCs();
     const html = listEl.innerHTML;
     const kg = rowHtml(html, '10.1.1.5');
-    assert.ok(kg && /class="ioc-item known-good"/.test(kg), 'private IP row is known-good');
-    assert.ok(/known-good-badge/.test(kg) && /private range 10\.0\.0\.0\/8/.test(kg), 'badge + reason');
-    assert.ok(!/allowlist-add-btn/.test(kg), 'no add button on a known-good row');
+    assert.ok(kg && /class="ioc-item low-priority"/.test(kg), 'private IP row is low-priority');
+    assert.ok(/class="context-badge"[^>]*>Internal<\/span>/.test(kg) && /private range 10\.0\.0\.0\/8/.test(kg), 'Internal badge + detail');
+    assert.ok(!/allowlist-add-btn/.test(kg), 'no add button on a low-priority row');
     const user = rowHtml(html, 'hr.acme-corp.com');
-    assert.ok(user && /ioc-item known-good/.test(user) && /your allowlist: \*\.acme-corp\.com/.test(user));
+    assert.ok(user && /ioc-item low-priority/.test(user) && />Allowlist<\/span>/.test(user) && /\*\.acme-corp\.com \(line 1\)/.test(user), user);
     const bad = rowHtml(html, '45.77.12.9');
-    assert.ok(bad && !/ioc-item known-good|known-good-badge/.test(bad), 'public IP is not known-good');
+    assert.ok(bad && !/ioc-item low-priority|context-badge/.test(bad), 'public IP is not low-priority');
     assert.ok(/allowlist-add-btn/.test(bad), 'row action: add to allowlist');
-    assert.ok(rowHtml(html, 'evil-c2.xyz') && !/ioc-item known-good/.test(rowHtml(html, 'evil-c2.xyz')));
-    assert.ok(toolkit.lastIOCs.some((i) => i.value === '10.1.1.5'), 'known-good IOCs are not deleted');
-    assert.strictEqual(document.getElementById('allowlistHideToggle').textContent, 'Hide known-good (2)');
+    assert.ok(rowHtml(html, 'evil-c2.xyz') && !/ioc-item low-priority/.test(rowHtml(html, 'evil-c2.xyz')));
+    assert.ok(toolkit.lastIOCs.some((i) => i.value === '10.1.1.5'), 'low-priority IOCs are not deleted');
+    assert.strictEqual(document.getElementById('allowlistHideToggle').textContent, 'Hide low-priority (2)');
     assert.strictEqual(document.getElementById('allowlistHideToggle').hidden, false);
   });
 
@@ -292,10 +299,10 @@ async function main() {
     const listEl = captureList(document);
     toolkit.displayIOCResults([ioc('file', '<img src=x onerror=alert(1)>', 'Filename')]);
     assert.ok(!/<img/.test(listEl.innerHTML), listEl.innerHTML.slice(0, 200));
-    assert.ok(/known-good-badge/.test(listEl.innerHTML));
+    assert.ok(/context-badge/.test(listEl.innerHTML));
   });
 
-  await test('auto-enrich: known-good IOCs are not sent to agentEnrich', async () => {
+  await test('auto-enrich: low-priority IOCs are not sent to agentEnrich', async () => {
     await toolkit._allowlistSave({ entries: '*.acme-corp.com\n' + 'b'.repeat(64) });
     storage.set({ socConsent: { enrichment: true } });
     const sent = [];
@@ -329,14 +336,14 @@ async function main() {
     }
   });
 
-  await test('bulk enrich funnel (groupEnrichableByType) skips known-good IOCs', async () => {
+  await test('bulk enrich funnel (groupEnrichableByType) skips low-priority IOCs', async () => {
     await toolkit._allowlistSave({ entries: '' });
     const groups = toolkit.groupEnrichableByType([ioc('ip', '10.0.0.1', 'IPv4'), ioc('ip', '1.1.1.1', 'IPv4'), ioc('domain', 'www.google.com')]);
     assert.deepStrictEqual(Array.from(groups.ip), ['1.1.1.1']);
     assert.strictEqual(groups.domain, undefined);
   });
 
-  await test('graph excludes known-good unless "Show known-good in the graph" is on', async () => {
+  await test('graph excludes low-priority unless "Show low-priority in the graph" is on', async () => {
     const list = [ioc('ip', '10.0.0.1', 'IPv4'), ioc('ip', '1.1.1.1', 'IPv4')];
     assert.deepStrictEqual(toolkit._allowlistGraphIocs(list).map((i) => i.value), ['1.1.1.1']);
     // generateIOCGraph itself routes its input through the filter.
@@ -350,13 +357,13 @@ async function main() {
     await toolkit._allowlistSave({ graphKnownGood: false });
   });
 
-  await test('Copy All / per-type copy / export-all skip known-good unless "include known-good" is on', async () => {
+  await test('Copy All / per-type copy / export-all skip low-priority unless "include low-priority" is on', async () => {
     const a = makeRow(document, '10.0.0.1', 'ip', true);
     const b = makeRow(document, '45.77.12.9', 'ip', false);
     document.__setQuerySelectorAll('.ioc-item .ioc-value', [a.valueEl, b.valueEl]);
     document.__setQuerySelectorAll('.ioc-item', [a.row, b.row]);
     document.__setQuerySelectorAll('.ioc-item:not(.empty-state)', [a.row, b.row]);
-    document.__setQuerySelectorAll('.ioc-item.known-good', [a.row]);
+    document.__setQuerySelectorAll('.ioc-item.low-priority', [a.row]);
     const copied = [];
     const origCopy = toolkit.copyToClipboard;
     toolkit.copyToClipboard = (t) => copied.push(t);
@@ -385,26 +392,26 @@ async function main() {
       document.__setQuerySelectorAll('.ioc-item .ioc-value', []);
       document.__setQuerySelectorAll('.ioc-item', []);
       document.__setQuerySelectorAll('.ioc-item:not(.empty-state)', []);
-      document.__setQuerySelectorAll('.ioc-item.known-good', []);
+      document.__setQuerySelectorAll('.ioc-item.low-priority', []);
     }
   });
 
-  await test('Copy All with only known-good rows explains why nothing was copied', async () => {
+  await test('Copy All with only low-priority rows explains why nothing was copied', async () => {
     const a = makeRow(document, '10.0.0.1', 'ip', true);
     document.__setQuerySelectorAll('.ioc-item .ioc-value', [a.valueEl]);
-    document.__setQuerySelectorAll('.ioc-item.known-good', [a.row]);
+    document.__setQuerySelectorAll('.ioc-item.low-priority', [a.row]);
     const notes = [];
     const origNote = toolkit.showNotification;
     toolkit.showNotification = (m) => notes.push(m);
     try { toolkit.copyAllIOCs(); } finally {
       toolkit.showNotification = origNote;
       document.__setQuerySelectorAll('.ioc-item .ioc-value', []);
-      document.__setQuerySelectorAll('.ioc-item.known-good', []);
+      document.__setQuerySelectorAll('.ioc-item.low-priority', []);
     }
-    assert.ok(/only known-good/.test(notes.join(' ')), notes.join(' | '));
+    assert.ok(/only low-priority/.test(notes.join(' ')), notes.join(' | '));
   });
 
-  await test('"Hide known-good" toggle hides known-good rows and persists', async () => {
+  await test('"Hide low-priority" toggle hides low-priority rows and persists', async () => {
     const a = makeRow(document, '10.0.0.1', 'ip', true);
     const b = makeRow(document, '45.77.12.9', 'ip', false);
     document.__setQuerySelectorAll('.ioc-item', [a.row, b.row]);
@@ -439,7 +446,7 @@ async function main() {
     await toolkit._allowlistAddFromRow(row);
     const stored = await storage.get(['allowlist']);
     assert.strictEqual(stored.allowlist.entries, '# mine\nevil-c2.xyz', 'fanged value added once');
-    assert.ok(/class="ioc-item known-good"/.test(document.getElementById('iocResults').querySelector('.ioc-list').innerHTML));
+    assert.ok(/class="ioc-item low-priority"/.test(document.getElementById('iocResults').querySelector('.ioc-list').innerHTML));
     await toolkit._allowlistAddFromRow(row);
     assert.strictEqual((await storage.get(['allowlist'])).allowlist.entries, '# mine\nevil-c2.xyz', 'no duplicate');
     toolkit.lastIOCs = null;

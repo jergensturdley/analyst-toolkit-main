@@ -679,7 +679,8 @@ class SOCToolkit {
 
   groupEnrichableByType(iocs) {
     const groups = {};
-    // Known-good (allowlisted) IOCs never go to auto/bulk enrichment.
+    // Low-priority IOCs (allowlist, Internal, Reserved, Vendor, Cloud; CDN
+    // when opted in) never go to auto/bulk enrichment.
     for (const ioc of this._allowlistFilter(iocs || [])) {
       const type = this.normalizeEnrichType(ioc.category);
       if (!type) continue;
@@ -1702,10 +1703,11 @@ class SOCToolkit {
       const statusCell = stored
         ? this._renderRowStatusCellInner(stored)
         : (enrichType ? '<button class="row-enrich-btn" title="Enrich this IOC">Enrich</button>' : '');
-      const knownGood = this._allowlistMatch(ioc);
+      const context = this._allowlistMatch(ioc);
+      const lowPriority = !!(context && context.lowPriority);
 
       htmlParts.push(`
-        <div class="ioc-item${knownGood ? ' known-good' : ''}" data-value="${escapedValue}" data-type="${this.escapeHtml(categoryKey)}">
+        <div class="ioc-item${lowPriority ? ' low-priority' : ''}" data-value="${escapedValue}" data-type="${this.escapeHtml(categoryKey)}">
           <input type="checkbox" class="ioc-select" aria-label="Select ${escapedValue}" />
           <div class="ioc-main">
             <div class="ioc-line">
@@ -1713,10 +1715,10 @@ class SOCToolkit {
                 ${escapedValue}
               </div>
               <span class="ioc-type type-${this.escapeHtml(categoryKey)}">${this.escapeHtml(ioc.type || '')}</span>
-              ${this._allowlistBadgeHtml(knownGood)}
+              ${this._allowlistBadgeHtml(context)}
               <span class="row-status-cell">${statusCell}</span>
               <div class="ioc-actions">
-                ${knownGood ? '' : '<button class="allowlist-add-btn" title="Add to allowlist (mark known-good)" aria-label="Add to allowlist"><i class="fa-solid fa-circle-check" aria-hidden="true"></i></button>'}
+                ${lowPriority ? '' : '<button class="allowlist-add-btn" title="Add to your allowlist (marks it low-priority)" aria-label="Add to allowlist"><i class="fa-solid fa-circle-check" aria-hidden="true"></i></button>'}
                 ${osintLinks.length ? '<button class="row-links-btn" title="Show OSINT links"><i class="fa-solid fa-link" aria-hidden="true"></i> Links</button>' : ''}
                 <button class="defang-item-btn" title="Defang this IOC" aria-label="Defang this IOC"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i></button>
                 <button class="refang-item-btn" title="Refang this IOC" aria-label="Refang this IOC"><i class="fa-solid fa-link" aria-hidden="true"></i></button>
@@ -2054,7 +2056,7 @@ class SOCToolkit {
 
   exportIOCs(format = 'csv', rows = null) {
     // :not(.empty-state) — the no-results placeholder must not export as a blank row.
-    // Selected-row exports are explicit; export-all skips known-good rows.
+    // Selected-row exports are explicit; export-all skips low-priority rows.
     const items = rows || Array.from(document.querySelectorAll('.ioc-item:not(.empty-state)'))
       .filter(item => this._allowlistKeepForExport(item));
     const iocs = items.map(item => {
@@ -4854,11 +4856,14 @@ class SOCToolkit {
   }
   // === end f-enrich ===
 
-  // === allowlist: known-good suppression ===
-  // Thin glue over features/allowlist.js (SocAllowlist). Matched IOCs are not
-  // removed: rows are marked known-good (muted + badge + reason) and kept out
-  // of auto/bulk enrichment, the graph and Copy All / export-all unless the
-  // matching toggle is on. Config lives in chrome.storage.local `allowlist`.
+  // === allowlist: context labels and low-priority suppression ===
+  // Thin glue over features/allowlist.js (SocAllowlist). Every match gets a
+  // context badge (CDN, Cloud, Vendor, Internal, Reserved, Allowlist, Shared
+  // hosting) with the detail beside it. Only low-priority matches are muted
+  // and kept out of auto/bulk enrichment, the graph and Copy All /
+  // export-all unless the matching toggle is on; CDN and shared hosting are
+  // context only by default. Nothing is removed. Config lives in
+  // chrome.storage.local `allowlist` (key names predate the rename).
   _allowlistApi() {
     return typeof SocAllowlist !== 'undefined' ? SocAllowlist : null;
   }
@@ -4880,8 +4885,13 @@ class SOCToolkit {
     return c ? c.match(ioc) : null;
   }
 
+  _allowlistIsLowPriority(ioc) {
+    const m = this._allowlistMatch(ioc);
+    return !!(m && m.lowPriority);
+  }
+
   _allowlistFilter(iocs) {
-    return (iocs || []).filter((ioc) => !this._allowlistMatch(ioc));
+    return (iocs || []).filter((ioc) => !this._allowlistIsLowPriority(ioc));
   }
 
   _allowlistGraphIocs(iocs) {
@@ -4889,8 +4899,8 @@ class SOCToolkit {
     return cfg && cfg.graphKnownGood ? iocs : this._allowlistFilter(iocs);
   }
 
-  _allowlistIsKnownGoodRow(row) {
-    return !!(row && row.classList && typeof row.classList.contains === 'function' && row.classList.contains('known-good'));
+  _allowlistIsLowPriorityRow(row) {
+    return !!(row && row.classList && typeof row.classList.contains === 'function' && row.classList.contains('low-priority'));
   }
 
   // Accepts a row (.ioc-item) or an element inside one.
@@ -4899,33 +4909,36 @@ class SOCToolkit {
     if (!cfg || cfg.includeKnownGood || !el) return true;
     const isRow = el.classList && typeof el.classList.contains === 'function' && el.classList.contains('ioc-item');
     const row = isRow ? el : (typeof el.closest === 'function' ? el.closest('.ioc-item') : null);
-    return !this._allowlistIsKnownGoodRow(row);
+    return !this._allowlistIsLowPriorityRow(row);
   }
 
   _allowlistEmptyExportMessage(fallback) {
     const cfg = this._allowlistConfig();
-    const kg = Array.from(document.querySelectorAll('.ioc-item.known-good')).length;
-    if (cfg && !cfg.includeKnownGood && kg > 0) {
-      return `${fallback}: only known-good IOCs (turn on "Include known-good" in Settings > Allowlist)`;
+    const low = Array.from(document.querySelectorAll('.ioc-item.low-priority')).length;
+    if (cfg && !cfg.includeKnownGood && low > 0) {
+      return `${fallback}: only low-priority IOCs (turn on "Include low-priority in Copy All and exports" in Settings > Context labels)`;
     }
     return fallback;
   }
 
   _allowlistRowVisible(item) {
     const cfg = this._allowlistConfig();
-    return !(cfg && cfg.hideKnownGood && this._allowlistIsKnownGoodRow(item));
+    return !(cfg && cfg.hideKnownGood && this._allowlistIsLowPriorityRow(item));
   }
 
+  // Neutral context badge (label) with the detail beside it and in the tooltip.
   _allowlistBadgeHtml(match) {
     if (!match) return '';
-    const reason = this.escapeHtml(match.reason);
-    return `<span class="known-good-badge" title="Known-good: ${reason}">known-good</span>` +
-      `<span class="known-good-reason">${reason}</span>`;
+    const label = this.escapeHtml(match.label || '');
+    const detail = this.escapeHtml(match.detail || match.reason || '');
+    const scope = match.lowPriority ? 'low-priority' : 'context only, not suppressed';
+    return `<span class="context-badge" data-label="${label}" title="${label}: ${detail} (${scope})">${label}</span>` +
+      `<span class="context-detail">${detail}</span>`;
   }
 
-  // Header toggle "Hide known-good (N)" and per-row "Add to allowlist".
+  // Header toggle "Hide low-priority (N)" and per-row "Add to allowlist".
   _allowlistAfterRender(iocs) {
-    this._allowlistKnownGoodCount = (iocs || []).filter((ioc) => this._allowlistMatch(ioc)).length;
+    this._allowlistLowPriorityCount = (iocs || []).filter((ioc) => this._allowlistIsLowPriority(ioc)).length;
     this._allowlistRefreshHeader();
     document.querySelectorAll('.allowlist-add-btn').forEach((btn) => {
       btn.addEventListener('click', (e) => {
@@ -4939,10 +4952,10 @@ class SOCToolkit {
     const btn = document.getElementById('allowlistHideToggle');
     if (!btn) return;
     const cfg = this._allowlistConfig();
-    const n = this._allowlistKnownGoodCount || 0;
+    const n = this._allowlistLowPriorityCount || 0;
     const on = !!(cfg && cfg.hideKnownGood);
     btn.hidden = n === 0;
-    btn.textContent = `Hide known-good (${n})`;
+    btn.textContent = `Hide low-priority (${n})`;
     btn.setAttribute('aria-pressed', on ? 'true' : 'false');
     btn.classList.toggle('active', on);
   }
@@ -4979,7 +4992,7 @@ class SOCToolkit {
       btn.type = 'button';
       btn.id = 'allowlistHideToggle';
       btn.className = 'btn btn-small';
-      btn.title = 'Hide or show IOCs marked known-good by the allowlist';
+      btn.title = 'Hide or show low-priority IOCs (your allowlist, Internal, Reserved, Vendor, Cloud)';
       btn.hidden = true;
       btn.addEventListener('click', () => this._allowlistToggleHide());
       controls.appendChild(btn);
@@ -4992,6 +5005,7 @@ class SOCToolkit {
       allowlistBuiltinPrivateIps: (v) => ({ builtins: { privateIps: v } }),
       allowlistBuiltinLocalNames: (v) => ({ builtins: { localNames: v } }),
       allowlistBuiltinMajorInfra: (v) => ({ builtins: { majorInfra: v } }),
+      allowlistCdnLowPriority: (v) => ({ cdnLowPriority: v }),
     };
     Object.entries(toggles).forEach(([id, patch]) => {
       el(id)?.addEventListener('change', (e) => this._allowlistSave(patch(!!e.target.checked)));
@@ -5074,6 +5088,7 @@ class SOCToolkit {
     setCheck('allowlistBuiltinPrivateIps', cfg.builtins.privateIps);
     setCheck('allowlistBuiltinLocalNames', cfg.builtins.localNames);
     setCheck('allowlistBuiltinMajorInfra', cfg.builtins.majorInfra);
+    setCheck('allowlistCdnLowPriority', cfg.cdnLowPriority);
     const ta = el('allowlistEntries');
     if (ta) ta.value = cfg.entries;
     const errs = el('allowlistErrors');
@@ -5132,7 +5147,9 @@ class SOCToolkit {
       // Rows may show a defanged value; exports and enrichment use the live one.
       const value = X.shouldDefang(i) ? this.fangText(i.value) : i.value;
       const stored = this.enrichmentByIoc && this.enrichmentByIoc.get(value);
-      return { value, type: i.type, category: i.category, enrichment: stored ? stored.result : null };
+      const ctx = this._allowlistMatch({ value, type: i.type, category: i.category });
+      const context = ctx ? { label: ctx.label, detail: ctx.detail, lowPriority: !!ctx.lowPriority } : null;
+      return { value, type: i.type, category: i.category, enrichment: stored ? stored.result : null, context };
     });
     return X.build(format, rows, {
       defang: X.resolveDefang(format, this._fexportDefang),

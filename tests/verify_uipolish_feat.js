@@ -3,7 +3,7 @@
  * UI polish regressions:
  *   - Cases card: after "Save as new" (and Open) the list marks the case the
  *     header names as (open), not the previously open one.
- *   - Side panel / narrow widths: the CSS that keeps known-good rows and the
+ *   - Side panel / narrow widths: the CSS that keeps labelled rows and the
  *     bulk actions bar from overflowing horizontally is present.
  * Run with: node tests/verify_uipolish_feat.js
  */
@@ -132,21 +132,21 @@ async function main() {
     assert.ok(/@media \(max-width: 600px\)\s*\{\s*\.ioc-item \.ioc-value\s*\{[^}]*flex-basis:\s*100%/.test(css), 'narrow windows: value on its own line');
   });
 
-  await test('known-good reason ellipsizes within the panel width', () => {
+  await test('context label detail ellipsizes within the panel width', () => {
     const block = /<!-- allowlist -->\s*<style>([\s\S]*?)<\/style>/.exec(html);
     assert.ok(block, 'allowlist style block present');
-    const reason = ruleBody(block[1], '.known-good-reason');
-    assert.ok(reason, '.known-good-reason rule');
+    const reason = ruleBody(block[1], '.context-detail');
+    assert.ok(reason, '.context-detail rule');
     for (const decl of [/text-overflow:\s*ellipsis/, /white-space:\s*nowrap/, /overflow:\s*hidden/, /min-width:\s*0/, /flex:\s*0 1 auto/]) {
-      assert.ok(decl.test(reason), `.known-good-reason ${decl}`);
+      assert.ok(decl.test(reason), `.context-detail ${decl}`);
     }
-    assert.ok(/body\.panel \.known-good-reason\s*\{\s*max-width:\s*100%/.test(block[1]), 'side panel: reason capped at row width');
+    assert.ok(/body\.panel \.context-detail\s*\{\s*max-width:\s*100%/.test(block[1]), 'side panel: detail capped at row width');
   });
 
   await test('row markup still matches the selectors the CSS targets', () => {
     const src = fs.readFileSync(path.join(ROOT, 'popup.js'), 'utf8');
     // .ioc-item > div > div:first-child is the value/badges/actions line.
-    assert.ok(/<div class="ioc-item\$\{knownGood \? ' known-good' : ''\}"[^>]*>\s*<input type="checkbox" class="ioc-select"[^>]*\/>\s*<div class="ioc-main">\s*<div class="ioc-line">\s*<div class="ioc-value"/.test(src), 'row structure unchanged');
+    assert.ok(/<div class="ioc-item\$\{lowPriority \? ' low-priority' : ''\}"[^>]*>\s*<input type="checkbox" class="ioc-select"[^>]*\/>\s*<div class="ioc-main">\s*<div class="ioc-line">\s*<div class="ioc-value"/.test(src), 'row structure unchanged');
     assert.ok(/<div class="ioc-footer">[\s\S]*?<div class="ioc-bulk-actions">[\s\S]*?id="openVTSelectedBtn"/.test(html), 'footer structure unchanged');
   });
 

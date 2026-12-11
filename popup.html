@@ -1057,7 +1057,7 @@
     .ioc-graph-header button.collapsed #graphCollapseChevron,
     .ioc-list-header button.collapsed #expandAllLinksChevron { transform: rotate(-90deg); }
 
-    /* Rows: [select] TYPE value … known-good · verdict · actions.
+    /* Rows: [select] TYPE value … context label · evidence · actions.
        The type tag is moved to the front with order so values line up. */
     .ioc-item {
       display: flex;
@@ -2789,7 +2789,7 @@
         <a href="#settingsApiKeys">API keys</a>
         <a href="#settingsProviders">Enrichment providers</a>
         <a href="#settingsOsint">OSINT sources</a>
-        <a href="#allowlistSection">Allowlist</a>
+        <a href="#allowlistSection">Context labels</a>
         <div class="settings-index-group">Data &amp; privacy</div>
         <a href="#privacyConsentSection">Privacy &amp; consent</a>
         <a href="#askAiSettingsSection">Ask AI</a>
@@ -3043,46 +3043,70 @@
         </div>
         <!-- allowlist -->
         <style>
-          /* Known-good rows: the value and type step back, a quiet ok-tinted
-             badge carries the reason. No row-wide opacity, so text keeps AA. */
-          .ioc-item.known-good .ioc-value { color: var(--fg-muted); }
-          .ioc-item.known-good .ioc-type { --tc: var(--fg-subtle); }
-          .known-good-badge {
+          /* Context labels (CDN, Cloud, Vendor, Internal, Reserved, Allowlist,
+             Shared hosting): a neutral informational badge with the detail
+             beside it. Low-priority rows step back (value and type muted);
+             context-only rows (CDN, shared hosting) keep full weight. */
+          .ioc-item.low-priority .ioc-value { color: var(--fg-muted); }
+          .ioc-item.low-priority .ioc-type { --tc: var(--fg-subtle); }
+          .context-badge {
             display: inline-flex; align-items: center; height: 18px;
-            padding: 0 5px; border-radius: 3px; font-size: 10px; font-weight: 600;
-            letter-spacing: 0.04em; text-transform: uppercase;
-            border: 1px solid color-mix(in srgb, var(--success-color) 35%, transparent);
-            background: color-mix(in srgb, var(--success-color) 10%, transparent);
-            color: var(--success-color); white-space: nowrap;
+            padding: 0 5px; border-radius: 3px; font-size: 11px; font-weight: 600;
+            border: 1px solid var(--line);
+            background: var(--surface-3);
+            color: var(--fg-muted); white-space: nowrap; flex: none;
           }
-          .known-good-reason {
-            font-size: 11px; color: var(--text-secondary); max-width: 180px;
+          .context-detail {
+            font-size: 11px; color: var(--fg-muted); max-width: 180px;
             overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
             min-width: 0; flex: 0 1 auto;
           }
-          /* Narrow side panel: the reason shrinks with an ellipsis instead of
-             widening the known-good row past the panel. */
-          body.panel .known-good-reason { max-width: 100%; }
-          @media (max-width: 600px) { .known-good-reason { max-width: 100%; } }
+          /* Narrow side panel: the detail shrinks with an ellipsis instead of
+             widening the row past the panel. */
+          body.panel .context-detail { max-width: 100%; }
+          @media (max-width: 600px) { .context-detail { max-width: 100%; } }
+          /* Enrichment evidence: what each source reported, attributed. */
+          .row-status-chip.evidence {
+            display: inline-block; max-width: 240px; overflow: hidden; text-overflow: ellipsis;
+            line-height: 18px; text-transform: none; letter-spacing: 0; font-weight: 500;
+            font-size: 11px; font-variant-numeric: tabular-nums;
+          }
+          body.panel .row-status-chip.evidence { max-width: 150px; }
+          .summary-fact { color: var(--fg); }
+          .enrichment-facts { display: grid; gap: 2px; margin-bottom: 10px; font-size: var(--fs-xs); }
+          .enrichment-fact { display: flex; gap: 8px; min-width: 0; }
+          .enrichment-fact-source { flex: none; min-width: 96px; color: var(--fg-muted); }
+          .enrichment-fact-text { color: var(--fg); overflow-wrap: anywhere; }
+          .enrichment-fact.error .enrichment-fact-text { color: var(--fg-muted); }
+          .enrichment-verdict-badge { text-transform: none; letter-spacing: 0; }
+          /* Command Line Analyzer: findings grouped by ATT&CK tactic. */
+          .cmdline-summary { font-size: var(--fs-xs); color: var(--fg); }
+          .cmdline-tactic + .cmdline-tactic { margin-top: 8px; }
+          .cmdline-tactic-head {
+            font-size: 11px; font-weight: 600; color: var(--fg-muted);
+            text-transform: uppercase; letter-spacing: 0.04em; margin: 2px 0 4px;
+          }
+          .cmdline-tactic-count { font-weight: 500; }
           #allowlistHideToggle.active { background: var(--accent-soft); border-color: var(--accent); color: var(--fg); }
           #allowlistErrors { color: var(--warning-color); }
         </style>
         <div class="settings-section" id="allowlistSection">
           <div class="settings-section-header">
-            <i class="fa-solid fa-circle-check" aria-hidden="true"></i> Allowlist (known-good)
+            <i class="fa-solid fa-circle-check" aria-hidden="true"></i> Context labels and allowlist
           </div>
           <div class="settings-section-body">
-            <p class="settings-hint">Matching IOCs stay in the results, muted and badged known-good with the reason. They are skipped by auto-enrich, the graph and Copy All / export unless you include them below. Use the check button on a result row to add it here.</p>
+            <p class="settings-hint">Results get a context label: CDN, Cloud, Vendor, Internal, Reserved, Shared hosting, or Allowlist for your own entries. A label is context, not a judgment. Low-priority labels (Allowlist, Internal, Reserved, Vendor, Cloud) are muted and skipped by auto-enrich, the graph and Copy All / export unless you include them below. CDN and shared hosting stay in everything: malicious content is often served from them. Use the check button on a result row to add it to your allowlist.</p>
             <div class="settings-row-inline">
               <label class="settings-check">
-                <input type="checkbox" id="allowlistEnabled" checked> Mark known-good IOCs
+                <input type="checkbox" id="allowlistEnabled" checked> Show context labels
               </label>
               <span class="settings-hint" id="allowlistStatus"></span>
             </div>
-            <div class="settings-provider-grid" role="group" aria-label="Built-in allowlists">
-              <label><input type="checkbox" id="allowlistBuiltinPrivateIps" checked> Private / reserved IPs</label>
-              <label><input type="checkbox" id="allowlistBuiltinLocalNames" checked> localhost, .local, .internal, .corp, .lan</label>
-              <label title="microsoft.com, windowsupdate.com, google.com, gstatic.com, apple.com, Akamai, cloudflare.com, amazonaws.com (root only), github.com and a few more. Bare domains only: URLs on these sites and shared hosting (github.io, pages.dev, S3 buckets ...) are never suppressed."><input type="checkbox" id="allowlistBuiltinMajorInfra" checked> Major infrastructure domains</label>
+            <div class="settings-provider-grid" role="group" aria-label="Built-in low-priority lists">
+              <label title="Internal: private, CGNAT and link-local ranges. Reserved: documentation, loopback, multicast and other special-purpose ranges."><input type="checkbox" id="allowlistBuiltinPrivateIps" checked> Internal and reserved IPs</label>
+              <label title="Internal: localhost and .local, .internal, .corp, .lan names."><input type="checkbox" id="allowlistBuiltinLocalNames" checked> Internal names (localhost, .local, .internal, .corp, .lan)</label>
+              <label title="Vendor: microsoft.com, windowsupdate.com, google.com, gstatic.com, apple.com, akamai.com, cloudflare.com, github.com and a few more. Cloud: provider roots such as amazonaws.com and azure.com (root only). Bare domains only: URLs on these sites and shared hosting (github.io, pages.dev, S3 buckets ...) are never low-priority."><input type="checkbox" id="allowlistBuiltinMajorInfra" checked> Vendor and cloud provider domains</label>
+              <label title="CDN hosts (Akamai, CloudFront, Fastly, jsDelivr, unpkg, cdnjs, Azure CDN, Bunny ...) are always labelled CDN. Off: they stay in enrichment, the graph and exports, because CDNs serve malicious content too. On: bare CDN host names become low-priority; URLs on a CDN never do."><input type="checkbox" id="allowlistCdnLowPriority"> Treat CDN hosts as low-priority</label>
             </div>
             <div>
               <label class="settings-label-block" for="allowlistEntries">Your allowlist (one per line)</label>
@@ -3098,12 +3122,12 @@
             </div>
             <div class="settings-row-inline">
               <label class="settings-check">
-                <input type="checkbox" id="allowlistIncludeKnownGood"> Include known-good in Copy All and exports
+                <input type="checkbox" id="allowlistIncludeKnownGood"> Include low-priority in Copy All and exports
               </label>
             </div>
             <div class="settings-row-inline">
               <label class="settings-check">
-                <input type="checkbox" id="allowlistGraphKnownGood"> Show known-good in the IOC graph
+                <input type="checkbox" id="allowlistGraphKnownGood"> Show low-priority in the IOC graph
               </label>
             </div>
           </div>
