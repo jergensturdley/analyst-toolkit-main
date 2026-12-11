@@ -594,6 +594,52 @@ async function main() {
     assert.ok(html.includes('id="askAiSendLiveToggle"'), 'live toggle missing from settings');
   });
 
+  // ---------------------------------------------------------------- UI-8
+  console.log('\n--- UI-8: custom OSINT URL scheme ---');
+
+  await test('UI-8 _isSafeOsintUrl accepts https only', () => {
+    assert.strictEqual(toolkit._isSafeOsintUrl('https://intel.example/q={{IOC}}'), true);
+    for (const bad of ['http://intel.example/{{IOC}}', 'javascript:alert({{IOC}})', 'data:text/html,{{IOC}}',
+      ' JAVASCRIPT:alert(1)', 'https://', null, 42]) {
+      assert.strictEqual(toolkit._isSafeOsintUrl(bad), false, String(bad));
+    }
+  });
+
+  await test('UI-8 stored javascript:/http: sources are disabled on load with a notice and never linked', async () => {
+    const k2 = await loadPopupToolkit(ROOT, {
+      seed: { customOsintSources: [
+        { name: 'Evil', types: 'all', url: 'javascript:alert({{IOC}})' },
+        { name: 'Plain', types: 'all', url: 'http://intranet/{{IOC}}' },
+        { name: 'Good', types: 'all', url: 'https://good.example/?q={{IOC}}' },
+      ] },
+    });
+    const t2 = k2.toolkit;
+    assert.strictEqual(t2.customOsintSources.filter((x) => x.disabled).length, 2);
+    const links = t2.generateOSINTLinks('evil.com', 'domain').filter((l) => l.custom);
+    assert.strictEqual(JSON.stringify(links.map((l) => l.name)), JSON.stringify(['Good']));
+    assert.ok(k2.document.getElementById('osintSourcesList').innerHTML.includes('disabled: https only'),
+      'disabled sources must be flagged in Settings');
+  });
+
+  await test('UI-8 link build re-checks even if a bad source is injected after load', () => {
+    toolkit._osintLinksCache.clear();
+    toolkit.customOsintSources = [{ name: 'X', types: 'all', url: 'javascript:alert({{IOC}})' }];
+    const links = toolkit.generateOSINTLinks('1.2.3.4', 'ip');
+    assert.ok(!links.some((l) => /^javascript:/i.test(l.url)), JSON.stringify(links));
+    toolkit.customOsintSources = [];
+    toolkit._osintLinksCache.clear();
+  });
+
+  await test('UI-8 saving an http:// source is rejected', async () => {
+    document.getElementById('osintNameInput').value = 'Intra';
+    document.getElementById('osintTypesInput').value = 'all';
+    document.getElementById('osintUrlInput').value = 'http://intra.example/{{IOC}}';
+    document.getElementById('osintEditor').dataset.editIndex = '';
+    const notes = await withNotes(toolkit, () => toolkit.saveCustomOsintSource());
+    assert.strictEqual(toolkit.customOsintSources.length, 0, 'must not be added');
+    assert.ok(/https:\/\//.test(notes.join(' ')), notes.join(' | '));
+  });
+
   console.log('\nTest Summary:');
   console.log('  Passed:', passed);
   console.log('  Failed:', failed);

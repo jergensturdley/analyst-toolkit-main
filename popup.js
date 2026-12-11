@@ -2762,6 +2762,7 @@ class SOCToolkit {
 
     // Add custom OSINT sources
     for (const source of this.customOsintSources) {
+      if (!source || source.disabled || !this._isSafeOsintUrl(source.url)) continue; // https only (UI-8)
       if (source.types === 'all' || source.types === category) {
         const customUrl = source.url.replace(/\{\{IOC\}\}/g, enc);
         links.push({ name: source.name, url: customUrl, custom: true });
@@ -3306,7 +3307,20 @@ class SOCToolkit {
     return new Promise((resolve) => {
       try {
         chrome.storage.local.get(['customOsintSources'], (res) => {
-          this.customOsintSources = Array.isArray(res.customOsintSources) ? res.customOsintSources : [];
+          const stored = Array.isArray(res.customOsintSources) ? res.customOsintSources : [];
+          // Stored sources are re-validated on load (UI-8): an old or
+          // hand-edited javascript:/http: template is disabled, not rendered.
+          let disabled = 0;
+          this.customOsintSources = stored
+            .filter((src) => src && typeof src === 'object')
+            .map((src) => {
+              const safe = this._isSafeOsintUrl(src.url);
+              if (!safe) disabled++;
+              return Object.assign({}, src, { disabled: !safe });
+            });
+          if (disabled) {
+            this.showNotification(`${disabled} custom OSINT source(s) disabled: only https:// URLs are allowed. Edit them in Settings.`, 'error');
+          }
           resolve();
         });
       } catch (e) {
@@ -3319,7 +3333,7 @@ class SOCToolkit {
 
   saveCustomOsintSources() {
     try {
-      chrome.storage.local.set({ customOsintSources: this.customOsintSources });
+      this._storageSet({ customOsintSources: this.customOsintSources }, 'Failed to save OSINT sources');
       // Clear OSINT links cache when custom sources change
       this._osintLinksCache.clear();
       // Update bulk preference selector to reflect current custom sources
@@ -3428,6 +3442,7 @@ class SOCToolkit {
       <div class="osint-source-item" draggable="true" data-osint-index="${index}">
         <div class="osint-source-header">
           <div class="osint-source-name">${this.escapeHtml(source.name)}</div>
+          ${source.disabled ? '<div class="osint-source-type" style="color:var(--danger-color);" title="Only https:// URLs are allowed. Edit the source to re-enable it.">disabled: https only</div>' : ''}
           <div class="osint-source-type">${this.escapeHtml(source.types)}</div>
         </div>
         <div class="osint-source-url">${this.escapeHtml(source.url)}</div>
@@ -3569,10 +3584,11 @@ class SOCToolkit {
       return;
     }
 
-    // Only http(s) schemes — block javascript:/data: and other unexpected schemes
-    // from being stored and later turned into a clickable link.
-    if (!/^https?:\/\//i.test(url)) {
-      this.showNotification('URL must start with http:// or https://', 'error');
+    // https only (UI-8): block javascript:/data:/http: from being stored and
+    // later turned into a clickable link. Checked again on load and at
+    // link-build time.
+    if (!this._isSafeOsintUrl(url)) {
+      this.showNotification('URL must start with https://', 'error');
       return;
     }
 
@@ -3916,6 +3932,19 @@ class SOCToolkit {
         resolve(false);
       }
     });
+  }
+
+  // Custom OSINT URL templates must be absolute https:// URLs (UI-8).
+  _isSafeOsintUrl(url) {
+    if (typeof url !== 'string') return false;
+    const trimmed = url.trim();
+    if (!/^https:\/\//i.test(trimmed)) return false;
+    try {
+      const u = new URL(trimmed.replace(/\{\{IOC\}\}/g, 'ioc'));
+      return u.protocol === 'https:' && !!u.hostname;
+    } catch (e) {
+      return false;
+    }
   }
 
   // === end popup ===
