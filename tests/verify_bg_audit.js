@@ -209,7 +209,8 @@ const vtIpBody = () => jsonResponse({ data: { attributes: { asn: 15169, as_owner
 
   await test('BG-1: fully successful aggregate keeps the full TTL', async () => {
     bg.resetState();
-    storageData.enrichmentProviders = { virustotal: false };
+    // crt.sh only: the stub answers every URL with crt.sh JSON.
+    storageData.enrichmentProviders = { virustotal: false, rdap: false, dns: false };
     bg.setFetchImpl(() => jsonResponse([{ name_value: 'a.example.net' }]));
     await bg.dispatch({ action: 'agentEnrich', iocType: 'domain', ioc: 'example.net' });
     const entry = storageData['agent2_domain_domain_example.net'];

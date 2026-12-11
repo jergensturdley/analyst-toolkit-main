@@ -2811,6 +2811,10 @@
           <label><input type="checkbox" id="providerToggle_urlhaus" checked> URLhaus</label>
           <label><input type="checkbox" id="providerToggle_phishtank" checked> PhishTank</label>
           <label><input type="checkbox" id="providerToggle_crtsh" checked> crt.sh</label>
+          <!-- f-enrich -->
+          <label title="Registration date, registrar, status and nameservers via rdap.org"><input type="checkbox" id="providerToggle_rdap" checked> RDAP (domain age)</label>
+          <label title="Current A/AAAA/MX/NS/TXT via DNS-over-HTTPS (Cloudflare, Google fallback)"><input type="checkbox" id="providerToggle_dns" checked> DNS (DoH)</label>
+          <!-- end f-enrich -->
         </div>
         <div class="settings-row-inline">
           <label class="settings-label" style="min-width:auto;">
@@ -3070,6 +3074,7 @@
   
   <div id="floatResizeGrip" class="resize-grip" aria-hidden="true" title="Drag to resize"></div>
 
+  <script src="features/md5.js"></script>
   <script src="triage_prompt.js"></script>
   <script src="popup.js"></script>
 </body>

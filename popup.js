@@ -1069,6 +1069,7 @@ class SOCToolkit {
     el('hashFileBtn')?.addEventListener('click', () => this.hashSelectedFile());
     el('copyFileHashBtn')?.addEventListener('click', () => this.copyFileHashes());
     el('fileHashInput')?.addEventListener('change', (e) => this.handleFileSelection(e));
+    this._fenrichWireProviderToggles();
 
     // Tools tab
     el('transformRunBtn')?.addEventListener('click', () => this.runTextTool());
@@ -4712,6 +4713,49 @@ class SOCToolkit {
 
   // === end popup ===
 
+  // === f-enrich: MD5 file hashing + RDAP/DNS provider toggles ===
+  // Files above this size get a warning: the whole file is read into memory
+  // once (Web Crypto needs one buffer) and three digests run over it.
+  static get FENRICH_LARGE_FILE_BYTES() { return 500 * 1024 * 1024; }
+
+  _fenrichSizeWarning(size) {
+    return Number(size) > SOCToolkit.FENRICH_LARGE_FILE_BYTES
+      ? ' - large file (>500 MB): hashing reads it all into memory and may be slow'
+      : '';
+  }
+
+  async _fenrichFileMd5(arrayBuffer) {
+    try {
+      const md5 = typeof SocMD5 !== 'undefined' ? SocMD5 : null;
+      if (!md5) return 'MD5 unavailable';
+      return await md5.hashArrayBuffer(arrayBuffer);
+    } catch (error) {
+      console.error('Error calculating MD5:', error);
+      return 'Error calculating hash';
+    }
+  }
+
+  // Same storage contract as the built-in provider list (enrichmentProviders[pid]).
+  _fenrichWireProviderToggles() {
+    const ids = ['rdap', 'dns'];
+    chrome.storage.local.get(['enrichmentProviders'], (res) => {
+      const saved = (res && res.enrichmentProviders) || {};
+      ids.forEach((pid) => {
+        const input = document.getElementById(`providerToggle_${pid}`);
+        if (!input) return;
+        input.checked = saved[pid] !== false;
+        input.addEventListener('change', () => {
+          chrome.storage.local.get(['enrichmentProviders'], (r2) => {
+            const prefs = (r2 && r2.enrichmentProviders) || {};
+            prefs[pid] = input.checked;
+            this._storageSet({ enrichmentProviders: prefs }, 'Failed to save provider settings');
+          });
+        });
+      });
+    });
+  }
+  // === end f-enrich ===
+
   // === IOC Graph Visualization ===
   generateIOCGraph(iocs) {
     const graphContainer = document.getElementById('iocGraph');
@@ -6308,7 +6352,7 @@ class SOCToolkit {
     const resultsDiv = document.getElementById('fileHashResults');
 
     if (file) {
-      fileNameSpan.textContent = `${file.name} (${this.formatBytes(file.size)})`;
+      fileNameSpan.textContent = `${file.name} (${this.formatBytes(file.size)})${this._fenrichSizeWarning(file.size)}`;
       hashBtn.style.display = 'inline-block';
       resultsDiv.style.display = 'none';
       this.selectedFile = file;
@@ -6334,17 +6378,17 @@ class SOCToolkit {
     try {
       const arrayBuffer = await this.selectedFile.arrayBuffer();
 
-      // Calculate hashes. MD5 is intentionally omitted: the Web Crypto API does
-      // not implement it, and the popup's FNV-1a helper is a 32-bit
-      // identifier — not a real MD5 — so surfacing it as a file MD5 would emit a
-      // bogus IOC.
-      const [sha1Hash, sha256Hash] = await Promise.all([
+      // Web Crypto has no MD5; features/md5.js hashes the same buffer in
+      // chunks (no second copy).
+      const [md5Hash, sha1Hash, sha256Hash] = await Promise.all([
+        this._fenrichFileMd5(arrayBuffer),
         this.calculateHash(arrayBuffer, 'SHA-1'),
         this.calculateHash(arrayBuffer, 'SHA-256')
       ]);
 
       const results = `File: ${this.selectedFile.name}
 Size: ${this.formatBytes(this.selectedFile.size)}
+MD5:    ${md5Hash}
 SHA1:   ${sha1Hash}
 SHA256: ${sha256Hash}
 Type:   ${this.selectedFile.type || 'Unknown'}`;
