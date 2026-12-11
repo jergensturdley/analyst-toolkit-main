@@ -42,6 +42,7 @@ REQUIRED=(
   regex_worker.js
   tlds.js
   vis-network.js
+  features/investigations.js
   icons/icon16.png
   icons/icon32.png
   icons/icon48.png
