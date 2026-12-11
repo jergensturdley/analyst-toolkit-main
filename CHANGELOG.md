@@ -2,6 +2,20 @@
 
 All notable changes to the SOC Analyst Toolkit will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- Enrichment shows what each source reported, attributed to the source (`VT 12/70 · AbuseIPDB 85% · URLhaus: listed`, "no data" when a source has nothing) on result rows, in the enrichment panel and in toasts. The merged risk score, risk bar and verdict chips are gone: alerts already come from a security tool, and the analyst decides
+- Command Line Analyzer: no overall verdict, score or per-finding severity. A summary line (`Observed: N techniques (...)`) and findings grouped by ATT&CK tactic, most notable first; the empty state says "No known techniques matched. Absence of a match is not evidence of safety."
+- Known-good is now context labels: CDN, Cloud, Vendor, Internal, Reserved, Shared hosting and Allowlist, shown as a neutral badge with the detail. Low-priority (Allowlist, Internal, Reserved, Vendor, Cloud) keeps the old suppression; CDN and shared hosting are labelled for context only and stay in enrichment, the graph and exports. New setting "Treat CDN hosts as low-priority" (off). Stored settings keep their keys
+- Exports carry attributed source facts instead of verdict/score (CSV `Evidence`/`Sources` columns, JSON `evidence`/`sources[].fact`, STIX `x_soc_enrichment.sources[].fact`, MISP comment) and the context label (CSV `Context`, JSON `context`, STIX `x_soc_context`). STIX `indicator_types` is `unknown`; MISP `to_ids` is false and `threat_level_id` is 4 (undefined) so the analyst sets them
+- Saved cases keep each source's fact so restored rows show the same evidence
+
+### Fixed
+
+- Command Line Analyzer: the Run-key rule now cites T1547.001 (Registry Run Keys), not T1547.010 (Port Monitors)
+
 ## [0.7.0] - 2026-12-10
 
 Full QA audit of 0.6.2 (`docs/AUDIT-0.6.2.md`) plus the features it surfaced.

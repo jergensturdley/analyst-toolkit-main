@@ -25,7 +25,7 @@ mistaken for IPs and domains.
 | Group | Types |
 |---|---|
 | Network | IPv4, IPv6, CIDR, IP:port, domains, URLs (http, ftp, smb, tcp, ws, ldap, rdp, s3, gs, stratum+tcp, ...), email, MAC, ASN, onion |
-| Files and hashes | MD5, SHA-1, SHA-256, SHA-384, SHA-512, ssdeep, TLSH, Windows/UNC/Unix paths, risky filenames |
+| Files and hashes | MD5, SHA-1, SHA-256, SHA-384, SHA-512, ssdeep, TLSH, Windows/UNC/Unix paths, executable and script filenames |
 | Host | Registry keys, named pipes, SIDs, GUIDs, labelled alert fields (`Hostname=`, `User=`, `ParentImage=`) |
 | Threat intel | CVE, CWE, MITRE ATT&CK techniques, tactics, software and groups |
 | Cloud and secrets | AWS ARNs and access key IDs, S3/Azure/GCS URLs, webhook and exfil endpoints, JWTs |
@@ -41,21 +41,29 @@ mistaken for IPs and domains.
   `{{IOC_B64}}`, `{{IOC_DEFANGED}}`, `{{IOC_LOWER}}`, `{{TYPE}}`,
   `{{DOMAIN}}`, `{{IP}}`, `{{FILENAME}}`), a per-source type picker, and an
   optional recommended pack. HTTPS only.
-- **Enrichment** with verdict chips, from the providers you enable (see
+- **Enrichment** that shows what each provider reported, attributed
+  (`VT 12/70 · AbuseIPDB 85% · URLhaus: listed`), from the providers you enable (see
   [Enrichment providers](#enrichment-providers)). Manual by default;
-  auto-enrich is opt-in and asks for consent once.
-- **Allowlist** of known-good indicators: built-in lists (private ranges,
-  local hostnames, major infrastructure) plus your own domains, `*.domain`,
-  IPs, CIDRs and hashes. Matches stay visible with a badge but are skipped by
-  enrichment, the graph, copy and export.
+  auto-enrich is opt-in and asks for consent once. The toolkit adds no risk
+  score or verdict of its own: the alert already came from a security tool,
+  and you decide.
+- **Context labels**: CDN, Cloud, Vendor, Internal, Reserved, Shared hosting,
+  and Allowlist for your own domains, `*.domain`, IPs, CIDRs and hashes.
+  A label says what an indicator is, not that it is harmless. Low-priority
+  labels (Allowlist, Internal, Reserved, Vendor, Cloud) stay visible but are
+  skipped by enrichment, the graph, copy and export. CDN and shared hosting
+  are labelled for context only, since malicious content is often served from
+  them; a setting can treat CDN hosts as low-priority.
 
 ### Understand
 
 - **Command Line Analyzer** (Tools tab): explains Windows, Linux and macOS
-  command lines in plain English. 70 heuristics mapped to MITRE ATT&CK; decodes
-  nested Base64, gzip/deflate and char-code payloads up to three layers;
-  flags caret, backtick, mixed-case and `%VAR%` obfuscation; links every
-  indicator it finds. Advisory score, not a verdict.
+  command lines in plain English. 70 heuristics mapped to MITRE ATT&CK
+  techniques and grouped by tactic (Execution, Defense evasion, Command and
+  control, Persistence, ...); decodes nested Base64, gzip/deflate and
+  char-code payloads up to three layers; flags caret, backtick, mixed-case
+  and `%VAR%` obfuscation; links every indicator it finds. It lists what it
+  observed, with no score or verdict.
 - **Relationship graph** between indicators, exportable as PNG or SVG.
 - **Ask AI**: builds a triage prompt for the AI chat you pick (Claude,
   ChatGPT, Gemini, Copilot, Perplexity, Mistral or any URL). A preview shows
@@ -67,8 +75,9 @@ mistaken for IPs and domains.
 ### Share and keep
 
 - **Export** CSV, JSON, Markdown, Markdown with links, Obsidian graph,
-  STIX 2.1 bundle or MISP event. Enrichment verdicts are included when
-  present; defanging is a per-format option.
+  STIX 2.1 bundle or MISP event. What each enrichment source reported and
+  the context label are included when present; defanging is a per-format
+  option.
 - **Cases**: save the current analysis as a named investigation with notes
   and tags, restore it later, compare two cases, and see a timeline.
 - **Snippets**: a searchable library for queries, notes and response

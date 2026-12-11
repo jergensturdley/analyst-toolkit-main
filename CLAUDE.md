@@ -48,7 +48,8 @@ No linter, formatter, or bundler is configured. All three suites load the real `
 | `popup.html` / `popup.js` | The toolbar popup UI. The `SOCToolkit` class owns state, IOC parsing, OSINT link generation, graph rendering, snippets, settings, Ask-AI panel, command-line heuristics (`CMDLINE_RULES`) |
 | `background.js` | MV3 service worker. Owns cross-origin fetch (popup can't fetch directly), `RateLimiter` (background.js:51), cache I/O, the central `chrome.runtime.onMessage` router (background.js:2199), context menus, notifications |
 | `triage_prompt.js` | Ask AI prompt builder (UMD: loaded by popup.html before popup.js, `require`d by tests). Defangs IOCs by default and fences pasted context with a random per-prompt id |
-| `features/allowlist.js` | Allowlist / known-good matcher (`globalThis.SocAllowlist`, plain script loaded by popup.html before `triage_prompt.js`, `require`d by tests). popup.js glue is the `// === allowlist:` block |
+| `features/allowlist.js` | Context labels + allowlist matcher (`globalThis.SocAllowlist`: CDN, Cloud, Vendor, Internal, Reserved, Shared hosting, Allowlist; `lowPriority` decides suppression). Plain script loaded by popup.html before `triage_prompt.js`, `require`d by tests. popup.js glue is the `// === allowlist:` block |
+| `features/evidence.js` | Attributed enrichment facts (`globalThis.SocEvidence`): "VT 12/70 · AbuseIPDB 85%". The UI never shows `summary.verdict`/`riskScore`; rows, panel, toasts, exports and cases use this |
 | `regex_worker.js` | Web Worker for the Tools tab regex tester; the popup terminates it after 500 ms so catastrophic patterns cannot freeze the UI |
 | `content.js` | Injected **on demand** via `chrome.scripting.executeScript` (`ensureContentScript` in background.js) — there is no `content_scripts` block in the manifest, so it is not auto-injected into every page. Handles `copyToClipboard` (replies only after the clipboard write settles), `toggleSnippets`, page-snippet UI (closed shadow root, trusted events only). Listens via its own `chrome.runtime.onMessage` |
 | `tlds.js` | TLD allow-list used for domain extraction |
@@ -101,7 +102,7 @@ State lives in `chrome.storage.local` under namespaced keys:
 
 - `snippets`, `socSettings`, `savedIOCInput` / `lastAnalysisResults` / `savedIOCInputAt` — popup state. The saved input is only written when `socSettings.rememberInput` is on (default) and expires after `socSettings.rememberInputHours` (default 24)
 - `agent_<agentId>_<iocType>_<ioc>` — enrichment cache
-- `allowlist` — known-good suppression config (built-in toggles, user entries text, hide/include/graph toggles); see `features/allowlist.js`
+- `allowlist`: context-label / low-priority config (built-in toggles, user entries text, hide/include/graph toggles, `cdnLowPriority`); key names `hideKnownGood`/`includeKnownGood`/`graphKnownGood` predate the rename and are kept for compatibility; see `features/allowlist.js`
 - `pdns_cache_<domain>`, `asn_cache_<ip>` — passive DNS / ASN lookups
 - `virustoolApiKey` (and similar `<provider>ApiKey`) — user-supplied API keys
 - Custom OSINT sources, theme, agent config — all keys live in `chrome.storage.local`; grep there before adding new top-level keys.

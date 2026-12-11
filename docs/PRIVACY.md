@@ -18,7 +18,7 @@ sent to the author:
   input" is on (default on, forgotten after 24 hours; Settings > Privacy &
   Consent turns it off, changes the retention or clears it now)
 - Named investigations (cases) you save, including notes and tags
-- Your allowlist of known-good indicators
+- Your allowlist and context-label settings
 - Custom OSINT sources and Ask AI settings
 - API keys you enter for enrichment providers
 - Cached enrichment results (expire after 10 minutes to 30 days depending on
