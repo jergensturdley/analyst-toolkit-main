@@ -130,7 +130,7 @@ async function main() {
   // used to call saveSettings() with constructor defaults, so auto-enrich
   // (and every other setting) reset to off on the next popup open.
   await test('popup: a tool-card toggle before settings load does not reset auto-enrich', async () => {
-    const seed = { socSettings: { autoEnrich: true, autoAnalyze: false, theme: 'dark' } };
+    const seed = { socSettings: { autoEnrich: true, autoAnalyze: false, theme: 'ember' } };
     const { toolkit, storage } = await loadPopupToolkit(ROOT, {
       seed,
       beforeRun: (sandbox) => {
@@ -156,7 +156,7 @@ async function main() {
     assert.strictEqual(toolkit.autoEnrich, true);
     assert.strictEqual(saved.autoEnrich, true, 'stored autoEnrich was overwritten: ' + JSON.stringify(saved));
     assert.strictEqual(saved.autoAnalyze, false);
-    assert.strictEqual(saved.theme, 'dark');
+    assert.strictEqual(saved.theme, 'ember');
   });
 
   await test('Firefox build declares websiteContent as optional data collection', () => {

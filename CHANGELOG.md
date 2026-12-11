@@ -2,31 +2,13 @@
 
 All notable changes to the SOC Analyst Toolkit will be documented in this file.
 
-## [Unreleased]
-
-### Changed
-
-- New theme set built for long shifts: Arc (default), Ember, Graphite, Dusk, Paper, Frost and High Contrast. Coffee, Monokai, Oceanic, Solarized, Earth and Midnight are retired; a saved choice moves to the closest new theme (Coffee/Earth → Ember, Monokai → Graphite, Oceanic/Solarized → Dusk, Midnight → Arc)
-- Auto (System) uses Paper in light mode
-- All palettes meet WCAG AA for text, and verdict colors stay distinct for red-green color blindness
-- The IOC graph follows the active theme instead of always drawing Arc colors
-- Enrichment shows what each source reported, attributed to the source (`VT 12/70 · AbuseIPDB 85% · URLhaus: listed`, "no data" when a source has nothing) on result rows, in the enrichment panel and in toasts. The merged risk score, risk bar and verdict chips are gone: alerts already come from a security tool, and the analyst decides
-- Command Line Analyzer: no overall verdict, score or per-finding severity. A summary line (`Observed: N techniques (...)`) and findings grouped by ATT&CK tactic, most notable first; the empty state says "No known techniques matched. Absence of a match is not evidence of safety."
-- Known-good is now context labels: CDN, Cloud, Vendor, Internal, Reserved, Shared hosting and Allowlist, shown as a neutral badge with the detail. Low-priority (Allowlist, Internal, Reserved, Vendor, Cloud) keeps the old suppression; CDN and shared hosting are labelled for context only and stay in enrichment, the graph and exports. New setting "Treat CDN hosts as low-priority" (off). Stored settings keep their keys
-- Exports carry attributed source facts instead of verdict/score (CSV `Evidence`/`Sources` columns, JSON `evidence`/`sources[].fact`, STIX `x_soc_enrichment.sources[].fact`, MISP comment) and the context label (CSV `Context`, JSON `context`, STIX `x_soc_context`). STIX `indicator_types` is `unknown`; MISP `to_ids` is false and `threat_level_id` is 4 (undefined) so the analyst sets them
-- Saved cases keep each source's fact so restored rows show the same evidence
-
-### Fixed
-
-- Command Line Analyzer: the Run-key rule now cites T1547.001 (Registry Run Keys), not T1547.010 (Port Monitors)
-
-## [0.7.0] - 2026-12-10
+## [0.7.0] - 2026-12-11
 
 Full QA audit of 0.6.2 (`docs/AUDIT-0.6.2.md`) plus the features it surfaced.
 
 ### Added
 
-- New IOC types: Windows/UNC/Unix paths, risky filenames, registry keys, CIDR, IP:port, non-web URL schemes (ftp, smb, tcp, ws, ldap, rdp, stratum+tcp, s3, gs), cloud identifiers (AWS ARNs and access key IDs, S3/Azure/GCS URLs), webhook and exfil endpoints, bare v3 onion, SIDs, GUIDs, SHA384, ssdeep, TLSH, JA3/JA3S/JA4, ASNs, ATT&CK tactic/software/group IDs, CWE, user-agents, named pipes, JWTs, XMR/LTC/TRX/BCH, and labelled alert fields (Hostname, User, Image)
+- New IOC types: Windows/UNC/Unix paths, executable and script filenames, registry keys, CIDR, IP:port, non-web URL schemes (ftp, smb, tcp, ws, ldap, rdp, stratum+tcp, s3, gs), cloud identifiers (AWS ARNs and access key IDs, S3/Azure/GCS URLs), webhook and exfil endpoints, bare v3 onion, SIDs, GUIDs, SHA384, ssdeep, TLSH, JA3/JA3S/JA4, ASNs, ATT&CK tactic/software/group IDs, CWE, user-agents, named pipes, JWTs, XMR/LTC/TRX/BCH, and labelled alert fields (Hostname, User, Image)
 - Command Line Analyzer: decodes every Base64 blob up to three layers (including gzip/deflate payloads and char-code arrays), 32 new Windows/Linux/macOS rules (shadow copy and log wiping, credential dumping, Defender tampering, psexec, rclone exfil, reverse shells, tunnels, miners, sudoers/LD_PRELOAD/setuid, LaunchAgents, quarantine removal)
 - Allowlist: built-in known-good lists plus your own entries (domains, `*.domain`, IPs, CIDR, hashes); matches are marked, not deleted, and skipped by enrichment, graph, copy and export
 - STIX 2.1 bundle and MISP event export carrying enrichment verdicts; enrichment columns and a per-format defang option for CSV/JSON/Markdown
@@ -45,6 +27,15 @@ Full QA audit of 0.6.2 (`docs/AUDIT-0.6.2.md`) plus the features it surfaced.
 - Ask AI prompts defang indicators by default and fence pasted text as untrusted data
 - Custom OSINT sources must use https
 - Saved input from earlier versions is cleared on first open (it had no timestamp)
+- New theme set built for long shifts: Arc (default), Ember, Graphite, Dusk, Paper, Frost and High Contrast. Coffee, Monokai, Oceanic, Solarized, Earth and Midnight are retired; a saved choice moves to the closest new theme (Coffee/Earth → Ember, Monokai → Graphite, Oceanic/Solarized → Dusk, Midnight → Arc)
+- Auto (System) uses Paper in light mode
+- All palettes meet WCAG AA for text, and verdict colors stay distinct for red-green color blindness
+- The IOC graph follows the active theme instead of always drawing Arc colors
+- Enrichment shows what each source reported, attributed to the source (`VT 12/70 · AbuseIPDB 85% · URLhaus: listed`, "no data" when a source has nothing) on result rows, in the enrichment panel and in toasts. The merged risk score, risk bar and verdict chips are gone: alerts already come from a security tool, and the analyst decides
+- Command Line Analyzer: no overall verdict, score or per-finding severity. A summary line (`Observed: N techniques (...)`) and findings grouped by ATT&CK tactic, most notable first; the empty state says "No known techniques matched. Absence of a match is not evidence of safety."
+- Known-good is now context labels: CDN, Cloud, Vendor, Internal, Reserved, Shared hosting and Allowlist, shown as a neutral badge with the detail. Low-priority (Allowlist, Internal, Reserved, Vendor, Cloud) keeps the old suppression; CDN and shared hosting are labelled for context only and stay in enrichment, the graph and exports. New setting "Treat CDN hosts as low-priority" (off). Stored settings keep their keys
+- Exports carry attributed source facts instead of verdict/score (CSV `Evidence`/`Sources` columns, JSON `evidence`/`sources[].fact`, STIX `x_soc_enrichment.sources[].fact`, MISP comment) and the context label (CSV `Context`, JSON `context`, STIX `x_soc_context`). STIX `indicator_types` is `unknown`; MISP `to_ids` is false and `threat_level_id` is 4 (undefined) so the analyst sets them
+- Saved cases keep each source's fact so restored rows show the same evidence
 
 ### Fixed
 
@@ -58,6 +49,7 @@ Full QA audit of 0.6.2 (`docs/AUDIT-0.6.2.md`) plus the features it surfaced.
 - Regex tester could freeze the popup (now runs in a worker with a timeout)
 - Consent dialog granted consent on Enter over Deny; Escape cleared the analysis with no undo
 - Keyboard shortcuts on macOS, screen-reader labels and tab state, storage write errors, and stale docs
+- Command Line Analyzer: the Run-key rule now cites T1547.001 (Registry Run Keys), not T1547.010 (Port Monitors)
 
 ### Removed
 

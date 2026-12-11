@@ -212,7 +212,7 @@ Individual buttons for:
 - Saved choices from earlier versions move to the closest palette: Coffee and Earth → Ember, Monokai → Graphite, Oceanic and Solarized → Dusk, Midnight → Arc
 
 ### Theme Features
-- Muted surfaces and off-white / off-black text; color is kept for verdicts, severity, known-good and the primary action
+- Muted surfaces and off-white / off-black text; color is kept for provider verdicts, context labels stay neutral, and the primary action gets the accent
 - Every text and background pair meets WCAG AA (checked by `tests/verify_theme_contrast.js`)
 - Verdict colors (malicious, suspicious, clean) differ in lightness as well as hue, so they stay apart with red-green color blindness
 - The IOC graph uses the active theme's type colors and re-colors when the theme changes

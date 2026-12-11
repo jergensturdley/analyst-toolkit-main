@@ -374,7 +374,7 @@ Website content: when the user turns on auto-enrich, indicators (IP addresses, d
 
 | Version | Date | Notes |
 |---|---|---|
-| 0.7.0 | 2026-12-10 | QA audit fixes (enrichment retries, rate limits, caching, privacy, IOC extraction accuracy and speed); new IOC types; deeper command-line decoding and rules; allowlist; STIX 2.1 / MISP export; Ask AI redaction preview; named cases; RDAP and DNS enrichment; MD5 file hashing; OSINT URL placeholders |
+| 0.7.0 | 2026-12-11 | QA audit fixes (enrichment retries, rate limits, caching, privacy, IOC extraction accuracy and speed); new IOC types; deeper command-line decoding and rules; allowlist with context labels (CDN, Vendor, Internal...); source-attributed evidence instead of risk scores; calmer UI with seven new themes; STIX 2.1 / MISP export; Ask AI redaction preview; named cases; RDAP and DNS enrichment; MD5 file hashing; OSINT URL placeholders |
 | 0.6.2 | 2026-10-30 | Command Line Analyzer: local heuristics explain Windows and sh/bash command lines in plain English, with obfuscation stripping, inline Base64 decoding, MITRE links, and OSINT pivots; tabs reordered (Tools second) |
 | 0.6.1 | 2026-10-26 | Actions menu moved to the toolbar; IOC results scroll full-height with a compact type tally; browser extension ID detection; Scamalytics IP enrichment; host permissions trimmed to API hosts; threat.rip removed (offline) |
 | 0.6.0 | 2026-10-07 | Tools tab hardening: safer live regex (match cap, screen-reader summary), keyboard- and touch-friendly resize grips, reliable card state persistence |
