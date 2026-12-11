@@ -106,7 +106,7 @@ Real-time visualization showing:
 | Shortcut | Action |
 |----------|--------|
 | `Ctrl+Shift+S` | Open toolkit |
-| `Ctrl+Shift+T` | Toggle snippets |
+| `Alt+Shift+S` | Toggle snippets |
 | `Ctrl+Alt+L` | Show snippet list |
 | `Ctrl+Enter` | Analyze IOCs |
 

@@ -1,7 +1,7 @@
 // SOC Analyst Toolkit - Popup JavaScript
 "use strict";
 
-// Note: HTML escaping is provided by SOCToolkit#escapeHtml (popup.js:2010).
+// Note: HTML escaping is provided by SOCToolkit#escapeHtml (in the IOC helpers section).
 // Call sites in this file use `this.escapeHtml(...)` so the class method is
 // resolved; do not introduce a top-level `escapeHtml` that would shadow it.
 
@@ -134,6 +134,12 @@ function validateAskAiTargetUrl(url) {
 
 const AUTO_ENRICH_CAP = 5; // ponytail: fixed cap; expose in settings only if quota complaints arrive
 
+// Regex tester budget (UI-3): patterns run in regex_worker.js and the worker
+// is terminated after REGEX_TIMEOUT_MS; input text is capped so a huge paste
+// cannot stall the worker hand-off either.
+const REGEX_TIMEOUT_MS = 500;
+const REGEX_TEXT_LIMIT = 200000;
+
 class SOCToolkit {
   constructor() {
     this.currentTab = 'ioc';
@@ -151,6 +157,13 @@ class SOCToolkit {
     this.currentTheme = 'arc'; // Default theme
     this.tlds = new Set();
     this.autoEnrich = false;
+    // Privacy (UI-6): persist pasted input/results across opens, and forget
+    // them after N hours (0 = keep until cleared).
+    this.rememberInput = true;
+    this.rememberInputHours = 24;
+    // Ask AI (UI-7): indicators go into the prompt defanged unless the
+    // analyst opts in to live values.
+    this.askAiSendLive = false;
     this.graphCollapsed = false;
     this.linksExpanded = false;
     this.activeFilter = 'all';
@@ -191,9 +204,14 @@ class SOCToolkit {
   }
 
   async init() {
+    // Each init step is isolated (UI-1): one bad stored record must not abort
+    // the rest of init (OSINT sources, pending analysis, TLDs).
+    const step = (name, fn) => this._initStep(name, fn);
     // Version label reads from the manifest so it cannot drift from the release.
-    const versionLabel = document.getElementById('versionLabel');
-    if (versionLabel) versionLabel.textContent = `v${chrome.runtime.getManifest().version}`;
+    step('version label', () => {
+      const versionLabel = document.getElementById('versionLabel');
+      if (versionLabel) versionLabel.textContent = `v${chrome.runtime.getManifest().version}`;
+    });
 
     // The background opens the floating window at popup.html?float=1 and the
     // side panel at popup.html?panel=1; the toolbar popup loads without a
@@ -206,33 +224,93 @@ class SOCToolkit {
     }
     this.panelMode = new URLSearchParams(location.search).has('panel');
 
-    this.setupEventListeners();
-    this.setupSystemThemeListener(); // Listen for system theme changes
+    // Synchronous steps: _initStep runs fn before its first await, so these
+    // keep their original ordering relative to the pattern setup below.
+    step('event listeners', () => this.setupEventListeners());
+    step('system theme listener', () => this.setupSystemThemeListener());
     
     // Initialize patterns
+    // Unicode letter ranges accepted in IDN hostnames (EX-6). Explicit \u
+    // ranges instead of \p{L} so every source below stays valid without the
+    // u flag (REGEX_PRESETS recompiles some of them with plain 'gi').
+    const IDN = '\\u00c0-\\u00d6\\u00d8-\\u00f6\\u00f8-\\u024f\\u0300-\\u036f\\u0370-\\u03ff\\u0400-\\u04ff\\u0530-\\u058f\\u0590-\\u05ff\\u0600-\\u06ff\\u0900-\\u0dff\\u0e00-\\u0eff\\u10a0-\\u10ff\\u1100-\\u11ff\\u3040-\\u30ff\\u3400-\\u4dbf\\u4e00-\\u9fff\\uac00-\\ud7af';
+    const LBL = 'a-z0-9' + IDN;
+    // Windows path / registry segments that legitimately contain spaces;
+    // any other segment ends at whitespace (quote the path to keep spaces).
+    const SPACED = 'Program Files \\(x86\\)|Program Files|Common Files|Windows NT|Windows Defender|Windows Mail|Windows Media Player|Windows PowerShell|Internet Explorer|Microsoft Office|Application Data|Local Settings|Documents and Settings|Start Menu|All Users|Default User|Image File Execution Options|Windows Error Reporting|Terminal Server Client|Group Policy|Application Support';
+    // ';' ends an unquoted segment (cmd/PowerShell statement separator); a
+    // path opened by ' also ends at the next ' (WSEG_SQ), so the next quoted
+    // path in '<a>';'<b>' is not swallowed by the first match.
+    const WSEG = String.raw`(?:(?:${SPACED})(?![^\\/:*?"<>|\s;])|[^\\/:*?"<>|\s;]+)`;
+    const WSEG_SQ = String.raw`(?:(?:${SPACED})(?![^\\/:*?"'<>|\s;])|[^\\/:*?"'<>|\s;]+)`;
+    const WROOT = String.raw`(?:\b[A-Za-z]:\\|\\\\[\w$-][\w.$@-]*\\|%[A-Za-z_][\w()]*%\\)`;
+    const RSEG = String.raw`(?:(?:${SPACED})(?![^\\\s"'<>|])|[^\\\s"'<>|]+)`;
+    const RISKY_EXT = 'exe|dll|psm1|ps1|bat|cmd|vbs|vbe|jse|js|hta|lnk|scr|msi|iso|img|vhdx|vhd|docm|xlsm|pptm|one|jar|sh|elf|apk|dmg|pkg|app';
+    const UNIX_ROOTS = 'tmp|var|etc|home|usr|opt|dev/shm|Library|Users|root|bin|sbin|lib|lib32|lib64|proc|private|Applications|System|srv|mnt|run|boot|Volumes|snap|media';
     this.patterns = {
-      url: /\bhttps?:\/\/[\w.-]+(?::\d+)?(?:\/[\w\-._~:/?#[\]@!$&'()*+,;=%]*)?/gi,
+      // Candidate only: _cutUrl/_parseUrl trim trailing punctuation,
+      // unbalanced closers and quote-delimited ends (EX-1, EX-5, EX-7).
+      url: /\b(?:https?|ftps?|sftp|tcp|udp|smb|wss?|ldaps?|rdp|stratum\+tcp|s3|gs|file):\/\/[^\s"<>`\\^{}|]+/gi,
       ipv4: /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g,
-      // IPv6 pattern - permissive candidate match; isValidIPv6 gates out
-      // MACs, ports and timestamps. An ordered alternation truncated
-      // addresses like 2001:db8::1 to 2001:db8::, so match anything
-      // colon-shaped (plus IPv4 tail / zone id) and validate instead.
-      ipv6: /[0-9A-Fa-f]*(?::[0-9A-Fa-f]*)+(?:\.\d{1,3}){0,3}(?:%[0-9A-Za-z]+)?/g,
-      cve: /\bCVE-\d{4}-\d{4,}\b/gi,
-      mitre: /\bT\d{4}(?:\.\d{3})?\b/gi,
+      // IPv6 candidate, bounded (EX-3): may not start inside a hex/colon run,
+      // at most 8 groups of 1-4 hex digits, and may not stop mid-run.
+      // isValidIPv6 gates out MACs, ports, timestamps and trivial "::".
+      ipv6: /(?<![0-9A-Fa-f:.])(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{0,4}){1,7}|::(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,6})?)(?:\.\d{1,3}){0,3}(?:%[0-9A-Za-z]+)?(?![0-9A-Fa-f:])/g,
+      cve: /\bCVE-\d{4}-\d{4,7}\b/gi,
+      cwe: /\bCWE-\d{1,4}\b/gi,
+      // ATT&CK techniques are T1xxx (EX-9); tactics/software/groups are
+      // uppercase-only so prose like "s1234" never matches.
+      mitre: /\bT1\d{3}(?:\.\d{3})?\b/gi,
+      mitreTactic: /\bTA00\d{2}\b/g,
+      mitreSoftware: /\bS\d{4}\b/g,
+      mitreGroup: /\bG\d{4}\b/g,
       btc: /\b(?:[13][a-km-zA-HJ-NP-Z1-9]{25,34}|bc1[a-z0-9]{39,59})\b/g,
+      ltc: /\b(?:[LM][a-km-zA-HJ-NP-Z1-9]{26,33}|ltc1[a-z0-9]{39,59})\b/g,
+      bch: /\bbitcoincash:[qp][02-9ac-hj-np-z]{41}\b/gi,
+      trx: /\bT[1-9A-HJ-NP-Za-km-z]{33}\b/g,
+      xmr: /\b[48][0-9AB][1-9A-HJ-NP-Za-km-z]{93}(?:[1-9A-HJ-NP-Za-km-z]{11})?\b/g,
       eth: /\b0x[a-fA-F0-9]{40}\b/g,
       mac: /\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b/g,
       // Chrome/Edge store extension IDs: exactly 32 chars, [a-p] only. The
       // lookahead requires a g-p char inside the first 32 so all-a-f strings
       // (valid MD5 shapes) never masquerade as extension IDs.
       extensionId: /\b(?=[a-p]{0,31}[g-p])[a-p]{32}\b/g,
-      email: /\b[\w.+-]+@([\w-]+\.)+[\w-]{2,}\b/gi,
-      domain: /\b(?!https?:\/\/)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}\b/gi,
+      // Lookbehind + bounded repeats keep this linear on long dot runs (EX-3).
+      email: /(?<![\w.+-])[\w.+-]{1,64}@(?:[\w-]{1,63}\.){1,126}[\w-]{2,63}\b/gi,
+      // Domain candidate (EX-3/EX-6/EX-9): starts only at a label boundary,
+      // bounded label count, Unicode labels allowed, and never stops in the
+      // middle of a longer dotted token (libssl.so.1.1) or an email local part.
+      domain: new RegExp(String.raw`(?<![${LBL}.-])(?:[${LBL}](?:[${LBL}-]{0,61}[${LBL}])?\.){1,126}(?:[a-z${IDN}]{2,24}|xn--[a-z0-9-]{1,59})(?![${LBL}@-]|\.[${LBL}])`, 'gi'),
       md5: /\b[a-f0-9]{32}\b/gi,
       sha1: /\b[a-f0-9]{40}\b/gi,
       sha256: /\b[a-f0-9]{64}\b/gi,
-      sha512: /\b[a-f0-9]{128}\b/gi
+      sha384: /\b[a-f0-9]{96}\b/gi,
+      sha512: /\b[a-f0-9]{128}\b/gi,
+      tlsh: /\bT1[0-9A-F]{70}\b/gi,
+      ssdeep: /\b(\d{1,10}):([A-Za-z0-9/+]{3,64}):([A-Za-z0-9/+]{3,64})(?![A-Za-z0-9/+:])/g,
+      ja3: /\b(ja3s?)(?:[\s_-]*(?:hash|fingerprint|digest|md5))?["']?[ \t]*[:=]?[ \t]*["']?([0-9a-f]{32})\b/gi,
+      ja4: /\b[tqd][0-9a-z]{2}[di]\d{4}[0-9a-z]{2}_[0-9a-f]{12}_[0-9a-f]{12}\b/gi,
+      certThumbprint: /\b(?:thumbprint|cert(?:ificate)?[\s_-]*(?:sha-?1|sha-?256|hash|fingerprint|thumbprint)|sha-?(?:1|256)[\s_-]*fingerprint)["']?[ \t]*[:=]?[ \t]*["']?((?:[0-9a-f]{2}:){31}[0-9a-f]{2}|(?:[0-9a-f]{2}:){19}[0-9a-f]{2}|[0-9a-f]{64}|[0-9a-f]{40})\b/gi,
+      jwt: /\beyJ[A-Za-z0-9_-]{5,}\.eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/g,
+      awsAccessKey: /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g,
+      awsArn: /\barn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:(?:\d{12})?:[^\s"'<>,;]+/g,
+      awsInstanceId: /\bi-[0-9a-f]{17}\b/g,
+      sid: /\bS-1-5-21-\d{1,10}-\d{1,10}-\d{1,10}(?:-\d{1,10})?\b/g,
+      guid: /(?:\{[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b)/gi,
+      onion: /(?<![\w.-])[a-z2-7]{56}\.onion\b/gi,
+      // Bare AS numbers only in the AS<digits> form (not AS400); otherwise labelled.
+      asn: /\b(?:AS(?!400\b)(\d{1,10})|[Aa][Ss][Nn]["']?[\s:#=]*(?:AS)?(\d{1,10}))\b/g,
+      userAgent: /\b(?:user[-_ ]?agent|cs\(user-agent\)|http_user_agent)["']?[ \t]*[:=][ \t]*(?:"([^"\r\n]{3,512})"|([^\r\n]{3,512}))/gi,
+      kvField: /\b(SubjectUserName|TargetUserName|UserName|User|AccountName|ComputerName|Computer|HostName|DeviceName|WorkstationName|ParentImage|Image|NewProcessName|ParentProcessName|TargetFilename)["']?[ \t]*(?:=|:(?=[ \t]*["']))[ \t]*(?:"([^"\r\n]{1,260})"|'([^'\r\n]{1,260})'|([^\s,;"'<>|]{1,260}))/gi,
+      labelledIntIp: /\b(?:ip|ip[_-]?addr(?:ess)?|addr(?:ess)?|host|src|dst|dest|source|destination|remote|client)["']?[ \t]*[:=][ \t]*["']?(0x[0-9a-f]{8}|\d{8,10})\b/gi,
+      registry: new RegExp(String.raw`\b(?:HKLM|HKCU|HKCR|HKCC|HKU|HKEY_(?:LOCAL_MACHINE|CURRENT_USER|CLASSES_ROOT|USERS|CURRENT_CONFIG|PERFORMANCE_DATA)):?(?:\\${RSEG})+\\?`, 'gi'),
+      namedPipe: /\\\\\.\\pipe\\[^\s"'<>|\\]+/gi,
+      winPath: new RegExp(String.raw`(?:(?<=')${WROOT}(?:${WSEG_SQ}\\)*(?:${WSEG_SQ})?|${WROOT}(?:${WSEG}\\)*(?:${WSEG})?)`, 'g'),
+      quotedPath: /(["'])((?:[A-Za-z]:\\|\\\\[\w$.-]|%[A-Za-z_][\w()]*%\\|(?:HKLM|HKCU|HKCR|HKCC|HKU|HKEY_[A-Z_]+):?\\|\/(?:Users|Library|home|opt|tmp|var|Applications|Volumes|private|usr|etc)\/)[^"'\r\n<>|]{1,259}?)\1/g,
+      unixPath: new RegExp(String.raw`(?<![\w.~/\\:-])/(?:${UNIX_ROOTS})/[^\s"'<>|;&:\x60*?]+`, 'g'),
+      filename: new RegExp(String.raw`(?<![\w.\\/%$@:-])\w[\w-]*(?:\.[\w-]+)*\.(?:${RISKY_EXT})(?![\w-]|\.[\w-])`, 'gi'),
+      // Scheme-less webhook / exfil endpoints (emitted as https:// URLs, tag exfil).
+      exfilBare: /(?<![\w.\/@:-])(?:discord(?:app)?\.com\/api\/webhooks\/|api\.telegram\.org\/bot|t\.me\/|telegram\.me\/|pastebin\.com\/|transfer\.sh\/|[a-z0-9-]+\.ngrok(?:-free)?\.(?:io|app|dev)\/)[^\s"<>`\\^{}|]*/gi
     };
 
     // Regex tester presets reuse the extraction patterns above (plus a JWT
@@ -254,6 +332,10 @@ class SOCToolkit {
     // mixed-case spelling (iNvOkE-eXpReSsIoN) is caught by the rules and
     // flagged separately as obfuscation by _normalizeCommandLine.
     this.CMDLINE_SEVERITY_WEIGHT = { low: 3, medium: 10, high: 20, critical: 40 };
+    // Inputs past this length are truncated before matching (a real Windows
+    // command line tops out at 32 K chars); decoding has its own budget.
+    this.CMDLINE_MAX_INPUT = 128 * 1024;
+    this.CMDLINE_DECODE_LIMITS = { maxLayers: 10, maxDepth: 3, maxBytes: 200 * 1024 };
     this.CMDLINE_RULES = [
       // --- Windows: execution + download cradles ---
       { id: 'ps-encodedcommand', sev: 'high', mitre: 'T1027', title: 'Encoded PowerShell',
@@ -263,7 +345,7 @@ class SOCToolkit {
         re: /frombase64string|frombase64string\(/i,
         why: 'Decodes Base64 at runtime and usually passes the result to code execution.' },
       { id: 'ps-iex', sev: 'medium', mitre: 'T1059.001', title: 'Execute-as-code (IEX / Invoke-Expression)',
-        re: /\b(?:iex|invoke-expression)\b/i,
+        re: /\b(?:iex|invoke-expression)\b/i, skipInertQuotes: true,
         why: 'Runs a string as code. Attackers use it to execute downloaded or decoded content.' },
       { id: 'webclient-download', sev: 'high', mitre: 'T1105', title: 'PowerShell download cradle',
         re: /webclient[\s\S]{0,120}download(?:string|file|data)\s*\(/i,
@@ -313,7 +395,7 @@ class SOCToolkit {
         re: /reg(?:\.exe)?\b[\s\S]{0,160}add[\s\S]{0,160}currentversion\\{0,2}(run|runonce)/i,
         why: 'Writes an autostart registry value. The code runs again at every logon.' },
       { id: 'shadow-delete', sev: 'high', mitre: 'T1490', title: 'Restore points deleted or recovery disabled',
-        re: /vssadmin(?:\.exe)?\b[\s\S]{0,80}delete\s+shadows|wmic(?:\.exe)?\b[\s\S]{0,120}shadowstorage\s+delete|bcdedit(?:\.exe)?\b[\s\S]{0,60}recoveryenabled\s+no/i,
+        re: /vssadmin(?:\.exe)?\b[\s\S]{0,80}(?:delete\s+shadows|resize\s+shadowstorage)|wmic(?:\.exe)?\b[\s\S]{0,120}(?:shadowstorage|shadowcopy)\s+delete|win32_shadowcopy[\s\S]{0,80}remove-(?:wmi|cim)object|bcdedit(?:\.exe)?\b[\s\S]{0,60}(?:recoveryenabled\s+no|bootstatuspolicy\s+ignoreallfailures)/i,
         why: 'Deletes restore points or turns off recovery. Ransomware does this to prevent rollback.' },
       { id: 'lsass-dump', sev: 'high', mitre: 'T1003.001', title: 'Credential dump attempt',
         re: /comsvcs\.dll[\s\S]{0,80}minidump|procdump[\s\S]{0,80}lsass|lsass\.exe?[\s\S]{0,40}\.dmp|sekurlsa::logonpasswords|ntds\.dit/i,
@@ -337,12 +419,62 @@ class SOCToolkit {
         re: /\bklist(?:\.exe)?\b[\s\S]{0,40}\bpurge\b/i,
         why: 'Clears Kerberos tickets. Done before ticket abuse, or to remove traces.' },
 
+      // --- Windows: credential access, impact, defense evasion (CL-2) ---
+      { id: 'rundll32-userdir', sev: 'high', mitre: 'T1218.011', title: 'rundll32 loads a DLL from a user-writable path or by ordinal',
+        re: /rundll32(?:\.exe)?\b[^,\n]{0,80}?(?:\\users\\public\\|\\appdata\\|\\(?:windows\\)?temp\\|\\programdata\\|\\downloads\\|%(?:temp|tmp|appdata|localappdata|public|programdata)%)[^,\n]{0,160},|rundll32(?:\.exe)?\b[^,\n]{1,200},\s*#\d+/i,
+        why: 'Runs code from a DLL that sits in Temp, AppData, ProgramData, Public or Downloads, or calls an export by number. System DLLs live in System32 and are called by name.' },
+      { id: 'eventlog-clear', sev: 'high', mitre: 'T1070.001', title: 'Windows event log cleared',
+        re: /\bwevtutil(?:\.exe)?\s+(?:cl|clear-log)\b|\bclear-eventlog\b|\bremove-eventlog\b/i,
+        why: 'Wipes an event log, removing the record of what happened on the host. Rare outside cleanup after an intrusion.' },
+      { id: 'ntds-ifm', sev: 'high', mitre: 'T1003.003', title: 'Domain database copied (ntdsutil)',
+        re: /\bntdsutil(?:\.exe)?\b[\s\S]{0,160}?(?:\bifm\b|\bac(?:tivate)?\s+i(?:nstance)?\s+ntds\b)/i,
+        why: 'Creates an offline copy of the Active Directory database, which holds every domain password hash.' },
+      { id: 'reg-hive-dump', sev: 'high', mitre: 'T1003.002', title: 'Credential registry hive saved',
+        re: /\breg(?:\.exe)?\s+(?:save|export)\s+["']?(?:hklm|hkey_local_machine)\\(?:sam|system|security)["']?(?=\s|$)/i,
+        why: 'Saves the SAM, SYSTEM or SECURITY hive to a file. Together they give offline access to local password hashes and cached secrets.' },
+      { id: 'defender-tamper', sev: 'high', mitre: 'T1562.001', title: 'Microsoft Defender disabled or excluded',
+        re: /set-mppreference\b[^\n;|]{0,200}?-disable\w+(?:\s+|:)(?:\$true|1|true)\b|add-mppreference\b[^\n;|]{0,200}?-exclusion(?:path|process|extension|ipaddress)\b|\bsc(?:\.exe)?\s+(?:stop|delete|config)\s+windefend\b|\bstop-service\b[^\n;|]{0,40}?\bwindefend\b|\breg(?:\.exe)?\s+add\b[^\n]{0,200}?windows defender[^\n]{0,120}?disable\w+/i,
+        why: 'Turns off Defender protection or excludes a path or process from scanning. Malware does this right before dropping its payload.' },
+      { id: 'remote-service-exec', sev: 'high', mitre: 'T1569.002', title: 'Remote execution via service (PsExec style)',
+        re: /\b(?:psexec(?:64)?|paexec)(?:\.exe)?\b[^\n]{0,80}?(?:\\\\[^\s\\]+|\s-s\b)|\bsc(?:\.exe)?\s+\\\\[^\s\\]+\s+create\b/i,
+        why: 'Runs a command on another host by installing a temporary service. Common admin tool, and the most common lateral movement method.' },
+      { id: 'rclone-exfil', sev: 'high', mitre: 'T1567.002', title: 'Bulk upload to a cloud remote (rclone)',
+        re: /\brclone(?:\.exe)?\b[^\n]{0,200}?\s(?:copy|copyto|sync|move|moveto)\b[^\n]{0,200}?\s["']?[a-z][\w-]+:(?!\/\/|\\)|\bmega-(?:put|sync)\b/i,
+        why: 'Copies files to cloud storage (Mega, S3, Dropbox, ...). Ransomware crews use rclone to steal data before encrypting it.' },
+      { id: 'mavinject-inject', sev: 'high', mitre: 'T1218.013', title: 'mavinject injects a DLL',
+        re: /\bmavinject(?:32|64)?(?:\.exe)?\b[^\n]{0,80}?\/injectrunning\b/i,
+        why: 'Uses a signed Microsoft binary to inject a DLL into a running process.' },
+      { id: 'lolbin-uninstall-trick', sev: 'high', mitre: 'T1218.004', title: 'Signed .NET tool runs code via uninstall hook',
+        re: /\b(?:installutil|regasm|regsvcs)(?:\.exe)?\b[^\n]{0,160}?\s\/u\b/i,
+        why: 'InstallUtil/RegAsm/RegSvcs with /U run the uninstall routine of the supplied assembly, a known way to execute arbitrary code through a signed binary.' },
+      { id: 'msbuild-proxy', sev: 'medium', mitre: 'T1127.001', title: 'MSBuild runs a project from an odd location',
+        re: /\bmsbuild(?:\.exe)?\b[^\n]{0,120}?(?:\\users\\public\\|\\appdata\\|\\temp\\|\\programdata\\|\\downloads\\|%(?:temp|tmp|appdata|localappdata|public|programdata)%|\.(?:xml|txt|log|dat)\b)/i,
+        why: 'MSBuild compiles and runs inline C# from a project file. Projects in Temp/AppData or disguised as .xml/.txt are a known way to run code past application allow-listing.' },
+      { id: 'localgroup-admin-add', sev: 'high', mitre: 'T1098', title: 'Account added to Administrators',
+        re: /\bnet1?(?:\.exe)?\s+localgroup\s+["']?(?:administrators|remote desktop users)["']?\s+[^\n]{0,60}?\/add\b|\badd-localgroupmember\b[^\n]{0,80}?\badministrators\b/i,
+        why: 'Gives an account local admin (or RDP) rights, which keeps access open for later.' },
+      { id: 'ad-discovery', sev: 'medium', mitre: 'T1482', title: 'Domain trust / directory discovery',
+        re: /\bnltest(?:\.exe)?\b[^\n]{0,40}?\/(?:domain_trusts|dclist|dsgetdc)\b|\badfind(?:\.exe)?\b|\bdsquery(?:\.exe)?\s+\*[^\n]{0,60}?-filter\b|\bget-(?:adtrust|domaintrust|netdomaintrust)\b/i,
+        why: 'Maps domain trusts, controllers or the whole directory. Typical first step before moving laterally in a domain.' },
+      { id: 'credential-manager-enum', sev: 'medium', mitre: 'T1555.004', title: 'Saved credentials listed',
+        re: /\bcmdkey(?:\.exe)?\s+\/list\b|\bvaultcmd(?:\.exe)?\s+\/list(?:creds)?\b/i,
+        why: 'Lists credentials saved in Windows Credential Manager, which may include RDP and network share passwords.' },
+      { id: 'perm-everyone-full', sev: 'medium', mitre: 'T1222.001', title: 'Full control granted to Everyone',
+        re: /\b(?:icacls|cacls)(?:\.exe)?\b[^\n]{0,200}?\/grant(?::r)?\s+["']?(?:everyone|\*s-1-1-0)["']?:(?:\([a-z]+\))*\(?f\)?(?=[\s"']|$)/i,
+        why: 'Gives every user full control of a file or folder. Ransomware does this to make sure it can encrypt everything.' },
+      { id: 'hide-file-attrib', sev: 'medium', mitre: 'T1564.001', title: 'File hidden as a system file',
+        re: /\battrib(?:\.exe)?\b(?=[^\n]{0,60}?\s\+h\b)(?=[^\n]{0,60}?\s\+s\b)/i,
+        why: 'Marks a file hidden + system so Explorer does not show it.' },
+      { id: 'usn-journal-delete', sev: 'high', mitre: 'T1070', title: 'NTFS change journal deleted',
+        re: /\bfsutil(?:\.exe)?\s+usn\s+deletejournal\b/i,
+        why: 'Deletes the NTFS change journal, which forensic tools use to reconstruct file activity.' },
+
       // --- sh / bash ---
       { id: 'curl-pipe-shell', sev: 'critical', mitre: 'T1059.004', title: 'Download piped straight to shell',
         re: /(?:curl|wget)[^|;]{0,240}\|\s*(?:sudo\s+)?(?:ba|z|da|k)?sh\b/i,
         why: 'Downloads a script and runs it without inspection. The URL decides what executes.' },
       { id: 'reverse-shell-tcp', sev: 'high', mitre: 'T1059.004', title: 'Reverse shell callback',
-        re: /bash\s+-i\b[\s\S]{0,40}(?:>&|>\s*\/dev\/tcp)|\/dev\/tcp\/|(?:nc|ncat|netcat)\b[^|]{0,80}\s-(?:e|\/e)\s|(?:socat)\b[\s\S]{0,120}(?:EXEC|SYSTEM):/i,
+        re: /bash\s+-i\b[\s\S]{0,40}(?:>&|>\s*\/dev\/tcp)|\/dev\/tcp\/|(?:nc|ncat|netcat)\b[^|]{0,80}\s-(?:e|\/e|c)\s|\bncat\b[^|\n]{0,80}\s--(?:exec|sh-exec|lua-exec)\b|\bmkfifo\b[\s\S]{0,120}?\b(?:nc|ncat|netcat|telnet|openssl\s+s_client)\b|(?:socat)\b[\s\S]{0,120}(?:EXEC|SYSTEM):/i,
         why: 'Connects out to a remote host and gives it an interactive shell.' },
       { id: 'b64-pipe-shell', sev: 'high', mitre: 'T1027', title: 'Decode-and-execute chain',
         re: /base64\b[\s\S]{0,40}(?:-d|--decode|-di)\b[\s\S]{0,120}\|\s*(?:ba|z)?sh\b|\bx?xd\b[\s\S]{0,60}-r[\s\S]{0,40}\|\s*(?:ba|z)?sh\b/i,
@@ -366,6 +498,56 @@ class SOCToolkit {
         re: /history\s+-c|rm\s+[^|;&]{0,40}\/\.?(?:bash|zsh)_history|unset\s+HISTFILE|shred[\s\S]{0,40}history/i,
         why: 'Deletes command history, removing the record of what ran.' },
 
+      // --- Unix / macOS (CL-2) ---
+      { id: 'interp-reverse-shell', sev: 'high', mitre: 'T1059.006', title: 'Scripting one-liner spawns a shell or socket',
+        re: /\b(?:python[23]?|perl|ruby|php)\b[^\n]{0,200}?(?:pty\.spawn\s*\(|\bsocket\b[^\n]{0,200}?(?:subprocess|os\.dup2|\bexec\b|popen|system\s*\(|\/bin\/(?:ba)?sh)|fsockopen\s*\(|tcpsocket\.(?:new|open))/i,
+        why: 'An interpreter one-liner that opens a socket and attaches a shell, or upgrades a shell to a full TTY. Classic reverse shell shape.' },
+      { id: 'ssh-tunnel', sev: 'medium', mitre: 'T1572', title: 'SSH reverse or dynamic tunnel',
+        re: /\b(?:ssh|plink)(?:\.exe)?\b[^\n|;&]{0,120}?\s-[a-zA-Z]*[RD](?:\s+|(?=[\d[]))[\[\]\w.:*\/-]*\d/,
+        why: 'Opens a reverse (-R) or SOCKS (-D) tunnel. Used to reach internal hosts from outside or to proxy traffic through this host.' },
+      { id: 'crypto-miner', sev: 'high', mitre: 'T1496', title: 'Cryptocurrency miner',
+        re: /\bxmrig\b|stratum\+(?:tcp|ssl|tls):\/\/|--donate-level\b|\b(?:minerd|cpuminer|nbminer|lolminer)\b/i,
+        why: 'Starts a coin miner or points one at a mining pool. Usually means the host is compromised and its CPU is being resold.' },
+      { id: 'sudoers-write', sev: 'high', mitre: 'T1548.003', title: 'sudoers modified',
+        re: /(?:>>?|\btee\b[^\n|;]{0,20}?)\s*\/etc\/sudoers(?:\.d\/\S*)?\b|\b(?:cp|mv|install|sed\s+-i)\b[^\n|;]{0,120}?\/etc\/sudoers/i,
+        why: 'Writes to sudoers, usually to grant password-less root to an account.' },
+      { id: 'ld-preload-file', sev: 'high', mitre: 'T1574.006', title: 'Global library preload (ld.so.preload)',
+        re: /(?:>>?|\btee\b[^\n|;]{0,20}?|\b(?:cp|mv)\b[^\n|;]{0,120}?)\s*\/etc\/ld\.so\.preload\b/i,
+        why: 'Forces a library into every process on the system. A common rootkit technique.' },
+      { id: 'ld-preload-env', sev: 'medium', mitre: 'T1574.006', title: 'LD_PRELOAD exported',
+        re: /\bexport\s+LD_PRELOAD=|\bLD_PRELOAD=\S*\/(?:tmp|dev\/shm|var\/tmp)\//i,
+        why: 'Loads a library into every following program in this shell. Used for debugging, and for hiding or hijacking.' },
+      { id: 'setuid-bit', sev: 'high', mitre: 'T1548.001', title: 'setuid bit set',
+        re: /\bchmod\s+(?:-\w+\s+)*(?:(?:u|a|ug|ugo)?\+[rwx]*s[rwx]*|0?[46][0-7]{3})\b/i,
+        why: 'Makes a binary run as its owner (often root) for any user. Setting it on a shell or interpreter is a root backdoor.' },
+      { id: 'setcap-priv', sev: 'medium', mitre: 'T1548', title: 'Powerful capability granted (setcap)',
+        re: /\bsetcap\b[^\n]{0,80}?cap_(?:setuid|setgid|sys_admin|sys_ptrace|sys_module|dac_override|dac_read_search|chown)\b/i,
+        why: 'Grants a binary a root-level capability without setuid. On an interpreter this is a privilege escalation path.' },
+      { id: 'firewall-disable', sev: 'high', mitre: 'T1562.004', title: 'Host firewall disabled or flushed',
+        re: /\biptables\s+(?:-t\s+\w+\s+)?-F\b|\biptables\s+-P\s+INPUT\s+ACCEPT\b|\bufw\s+disable\b|\bsystemctl\s+(?:stop|disable|mask)\s+(?:--now\s+)?(?:firewalld|ufw|iptables|nftables)\b|\bnetsh(?:\.exe)?\s+(?:advfirewall\s+set\s+\w+\s+state\s+off|firewall\s+set\s+opmode\s+(?:mode=)?disable)/i,
+        why: 'Turns off or flushes the host firewall, opening every port.' },
+      { id: 'security-agent-stop', sev: 'high', mitre: 'T1562.001', title: 'Security agent stopped',
+        re: /\b(?:systemctl\s+(?:stop|disable|mask|kill)\s+(?:--now\s+)?|service\s+)\S*(?:falcon|crowdstrike|auditd|apparmor|sentinel|carbonblack|cbagent|cylance|sophos|osquery|wazuh|ossec|clamav|clamd|mdatp|elastic-agent|sysmon|qualys|tanium)\S*(?:\s+stop\b)?|\bsetenforce\s+0\b/i,
+        why: 'Stops or disables an EDR, audit or MAC service. Attackers do this before acting so nothing records it.' },
+      { id: 'macos-launch-persist', sev: 'medium', mitre: 'T1543.001', title: 'Launch agent / daemon loaded',
+        re: /\blaunchctl\s+(?:load|bootstrap)\b[^\n]{0,200}?launch(?:agents|daemons)\//i,
+        why: 'Registers a plist that macOS starts at login or boot. Installers do this; so does most macOS malware.' },
+      { id: 'gatekeeper-bypass', sev: 'high', mitre: 'T1553.001', title: 'Gatekeeper / quarantine bypassed',
+        re: /\bxattr\s+(?:-[a-z]+\s+)*-[a-z]*d[a-z]*\s+com\.apple\.quarantine\b|\bxattr\s+-(?:c|cr|rc)\s|\bspctl\s+--(?:master|global)-disable\b/i,
+        why: 'Removes the quarantine flag or turns Gatekeeper off, so an unsigned download runs without the macOS warning.' },
+      { id: 'macos-sip-disable', sev: 'high', mitre: 'T1562.001', title: 'System Integrity Protection disabled',
+        re: /\bcsrutil\s+(?:disable|authenticated-root\s+disable)\b/i,
+        why: 'Turns off SIP, which protects system files from modification even by root.' },
+      { id: 'osascript-abuse', sev: 'high', mitre: 'T1059.002', title: 'AppleScript runs shell or asks for a password',
+        re: /\bosascript\b[^\n]{0,40}?\s-e\b[\s\S]{0,300}?(?:do\s+shell\s+script|display\s+dialog[\s\S]{0,200}?(?:password|hidden\s+answer)|with\s+administrator\s+privileges)/i,
+        why: 'Runs shell commands from AppleScript or shows a fake password prompt. Common in macOS stealers.' },
+      { id: 'keychain-access', sev: 'high', mitre: 'T1555.001', title: 'Keychain secrets read',
+        re: /\bsecurity\s+(?:find-(?:generic|internet)-password|dump-keychain)\b|\bchainbreaker\b/i,
+        why: 'Reads passwords or dumps the macOS keychain.' },
+      { id: 'dscl-admin-create', sev: 'high', mitre: 'T1136.001', title: 'macOS account created or made admin',
+        re: /\bdscl\s+\.\s+-(?:create|append)\s+\/(?:users\/\S+|groups\/admin\b)|\bsysadminctl\s+-adduser\b|\bdseditgroup\b[^\n]{0,80}?-a\s+\S+[^\n]{0,40}?\badmin\b/i,
+        why: 'Creates a local macOS user or adds one to the admin group.' },
+
       // --- Generic obfuscation artifacts (also caught pre-normalization) ---
       { id: 'b64-mega-blob', sev: 'medium', mitre: 'T1027', title: 'Very large Base64 blob',
         re: /[A-Za-z0-9+/]{300,}={0,2}/,
@@ -382,35 +564,35 @@ class SOCToolkit {
     ];
 
 
-    // Load critical settings first, TLDs lazily
+    // Load settings and the TLD list together. TLDs must be in place before
+    // any pending context-menu analysis runs (UI-2): the 23-entry fallback
+    // drops every IOC on a newer TLD. The import is a local file, so it is fast.
     await Promise.all([
-      this.loadSettings(),
-      this.loadSnippets(),
-      this.loadCustomOsintSources(),
-      this.loadAskAiConfig().then(cfg => this.applyAskAiConfigToUI(cfg))
+      step('load TLDs', () => this.loadTlds()),
+      step('load settings', () => this.loadSettings()),
+      step('load snippets', () => this.loadSnippets()),
+      step('load custom OSINT sources', () => this.loadCustomOsintSources()),
+      step('load Ask AI config', () => this.loadAskAiConfig().then(cfg => this.applyAskAiConfigToUI(cfg)))
     ]);
 
-    this.displaySnippets();
-    this.displayCustomOsintSources();
+    await step('render snippets', () => this.displaySnippets());
+    await step('render custom OSINT sources', () => this.displayCustomOsintSources());
 
     // Check for pending actions from context menu or background
-    await this.checkPendingAnalysis();
+    await step('pending analysis', () => this.checkPendingAnalysis());
 
     // Handle any legacy pending actions
-    chrome.storage.local.get(['pendingAction', 'pendingText'], (result) => {
+    await step('legacy pending action', () => chrome.storage.local.get(['pendingAction', 'pendingText'], (result) => {
       if (result.pendingAction && result.pendingText) {
         this.handlePendingAction(result.pendingAction, result.pendingText);
         chrome.storage.local.remove(['pendingAction', 'pendingText']);
       }
-    });
+    }));
 
     // Notes feature removed; drop orphaned data once.
-    chrome.storage.local.get(['investigationNotes'], (res) => {
+    await step('notes cleanup', () => chrome.storage.local.get(['investigationNotes'], (res) => {
       if (res.investigationNotes !== undefined) chrome.storage.local.remove(['investigationNotes']);
-    });
-
-    // Load TLDs lazily in the background
-    this.loadTlds();
+    }));
   }
 
   async loadTlds() {
@@ -480,9 +662,12 @@ class SOCToolkit {
 
   groupEnrichableByType(iocs) {
     const groups = {};
-    for (const ioc of iocs || []) {
+    // Known-good (allowlisted) IOCs never go to auto/bulk enrichment.
+    for (const ioc of this._allowlistFilter(iocs || [])) {
       const type = this.normalizeEnrichType(ioc.category);
       if (!type) continue;
+      // Providers only take web URLs; tcp://, smb://, s3:// ... stay manual.
+      if (type === 'url' && !/^https?:\/\//i.test(String(ioc.value || ''))) continue;
       (groups[type] = groups[type] || []).push(ioc.value);
     }
     return groups;
@@ -549,7 +734,7 @@ class SOCToolkit {
         .slice(0, 3)
         .map(([k, v]) => {
           const display = typeof v === 'object' ? JSON.stringify(v) : String(v);
-          return `<span class="summary-line"><b>${this.escapeHtml(k)}:</b> ${this.escapeHtml(display.slice(0, 60))}<button class="summary-copy-btn" data-copy="${this.escapeHtml(display)}" title="Copy value"><i class="fa-solid fa-copy"></i></button></span>`;
+          return `<span class="summary-line"><b>${this.escapeHtml(k)}:</b> ${this.escapeHtml(display.slice(0, 60))}<button class="summary-copy-btn" data-copy="${this.escapeHtml(display)}" title="Copy value" aria-label="Copy ${this.escapeHtml(k)}"><i class="fa-solid fa-copy" aria-hidden="true"></i></button></span>`;
         }).join('') : '';
       const name = this.escapeHtml(s.displayName || s.provider || 'Unknown');
       const status = this.escapeHtml(s.status || 'error');
@@ -595,40 +780,57 @@ class SOCToolkit {
     // Use a delay between requests to respect rate limits
     const delay = type === 'url' ? 800 : 600;
 
-    for (let i = 0; i < values.length; i++) {
-      const val = values[i];
-      await new Promise(resolve => setTimeout(resolve, i === 0 ? 0 : delay));
-      
-      chrome.runtime.sendMessage({ action: 'agentEnrich', iocType: type, ioc: val }, (res) => {
-        void chrome.runtime.lastError;
-        completed++;
-        if (!res || res.status === 'error') {
-          failed++;
-        } else {
-          if (res.nodes || res.edges) {
-            let nodeId = null;
-            if (this.graphNodes) {
-              this.graphNodes.forEach((n) => { if (this.getNodeValue(n) === val) nodeId = n.id; });
+    // Every request settles (callback, lastError or a synchronous throw from
+    // a disconnected worker) and the progress toast is removed in finally, so
+    // it can never stay on screen forever (UI-14).
+    const pending = [];
+    try {
+      for (let i = 0; i < values.length; i++) {
+        const val = values[i];
+        await new Promise(resolve => setTimeout(resolve, i === 0 ? 0 : delay));
+        pending.push(new Promise((settle) => {
+          const handle = (res) => {
+            try {
+              completed++;
+              if (!res || res.status === 'error') {
+                failed++;
+              } else {
+                if (res.nodes || res.edges) {
+                  let nodeId = null;
+                  if (this.graphNodes) {
+                    this.graphNodes.forEach((n) => { if (this.getNodeValue(n) === val) nodeId = n.id; });
+                  }
+                  if (nodeId) this.applyAgentResultToGraph(res, nodeId, val);
+                }
+                this._recordEnrichment(type, val, res);
+                // Single-IOC batch runs are effectively a manual enrichment — show the
+                // detail panel so the source data isn't only visible in the graph.
+                if (total === 1) this.showEnrichmentPanel(res);
+              }
+              if (completed < total) updateProgress();
+            } catch (e) {
+              console.error('Enrichment result handling failed:', e);
+            } finally {
+              settle();
             }
-            if (nodeId) this.applyAgentResultToGraph(res, nodeId, val);
+          };
+          try {
+            chrome.runtime.sendMessage({ action: 'agentEnrich', iocType: type, ioc: val }, (res) => {
+              const err = chrome.runtime.lastError;
+              handle(err ? null : res);
+            });
+          } catch (e) {
+            console.warn('agentEnrich could not be sent:', e);
+            handle(null);
           }
-          this._recordEnrichment(type, val, res);
-          // Single-IOC batch runs are effectively a manual enrichment — show the
-          // detail panel so the source data isn't only visible in the graph.
-          if (total === 1) this.showEnrichmentPanel(res);
-        }
-        
-        if (completed === total) {
-          note.remove();
-          this.showNotification(`Enriched ${total - failed}/${total} ${type}s`, failed > 0 ? 'info' : 'success');
-          this._refreshEnrichRemainingItem();
-        } else {
-          updateProgress();
-        }
-
-
-      });
+        }));
+      }
+      await Promise.all(pending);
+    } finally {
+      note.remove();
     }
+    this.showNotification(`Enriched ${total - failed}/${total} ${type}s`, failed > 0 ? 'info' : 'success');
+    this._refreshEnrichRemainingItem();
   }
 
   // === First-use consent gates (privacy disclosure, store-readiness item 7) ===
@@ -659,7 +861,11 @@ class SOCToolkit {
         chrome.storage.local.get(['socConsent'], (res) => {
           const cur = (res && typeof res.socConsent === 'object' && res.socConsent) || {};
           const next = Object.assign({}, cur, partial || {});
-          chrome.storage.local.set({ socConsent: next }, () => resolve(true));
+          chrome.storage.local.set({ socConsent: next }, () => {
+            const err = chrome.runtime.lastError;
+            if (err) console.warn('Failed to save consent:', err.message || err);
+            resolve(!err);
+          });
         });
       } catch (e) {
         resolve(false);
@@ -704,28 +910,50 @@ class SOCToolkit {
           '<p>You can disable specific providers in Settings &gt; Enrichment Providers.</p>'
         ].join('');
       }
+      // Focus returns to whatever opened the dialog (UI-4).
+      const previousFocus = document.activeElement;
+      const focusables = [close, deny, allow].filter(Boolean);
       const cleanup = (decision) => {
         try { modal.style.display = 'none'; } catch (e) {}
         try { allow.removeEventListener('click', allowHandler); } catch (e) {}
         try { deny.removeEventListener('click', denyHandler); } catch (e) {}
         try { close && close.removeEventListener('click', denyHandler); } catch (e) {}
         document.removeEventListener('keydown', keyHandler, true);
+        try { if (previousFocus && typeof previousFocus.focus === 'function') previousFocus.focus(); } catch (e) {}
         resolve(decision);
       };
       const allowHandler = () => cleanup(true);
       const denyHandler = () => cleanup(false);
       const keyHandler = (ev) => {
-        // stopPropagation so the global Escape handler (which clears IOC input)
-        // does not also fire when the user dismisses this modal with Escape.
-        if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); cleanup(false); }
-        else if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); cleanup(true); }
+        // Capture phase + stopPropagation: while the dialog is open no global
+        // shortcut (Escape-clear, Ctrl+Enter, Alt+digit) may act behind it.
+        if (ev.key === 'Escape') {
+          ev.preventDefault(); ev.stopPropagation(); cleanup(false);
+        } else if (ev.key === 'Enter' || ev.key === ' ') {
+          // Only the focused button acts. Enter on Cancel (or anywhere else)
+          // must never grant consent (UI-4).
+          ev.preventDefault(); ev.stopPropagation();
+          const active = document.activeElement;
+          if (active === allow) cleanup(true);
+          else if (active === deny || active === close) cleanup(false);
+        } else if (ev.key === 'Tab') {
+          // Focus trap: cycle through the dialog's own buttons.
+          ev.preventDefault(); ev.stopPropagation();
+          const i = focusables.indexOf(document.activeElement);
+          const n = focusables.length;
+          const next = ev.shiftKey ? (i <= 0 ? n - 1 : i - 1) : (i < 0 || i >= n - 1 ? 0 : i + 1);
+          try { focusables[next].focus(); } catch (e) {}
+        } else {
+          ev.stopPropagation();
+        }
       };
       allow.addEventListener('click', allowHandler);
       deny.addEventListener('click', denyHandler);
       if (close) close.addEventListener('click', denyHandler);
       document.addEventListener('keydown', keyHandler, true);
       modal.style.display = 'flex';
-      try { allow.focus(); } catch (e) {}
+      // Safer default: Cancel has focus, so a stray Enter declines.
+      try { deny.focus(); } catch (e) {}
     });
   }
 
@@ -761,10 +989,15 @@ class SOCToolkit {
         this.switchTab(btn.dataset.tab);
         if (btn.dataset.tab === 'settings') this._refreshConsentStatus();
       });
+      // Roving tabindex (UI-13): arrows move between tabs.
+      btn.addEventListener('keydown', (e) => this._onTabKeydown(e, btn));
     });
 
     // Privacy & Consent — reset prompts
     document.getElementById('resetConsentBtn')?.addEventListener('click', () => this.resetConsent());
+    this._setupPrivacyControls();
+    this._setupAskAiRedaction(); // f-redact
+    this._setupCases(); // f-cases
 
     // IOC Analysis buttons
     const el = (id) => document.getElementById(id);
@@ -813,9 +1046,9 @@ class SOCToolkit {
 
     if (iocInput) {
       iocInput.addEventListener('input', () => {
-        // Debounced save to storage
+        // Debounced save to storage (skipped when "Remember input" is off)
         this.debounce('saveIOCInput', () => {
-          chrome.storage.local.set({ savedIOCInput: iocInput.value });
+          this._persistAnalysis({ savedIOCInput: iocInput.value });
         }, 1000);
 
         // Auto-analysis (debounced)
@@ -844,6 +1077,7 @@ class SOCToolkit {
     el('hashFileBtn')?.addEventListener('click', () => this.hashSelectedFile());
     el('copyFileHashBtn')?.addEventListener('click', () => this.copyFileHashes());
     el('fileHashInput')?.addEventListener('change', (e) => this.handleFileSelection(e));
+    this._fenrichWireProviderToggles();
 
     // Tools tab
     el('transformRunBtn')?.addEventListener('click', () => this.runTextTool());
@@ -873,8 +1107,11 @@ class SOCToolkit {
 
     // Keyboard shortcuts
     document.addEventListener('keydown', (e) => {
-      if (e.ctrlKey && e.key === 'Enter') this.analyzeIOCs();
-      if (e.key === 'Escape') this.handleEscapeKey();
+      // Ctrl/Cmd+Enter acts on the focused field only (UI-9).
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') this._handleCtrlEnter(e);
+      // A modal, menu or editor that handled Escape marks it defaultPrevented
+      // (UI-5); only an unclaimed Escape reaches the clear / close path.
+      if (e.key === 'Escape' && !e.defaultPrevented) this.handleEscapeKey();
       // Show keyboard shortcuts with ?
       if (e.key === '?' && !e.target.matches?.('input, textarea')) {
         e.preventDefault();
@@ -882,10 +1119,10 @@ class SOCToolkit {
       }
       // Quick navigation with numbers
       if (e.altKey && !e.target.matches?.('input, textarea')) {
-        if (e.key === '1') { e.preventDefault(); this.switchTab('ioc'); }
-        if (e.key === '2') { e.preventDefault(); this.switchTab('tools'); }
-        if (e.key === '3') { e.preventDefault(); this.switchTab('snippets'); }
-        if (e.key === '4') { e.preventDefault(); this.switchTab('settings'); }
+        // e.code, not e.key: on macOS Option+1 yields '¡' (UI-13).
+        const digit = this._altDigit(e);
+        const tab = { 1: 'ioc', 2: 'tools', 3: 'snippets', 4: 'settings' }[digit];
+        if (tab) { e.preventDefault(); this.switchTab(tab); }
       }
     });
 
@@ -922,6 +1159,7 @@ class SOCToolkit {
     el('askAiBtn')?.addEventListener('click', () => this.askAi());
 
     el('enrichRemainingItem')?.addEventListener('click', () => this._enrichRemaining());
+    this._allowlistSetup();
 
     el('enrichmentPanelCloseBtn')?.addEventListener('click', () => {
       const panel = document.getElementById('enrichmentDetailPanel');
@@ -934,6 +1172,7 @@ class SOCToolkit {
         this.exportIOCs(format);
       });
     });
+    this._fexportInit(); // f-export: per-format defang checkboxes
 
     document.querySelectorAll('#filterMenu .dropdown-item[data-filter]').forEach(item => {
       item.addEventListener('click', (e) => {
@@ -974,8 +1213,8 @@ class SOCToolkit {
       chrome.storage.local.get(['socSettings'], (res) => {
         const s = res.socSettings || {};
         s.bulkLinkPreference = val;
-        chrome.storage.local.set({ socSettings: s }, () => {
-          this.showNotification('Bulk link preference saved', 'success');
+        this._storageSet({ socSettings: s }, 'Failed to save the link preference').then((ok) => {
+          if (ok) this.showNotification('Bulk link preference saved', 'success');
         });
       });
     });
@@ -984,6 +1223,7 @@ class SOCToolkit {
     el('addOsintBtn')?.addEventListener('click', () => this.addCustomOsintSource());
     el('osintSaveBtn')?.addEventListener('click', () => this.saveCustomOsintSource());
     el('osintCancelBtn')?.addEventListener('click', () => this.closeOsintEditor());
+    el('osintAddRecommendedBtn')?.addEventListener('click', () => this.addRecommendedOsintSources()); // f-osint
     el('enableGraphToggle')?.addEventListener('change', (e) => {
       this.enableGraph = e.target.checked;
       this.saveSettings();
@@ -1028,8 +1268,9 @@ class SOCToolkit {
     // CyberChef URL input
     el('cyberchefUrl')?.addEventListener('change', (e) => {
       const url = e.target.value.trim() || 'https://gchq.github.io/CyberChef';
-      chrome.storage.local.set({ cyberchefUrl: url });
-      this.showNotification('CyberChef URL saved', 'success');
+      this._storageSet({ cyberchefUrl: url }, 'Failed to save the CyberChef URL').then((ok) => {
+        if (ok) this.showNotification('CyberChef URL saved', 'success');
+      });
     });
 
     // Ask AI settings: preset dropdown, URL, prompt template, reset
@@ -1123,6 +1364,7 @@ class SOCToolkit {
       { id: 'ipinfoApiKey', storageKey: 'ipinfoApiKey', label: 'ipinfo token' },
       { id: 'abuseipdbApiKey', storageKey: 'abuseipdbApiKey', label: 'AbuseIPDB key' },
       { id: 'urlscanApiKey', storageKey: 'urlscanApiKey', label: 'urlscan.io key' },
+      { id: 'abusechApiKey', storageKey: 'abusechApiKey', label: 'abuse.ch Auth-Key' },
       { id: 'scamalyticsUsername', storageKey: 'scamalyticsUsername', label: 'Scamalytics username' },
       { id: 'scamalyticsApiKey', storageKey: 'scamalyticsApiKey', label: 'Scamalytics key' }
     ];
@@ -1225,15 +1467,21 @@ class SOCToolkit {
           container.innerHTML = '<div style="color:var(--danger-color);font-size:11px;">Failed to load rate limit data.</div>';
           return;
         }
+        // Every value is escaped / coerced to a number before it reaches
+        // innerHTML (UI-12).
         const rows = Object.entries(res.status).map(([provider, info]) => {
-          const pct = info.limit > 0 ? Math.round((info.used / info.limit) * 100) : 0;
+          info = info || {};
+          const used = Number(info.used) || 0;
+          const limit = Number(info.limit) || 0;
+          const pct = limit > 0 ? Math.max(0, Math.min(100, Math.round((used / limit) * 100))) : 0;
           const barClass = pct >= 90 ? 'danger' : '';
-          const resetStr = info.resetInMs > 0 ? `resets in ${Math.ceil(info.resetInMs / 60000)}m` : 'reset available';
+          const resetMs = Number(info.resetInMs) || 0;
+          const resetStr = resetMs > 0 ? `resets in ${Math.ceil(resetMs / 60000)}m` : 'reset available';
           return `<div class="rate-limit-row">
-  <span class="rate-limit-provider">${provider}</span>
+  <span class="rate-limit-provider">${this.escapeHtml(provider)}</span>
   <div class="rate-limit-bar-wrap"><div class="rate-limit-bar-fill ${barClass}" style="width:${pct}%"></div></div>
-  <span class="rate-limit-used">${info.used}/${info.limit}</span>
-  <span class="rate-limit-reset">${resetStr}</span>
+  <span class="rate-limit-used">${this.escapeHtml(`${used}/${limit}`)}</span>
+  <span class="rate-limit-reset">${this.escapeHtml(resetStr)}</span>
 </div>`;
         }).join('');
         container.innerHTML = rows || '<div style="color:var(--text-secondary);font-size:11px;">No data.</div>';
@@ -1251,7 +1499,7 @@ class SOCToolkit {
           chrome.storage.local.get(['enrichmentProviders'], (r2) => {
             const prefs = r2.enrichmentProviders || {};
             prefs[pid] = input.checked;
-            chrome.storage.local.set({ enrichmentProviders: prefs });
+            this._storageSet({ enrichmentProviders: prefs }, 'Failed to save provider settings');
           });
         });
       });
@@ -1298,7 +1546,11 @@ class SOCToolkit {
 
   switchTab(tabName) {
     document.querySelectorAll('.tab-btn').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.tab === tabName);
+      const active = btn.dataset.tab === tabName;
+      btn.classList.toggle('active', active);
+      // Keep the ARIA tab state in step with the visual state (UI-13).
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      btn.setAttribute('tabindex', active ? '0' : '-1');
     });
 
     let targetId;
@@ -1335,7 +1587,10 @@ class SOCToolkit {
 
   // IOC Analysis Functions
   analyzeIOCs() {
-    let input = document.getElementById('iocInput').value.trim();
+    // Keep what the analyst typed (often defanged) for persistence and the
+    // Ask AI context; only extraction works on the refanged copy (UI-6).
+    const originalInput = document.getElementById('iocInput').value;
+    let input = originalInput.trim();
     if (!input) {
       this.showNotification('Please enter text to analyze', 'error');
       return;
@@ -1349,22 +1604,16 @@ class SOCToolkit {
     this._osintLinksCache.clear();
     const iocs = this.extractIOCs(input);
     this.lastIOCs = iocs;
-    this.lastIOCInput = input;
+    this.lastIOCInput = originalInput.trim();
     this.displayIOCResults(iocs);
     this.offerCommandLineAnalysis();
     if (this.autoEnrich && iocs.length) {
       this._autoEnrichResults(iocs);
     }
 
-    // Persist last analysis results
-    try {
-      chrome.storage.local.set({ 
-        lastAnalysisResults: iocs,
-        savedIOCInput: input
-      });
-    } catch (e) {
-      console.error('Failed to persist analysis results:', e);
-    }
+    // Persist last analysis results (only when "Remember input" is on). The
+    // original input is stored, not the refanged copy (UI-6).
+    this._persistAnalysis({ lastAnalysisResults: iocs, savedIOCInput: originalInput });
   }
 
   displayIOCResults(iocs) {
@@ -1389,28 +1638,37 @@ class SOCToolkit {
     // Build HTML in memory first, then update DOM once
     const htmlParts = [];
     for (const ioc of iocs) {
+      // New IOC types/categories may arrive from extraction; never assume one.
+      const categoryKey = String(ioc.category || 'unknown').toLowerCase();
       const osintLinks = this.generateOSINTLinks(ioc.value, ioc.category);
       const escapedValue = this.escapeHtml(ioc.value);
-      const enrichType = this.normalizeEnrichType(ioc.category);
+      // Providers only take web URLs (see groupEnrichableByType): no Enrich
+      // button for tcp://, ftp://, s3:// ... the background rejects them.
+      const enrichType = this.normalizeEnrichType(ioc.category) === 'url' && !/^https?:\/\//i.test(String(ioc.value || ''))
+        ? null
+        : this.normalizeEnrichType(ioc.category);
       const stored = this.enrichmentByIoc.get(ioc.value);
       const statusCell = stored
         ? this._renderRowStatusCellInner(stored)
         : (enrichType ? '<button class="row-enrich-btn" title="Enrich this IOC">Enrich</button>' : '');
+      const knownGood = this._allowlistMatch(ioc);
 
       htmlParts.push(`
-        <div class="ioc-item" data-value="${escapedValue}" data-type="${this.escapeHtml(ioc.category.toLowerCase())}">
-          <input type="checkbox" class="ioc-select" />
+        <div class="ioc-item${knownGood ? ' known-good' : ''}" data-value="${escapedValue}" data-type="${this.escapeHtml(categoryKey)}">
+          <input type="checkbox" class="ioc-select" aria-label="Select ${escapedValue}" />
           <div style="flex: 1;">
             <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 4px;">
               <div class="ioc-value" data-copy="${escapedValue}" title="Click to copy">
                 ${escapedValue}
               </div>
-              <span class="ioc-type type-${this.escapeHtml(ioc.category.toLowerCase())}">${this.escapeHtml(ioc.type || '')}</span>
+              <span class="ioc-type type-${this.escapeHtml(categoryKey)}">${this.escapeHtml(ioc.type || '')}</span>
+              ${this._allowlistBadgeHtml(knownGood)}
               <span class="row-status-cell">${statusCell}</span>
               <div class="ioc-actions" style="margin-left: auto; display: flex; gap: 4px;">
+                ${knownGood ? '' : '<button class="allowlist-add-btn" title="Add to allowlist (mark known-good)" aria-label="Add to allowlist"><i class="fa-solid fa-circle-check" aria-hidden="true"></i></button>'}
                 ${osintLinks.length ? '<button class="row-links-btn" title="Show OSINT links"><i class="fa-solid fa-link"></i> Links</button>' : ''}
-                <button class="defang-item-btn" title="Defang this IOC"><i class="fa-solid fa-shield-halved"></i></button>
-                <button class="refang-item-btn" title="Refang this IOC"><i class="fa-solid fa-link"></i></button>
+                <button class="defang-item-btn" title="Defang this IOC" aria-label="Defang this IOC"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i></button>
+                <button class="refang-item-btn" title="Refang this IOC" aria-label="Refang this IOC"><i class="fa-solid fa-link" aria-hidden="true"></i></button>
               </div>
             </div>
             <div class="row-enrichment-summary" hidden></div>
@@ -1418,7 +1676,7 @@ class SOCToolkit {
               ${osintLinks.map(link => `
                 <div class="osint-link-container">
                   <a href="${this.escapeHtml(link.url)}" target="_blank" rel="noopener noreferrer" class="osint-link" title="${this.escapeHtml(link.name)}">${this.escapeHtml(link.name)}</a>
-                  <button class="copy-link-btn" data-copy="${this.escapeHtml(link.url)}" title="Copy Link"><i class="fa-regular fa-copy"></i></button>
+                  <button class="copy-link-btn" data-copy="${this.escapeHtml(link.url)}" title="Copy Link" aria-label="Copy ${this.escapeHtml(link.name)} link"><i class="fa-regular fa-copy" aria-hidden="true"></i></button>
                   <button class="copy-md-btn" title="Copy Markdown"><i class="fa-brands fa-markdown"></i>&nbsp;MD</button>
                 </div>
               `).join('')}
@@ -1439,6 +1697,7 @@ class SOCToolkit {
 
     // Add event listeners for results
     this.setupResultEventListeners();
+    this._allowlistAfterRender(iocs);
     this._syncExpandAllLinksState();
     this.applyIOCFilter();
 
@@ -1463,7 +1722,8 @@ class SOCToolkit {
 
     // Build stats HTML
     const statItems = [];
-    const categoryOrder = ['ip', 'domain', 'url', 'email', 'hash', 'cve', 'mitre', 'crypto', 'mac', 'extension'];
+    const categoryOrder = ['ip', 'domain', 'url', 'email', 'hash', 'cve', 'mitre', 'crypto', 'mac', 'extension',
+      'network', 'file', 'registry', 'host', 'identity', 'cloud', 'fingerprint', 'onion', 'asn', 'cwe', 'guid', 'token', 'useragent'];
     const categoryLabels = {
       'ip': 'IPs',
       'domain': 'Domains',
@@ -1474,7 +1734,20 @@ class SOCToolkit {
       'mitre': 'MITRE',
       'crypto': 'Crypto',
       'mac': 'MACs',
-      'extension': 'Extensions'
+      'extension': 'Extensions',
+      'network': 'Network',
+      'file': 'Files',
+      'registry': 'Registry',
+      'host': 'Hosts',
+      'identity': 'Identities',
+      'cloud': 'Cloud',
+      'fingerprint': 'Fingerprints',
+      'onion': 'Onion',
+      'asn': 'ASNs',
+      'cwe': 'CWEs',
+      'guid': 'GUIDs',
+      'token': 'Tokens',
+      'useragent': 'User-Agents'
     };
 
     for (const cat of categoryOrder) {
@@ -1494,7 +1767,7 @@ class SOCToolkit {
         statItems.push(`
           <div class="stat-item">
             <span class="stat-value">${stats[cat]}</span>
-            <span class="stat-label">${categoryLabels[cat] || cat}</span>
+            <span class="stat-label">${this.escapeHtml(categoryLabels[cat] || cat)}</span>
           </div>
         `);
       }
@@ -1516,9 +1789,10 @@ class SOCToolkit {
   // --- New Helpers ---
   copyAllIOCs() {
     const values = Array.from(document.querySelectorAll('.ioc-item .ioc-value'))
+      .filter(el => this._allowlistKeepForExport(el))
       .map(el => el.textContent.trim());
     if (values.length === 0) {
-      this.showNotification('No IOCs to copy', 'error');
+      this.showNotification(this._allowlistEmptyExportMessage('No IOCs to copy'), 'error');
       return;
     }
     this.copyToClipboard(values.join('\n'));
@@ -1538,22 +1812,38 @@ class SOCToolkit {
       this.switchTab('settings');
       return;
     }
-    const prompt = TriagePrompt.buildTriagePrompt(iocs, this.lastIOCInput || '', cfg.promptTemplate);
+    // Defanged by default; the pasted context is fenced as untrusted data and
+    // truncated with a visible marker rather than dropped (UI-7).
+    const live = this.askAiSendLive === true;
+    const raw = this.lastIOCInput || '';
+    // f-redact: redaction + preview of the exact prompt before anything is
+    // copied; Cancel copies nothing and opens nothing.
+    const choice = await this._askAiPreview(iocs, live ? this.fangText(raw) : raw, cfg.promptTemplate, live);
+    if (!choice) return;
+    const { prompt, truncatedChars } = choice;
     // Await the clipboard write before opening the tab. Opening a new tab blurs
     // the popup, which then closes and can abort an in-flight clipboard write —
     // leaving the user on the AI site with nothing to paste.
     try {
       await navigator.clipboard.writeText(prompt);
-      this.showNotification('Prompt copied to clipboard', 'success');
+      if (truncatedChars > 0) {
+        this.showNotification(`Prompt copied; alert text truncated (${truncatedChars} chars left out)`, 'info');
+      } else {
+        this.showNotification('Prompt copied to clipboard', 'success');
+      }
     } catch (e) {
       this.showNotification('Could not copy prompt — clipboard blocked', 'error');
     }
-    chrome.tabs.create({ url: cfg.targetUrl });
+    if (choice.open) chrome.tabs.create({ url: cfg.targetUrl });
   }
 
   // Quick copy methods for specific IOC types
   copyIOCsByType(type) {
     const items = Array.from(document.querySelectorAll('.ioc-item')).filter(item => {
+      // Rows carry their category in data-type; matching on it covers every
+      // type label in the category (Litecoin, Monero, MITRE Tactic, ...).
+      const category = item.dataset && item.dataset.type;
+      if (category) return category === type.toLowerCase();
       const typeEl = item.querySelector('.ioc-type');
       if (!typeEl) return false;
       const itemType = typeEl.textContent.toLowerCase();
@@ -1561,7 +1851,7 @@ class SOCToolkit {
       if (type === 'hash') return itemType === 'md5' || itemType === 'sha1' || itemType === 'sha256' || itemType === 'sha512';
       if (type === 'crypto') return itemType === 'bitcoin' || itemType === 'ethereum';
       return itemType === type.toLowerCase();
-    });
+    }).filter(item => this._allowlistKeepForExport(item));
 
     const values = items.map(item => item.querySelector('.ioc-value')?.textContent.trim()).filter(Boolean);
 
@@ -1589,22 +1879,15 @@ class SOCToolkit {
     }
   }
 
-  // Esc in the toolbar popup clears the analysis; in the floating window it
-  // closes the window unless a modal is open (the consent modal handles its
-  // own Esc through a capture listener).
+  // Esc closes the topmost open overlay (menu, dropdown, modal, editor)
+  // first (UI-5). Only an Esc nothing else claimed clears the analysis in the
+  // toolbar popup (with an Undo toast) or closes the floating window.
   handleEscapeKey() {
+    if (this._closeTopOverlay()) return;
     if (!this.floatMode) {
-      this.clearIOCs();
-      this.hideKeyboardShortcuts();
+      this._clearWithUndo();
       return;
     }
-    const shortcuts = document.getElementById('keyboardShortcutsModal');
-    if (shortcuts && shortcuts.style.display === 'flex') {
-      this.hideKeyboardShortcuts();
-      return;
-    }
-    const consent = document.getElementById('consentModal');
-    if (consent && consent.style.display === 'flex') return;
     this.closeWindow();
   }
 
@@ -1720,15 +2003,20 @@ class SOCToolkit {
 
   exportIOCs(format = 'csv', rows = null) {
     // :not(.empty-state) — the no-results placeholder must not export as a blank row.
-    const items = rows || Array.from(document.querySelectorAll('.ioc-item:not(.empty-state)'));
+    // Selected-row exports are explicit; export-all skips known-good rows.
+    const items = rows || Array.from(document.querySelectorAll('.ioc-item:not(.empty-state)'))
+      .filter(item => this._allowlistKeepForExport(item));
     const iocs = items.map(item => {
       const value = item.querySelector('.ioc-value')?.textContent.trim() || '';
       const type = item.querySelector('.ioc-type')?.textContent.trim() || '';
-      return { value, type };
+      // Carry the row's category (data-type) so Obsidian/md-links exports do
+      // not fall back to "unknown" or a guessed category (UI-11).
+      const category = (item.dataset && item.dataset.type) || (item.getAttribute && item.getAttribute('data-type')) || '';
+      return { value, type, category };
     });
 
     if (iocs.length === 0) {
-      this.showNotification('No IOCs to export', 'error');
+      this.showNotification(this._allowlistEmptyExportMessage('No IOCs to export'), 'error');
       return;
     }
 
@@ -1742,7 +2030,13 @@ class SOCToolkit {
     let mime = 'text/plain';
     let ext = 'txt';
 
-    if (format === 'csv') {
+    // f-export: CSV/JSON/MD/STIX/MISP carry enrichment + the defang option.
+    const fx = this._fexportBuild(format, iocs);
+    if (fx) {
+      content = fx.content;
+      mime = fx.mime;
+      ext = fx.ext;
+    } else if (format === 'csv') {
       content = 'Value,Type\n' + iocs.map(i => `${toCsvCell(i.value)},${toCsvCell(i.type)}`).join('\n');
       mime = 'text/csv';
       ext = 'csv';
@@ -1757,7 +2051,7 @@ class SOCToolkit {
     } else if (format === 'md-links') {
       // Use preferred OSINT link for each IOC when available
       const mdLines = iocs.map(i => {
-        const category = this.inferCategoryFromType(i.type || '');
+        const category = i.category || this.inferCategoryFromType(i.type || '');
         const chosen = this.getPreferredOsintLink(i.value, category);
         if (chosen && chosen.url) {
           return `- [${chosen.name || i.value}](${chosen.url})`;
@@ -1936,7 +2230,7 @@ class SOCToolkit {
       const textMatch = query === ''
         || (item.querySelector('.ioc-value')?.textContent || '').toLowerCase().includes(query)
         || (item.querySelector('.ioc-type')?.textContent || '').toLowerCase().includes(query);
-      if (typeMatch && textMatch) {
+      if (typeMatch && textMatch && this._allowlistRowVisible(item)) {
         item.style.display = '';
         visibleCount++;
       } else {
@@ -1997,11 +2291,14 @@ class SOCToolkit {
   }
 
   async loadSettings() {
-    return new Promise((resolve) => {
+    await new Promise((resolve) => {
       try {
-        chrome.storage.local.get(['socSettings', 'savedIOCInput', 'lastAnalysisResults', 'cyberchefUrl', 'virustotalApiKey', 'ipinfoApiKey', 'abuseipdbApiKey', 'urlscanApiKey', 'scamalyticsUsername', 'scamalyticsApiKey', 'scamalyticsNode'], (res) => {
+        chrome.storage.local.get(['socSettings', 'savedIOCInput', 'lastAnalysisResults', 'cyberchefUrl', 'virustotalApiKey', 'ipinfoApiKey', 'abuseipdbApiKey', 'urlscanApiKey', 'abusechApiKey', 'scamalyticsUsername', 'scamalyticsApiKey', 'scamalyticsNode'], (res) => {
           const defaults = { autoAnalyze: true, enableGraph: true, theme: 'arc', autoEnrich: false, graphCollapsed: false, linksExpanded: false };
           const s = res.socSettings || defaults;
+          // A throw inside this callback would leave the promise pending
+          // forever and stall init (UI-1); always resolve.
+          try {
           this.autoAnalyze = s.autoAnalyze ?? true;
           this.autoEnrich = s.autoEnrich ?? false;
           this.enableGraph = s.enableGraph ?? true;
@@ -2061,6 +2358,8 @@ class SOCToolkit {
           if (abuseInput && res.abuseipdbApiKey) abuseInput.value = res.abuseipdbApiKey;
           const urlscanInput = document.getElementById('urlscanApiKey');
           if (urlscanInput && res.urlscanApiKey) urlscanInput.value = res.urlscanApiKey;
+          const abusechInput = document.getElementById('abusechApiKey');
+          if (abusechInput && res.abusechApiKey) abusechInput.value = res.abusechApiKey;
           const scamUsernameInput = document.getElementById('scamalyticsUsername');
           if (scamUsernameInput && res.scamalyticsUsername) scamUsernameInput.value = res.scamalyticsUsername;
           const scamKeyInput = document.getElementById('scamalyticsApiKey');
@@ -2068,26 +2367,26 @@ class SOCToolkit {
           const scamNodeSelect = document.getElementById('scamalyticsNode');
           if (scamNodeSelect) scamNodeSelect.value = res.scamalyticsNode === 'api12' ? 'api12' : 'api11';
 
-          // Restore saved IOC input
-          if (res.savedIOCInput) {
-            const iocInput = document.getElementById('iocInput');
-            if (iocInput) {
-              iocInput.value = res.savedIOCInput;
-            }
-          }
-
-          // Restore last analysis results if present
-          if (res.lastAnalysisResults && Array.isArray(res.lastAnalysisResults) && res.lastAnalysisResults.length > 0) {
-            this.lastIOCs = res.lastAnalysisResults;
-            this.lastIOCInput = res.savedIOCInput || '';
-            this.displayIOCResults(this.lastIOCs);
-          }
+          // Privacy settings (UI-6). Saved input / results are restored by
+          // _restoreSession once these are known.
+          this.rememberInput = s.rememberInput ?? true;
+          const hours = Number(s.rememberInputHours);
+          this.rememberInputHours = Number.isFinite(hours) && hours >= 0 ? hours : 24;
+          const rememberToggle = document.getElementById('rememberInputToggle');
+          if (rememberToggle) rememberToggle.checked = this.rememberInput;
+          const rememberHours = document.getElementById('rememberInputHours');
+          if (rememberHours) rememberHours.value = String(this.rememberInputHours);
+          this.askAiSendLive = s.askAiSendLive === true;
+          const sendLiveToggle = document.getElementById('askAiSendLiveToggle');
+          if (sendLiveToggle) sendLiveToggle.checked = this.askAiSendLive;
 
           // Load bulk link preference
           const bulkPref = (res.socSettings && res.socSettings.bulkLinkPreference) || 'VirusTotal';
           const bulkSelect = document.getElementById('bulkLinkPreference');
           if (bulkSelect) bulkSelect.value = bulkPref;
-
+          } catch (err) {
+            console.error('Failed to apply settings:', err);
+          }
           resolve();
         });
       } catch (e) {
@@ -2103,12 +2402,27 @@ class SOCToolkit {
         resolve();
       }
     });
+    await this._restoreSession();
   }
 
   // Helper: infer category from IOC type label text
   inferCategoryFromType(typeText) {
     if (!typeText) return 'domain';
     const t = typeText.toLowerCase();
+    // Exact labels first: 'Named Pipe' / 'IP:Port' / 'CIDR' must not fall
+    // into the substring checks below ('pipe' contains 'ip').
+    const exact = {
+      'cidr': 'network', 'ip:port': 'network', 'asn': 'asn',
+      'windows path': 'file', 'unix path': 'file', 'filename': 'file', 'filepath': 'file', 'named pipe': 'file',
+      'registry key': 'registry', 'hostname': 'host', 'username': 'identity', 'sid': 'identity',
+      'guid': 'guid', 'jwt': 'token', 'user-agent': 'useragent', 'onion': 'onion', 'cwe': 'cwe',
+      'aws access key': 'cloud', 'aws arn': 'cloud', 'aws instance id': 'cloud',
+      'ja3': 'fingerprint', 'ja3s': 'fingerprint', 'ja4': 'fingerprint', 'tlsh': 'fingerprint',
+      'ssdeep': 'fingerprint', 'sha384': 'fingerprint', 'cert thumbprint': 'fingerprint',
+      'mitre tactic': 'mitre', 'mitre software': 'mitre', 'mitre group': 'mitre',
+      'litecoin': 'crypto', 'monero': 'crypto', 'tron': 'crypto', 'bitcoin cash': 'crypto'
+    };
+    if (exact[t]) return exact[t];
     if (t.includes('ipv4') || t.includes('ipv6') || t.includes('ip')) return 'ip';
     if (t.includes('url')) return 'url';
     if (t.includes('domain')) return 'domain';
@@ -2171,7 +2485,10 @@ class SOCToolkit {
           navLayout: this.navLayout,
           osintLinksBackground: this.osintLinksBackground,
           actionOpensPanel: this.actionOpensPanel,
-          toolCards: this.toolCards
+          toolCards: this.toolCards,
+          rememberInput: this.rememberInput,
+          rememberInputHours: this.rememberInputHours,
+          askAiSendLive: this.askAiSendLive
         });
         chrome.storage.local.set({ socSettings }, () => {
           if (chrome.runtime.lastError) {
@@ -2210,7 +2527,11 @@ class SOCToolkit {
     }
     return new Promise((resolve) => {
       try {
-        chrome.storage.local.set({ askAiConfig: cfg }, () => resolve(true));
+        chrome.storage.local.set({ askAiConfig: cfg }, () => {
+          const err = chrome.runtime.lastError;
+          if (err) this.showNotification(`Ask AI: could not save (${err.message || err})`, 'error');
+          resolve(!err);
+        });
       } catch (e) {
         resolve(false);
       }
@@ -2258,7 +2579,9 @@ class SOCToolkit {
     return new Promise((resolve) => {
       try {
         chrome.storage.local.get(['snippets'], (res) => {
-          this.snippets = Array.isArray(res.snippets) ? res.snippets : [];
+          // Stored data may come from an old import: coerce every field to a
+          // string so rendering and search cannot throw (UI-1).
+          this.snippets = Array.isArray(res.snippets) ? res.snippets.map(normalizeSnippet).filter(Boolean) : [];
           resolve();
         });
       } catch (e) {
@@ -2271,7 +2594,8 @@ class SOCToolkit {
 
   async saveSnippets() {
     try {
-      await chrome.storage.local.set({ snippets: this.snippets });
+      const ok = await this._storageSet({ snippets: this.snippets }, 'Failed to save snippets');
+      if (!ok) console.error('Failed to save snippets');
     } catch (e) {
       console.error('Failed to save snippets:', e);
     }
@@ -2509,7 +2833,7 @@ class SOCToolkit {
     if (input) {
       input.value = '';
       // Clear saved IOC input and last results from storage
-      chrome.storage.local.remove(['savedIOCInput', 'lastAnalysisResults']);
+      this._removeStoredSession();
     }
 
     // Forget the case entirely: Ask AI and Enrich-remaining must never ship
@@ -2544,8 +2868,8 @@ class SOCToolkit {
       const input = document.getElementById('iocInput');
       if (input) {
         input.value = text || '';
-        // Save to storage for persistence
-        chrome.storage.local.set({ savedIOCInput: input.value });
+        // Save to storage for persistence (when "Remember input" is on)
+        this._persistAnalysis({ savedIOCInput: input.value });
         if (this.autoAnalyze && input.value.trim()) {
           this.analyzeIOCs();
         }
@@ -2587,6 +2911,9 @@ class SOCToolkit {
   }
 
   escapeHtml(str) {
+    // Coerce first: numbers, objects and null from stored/imported data used
+    // to throw here and take the whole render (and init) down (UI-1).
+    str = String(str ?? '');
     if (!str) return '';
     // Use a single regex with a lookup map for better performance
     const htmlEscapeMap = {
@@ -2616,9 +2943,12 @@ class SOCToolkit {
     // VirusTotal — URLs must use the /gui/url/<base64url-id> report route; the
     // generic /gui/search/<encoded-url> 404s on the encoded slashes. IPs, domains
     // and hashes have no slashes, so search resolves them fine.
+    // Host artifacts, identities and secrets (JWT, AWS keys) get no
+    // VirusTotal search: it has nothing to match and would leak the value.
+    const noVtCategories = ['network', 'file', 'registry', 'host', 'identity', 'cloud', 'fingerprint', 'asn', 'cwe', 'guid', 'token', 'useragent'];
     if (category === 'url') {
       links.push({ name: 'VirusTotal', url: `https://www.virustotal.com/gui/url/${vtUrlId(value)}` });
-    } else {
+    } else if (!noVtCategories.includes(category)) {
       links.push({ name: 'VirusTotal', url: `https://www.virustotal.com/gui/search/${enc}` });
     }
     // urlscan
@@ -2665,15 +2995,24 @@ class SOCToolkit {
 
     // MITRE ATT&CK Technique lookups
     if (category === 'mitre') {
-      // Sub-techniques live at /techniques/T1055/001/, not /techniques/T1055.001/
-      links.push({ name: 'MITRE ATT&CK', url: `https://attack.mitre.org/techniques/${enc.replace('.', '/')}/` });
-      links.push({ name: 'D3FEND', url: `https://d3fend.mitre.org/offensive-technique/attack/${enc}/` });
+      const mitreId = value.toUpperCase();
+      if (/^TA\d{4}$/.test(mitreId)) {
+        links.push({ name: 'MITRE ATT&CK', url: `https://attack.mitre.org/tactics/${enc}/` });
+      } else if (/^S\d{4}$/.test(mitreId)) {
+        links.push({ name: 'MITRE ATT&CK', url: `https://attack.mitre.org/software/${enc}/` });
+      } else if (/^G\d{4}$/.test(mitreId)) {
+        links.push({ name: 'MITRE ATT&CK', url: `https://attack.mitre.org/groups/${enc}/` });
+      } else {
+        // Sub-techniques live at /techniques/T1055/001/, not /techniques/T1055.001/
+        links.push({ name: 'MITRE ATT&CK', url: `https://attack.mitre.org/techniques/${enc.replace('.', '/')}/` });
+        links.push({ name: 'D3FEND', url: `https://d3fend.mitre.org/offensive-technique/attack/${enc}/` });
+      }
     }
 
     // Cryptocurrency address lookups
     if (category === 'crypto') {
-      // Bitcoin
-      if (value.match(/^[13]/)) {
+      // Bitcoin (legacy and bech32)
+      if (/^(?:[13]|bc1)/.test(value)) {
         links.push({ name: 'Blockchain.com', url: `https://www.blockchain.com/explorer/addresses/btc/${enc}` });
         links.push({ name: 'BlockCypher', url: `https://live.blockcypher.com/btc/address/${enc}/` });
       }
@@ -2681,6 +3020,51 @@ class SOCToolkit {
       if (value.toLowerCase().startsWith('0x')) {
         links.push({ name: 'Etherscan', url: `https://etherscan.io/address/${enc}` });
         links.push({ name: 'Ethplorer', url: `https://ethplorer.io/address/${enc}` });
+      }
+      if (/^(?:[LM]|ltc1)/.test(value)) {
+        links.push({ name: 'Blockchair', url: `https://blockchair.com/litecoin/address/${enc}` });
+      }
+      if (/^bitcoincash:/i.test(value)) {
+        links.push({ name: 'Blockchair', url: `https://blockchair.com/bitcoin-cash/address/${encodeURIComponent(value.replace(/^bitcoincash:/i, ''))}` });
+      }
+      if (/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(value)) {
+        links.push({ name: 'Tronscan', url: `https://tronscan.org/#/address/${enc}` });
+      }
+    }
+
+    // CIDR ranges and IP:port sockets
+    if (category === 'network') {
+      if (/^[0-9a-f.:]+\/\d{1,3}$/i.test(value)) {
+        links.push({ name: 'Hurricane Electric BGP', url: `https://bgp.he.net/net/${value}` });
+        links.push({ name: 'Shodan', url: `https://www.shodan.io/search?query=net%3A${enc}` });
+      } else {
+        const ipPart = value.replace(/:\d{1,5}$/, '');
+        links.push({ name: 'Shodan', url: `https://www.shodan.io/host/${encodeURIComponent(ipPart)}` });
+      }
+    }
+
+    if (category === 'asn') {
+      links.push({ name: 'Hurricane Electric BGP', url: `https://bgp.he.net/${enc}` });
+      links.push({ name: 'ipinfo', url: `https://ipinfo.io/${enc}` });
+    }
+
+    if (category === 'cwe') {
+      links.push({ name: 'MITRE CWE', url: `https://cwe.mitre.org/data/definitions/${encodeURIComponent(value.replace(/^CWE-/i, ''))}.html` });
+    }
+
+    if (category === 'onion') {
+      links.push({ name: 'Ahmia', url: `https://ahmia.fi/search/?q=${enc}` });
+    }
+
+    if (category === 'fingerprint') {
+      if (/^[0-9a-f]{32}$/i.test(value)) {
+        links.push({ name: 'SSLBL JA3', url: `https://sslbl.abuse.ch/ja3-fingerprints/${enc}/` });
+      } else if (/^[0-9a-f]{40}$/i.test(value)) {
+        links.push({ name: 'crt.sh', url: `https://crt.sh/?sha1=${enc}` });
+      } else if (/^[0-9a-f]{64}$/i.test(value)) {
+        links.push({ name: 'crt.sh', url: `https://crt.sh/?sha256=${enc}` });
+      } else if (/^T1[0-9A-F]{70}$/i.test(value)) {
+        links.push({ name: 'MalwareBazaar', url: `https://bazaar.abuse.ch/browse.php?search=tlsh%3A${enc}` });
       }
     }
 
@@ -2699,8 +3083,11 @@ class SOCToolkit {
 
     // Add custom OSINT sources
     for (const source of this.customOsintSources) {
-      if (source.types === 'all' || source.types === category) {
-        const customUrl = source.url.replace(/\{\{IOC\}\}/g, enc);
+      if (!source || source.disabled || !this._isSafeOsintUrl(source.url)) continue; // https only (UI-8)
+      if (!SocOsintTpl.matchesType(source.types, category)) continue;
+      // Placeholders expanded first; the https check runs again on the result.
+      const customUrl = SocOsintTpl.buildUrl(source.url, value, category);
+      if (customUrl && this._isSafeOsintUrl(customUrl)) {
         links.push({ name: source.name, url: customUrl, custom: true });
       }
     }
@@ -2804,10 +3191,11 @@ class SOCToolkit {
   defangText(text) {
     if (!text) return text;
     let t = text;
-    // Protocols - use explicit replacements for accuracy
-    t = t.replace(/https:\/\//gi, 'hxxps://');
-    t = t.replace(/http:\/\//gi, 'hxxp://');
-    t = t.replace(/ftp:\/\//gi, 'fxp://');
+    // Protocols - word-bounded so sftp:// is not half-rewritten to sfxp://
+    // (fangText reverses each of these, keeping round trips lossless).
+    t = t.replace(/\bhttps:\/\//gi, 'hxxps://');
+    t = t.replace(/\bhttp:\/\//gi, 'hxxp://');
+    t = t.replace(/\bftp(s?):\/\//gi, 'fxp$1://');
     // Dots in hostnames/emails
     t = t.replace(/\./g, '[.]');
     // @ in emails
@@ -2830,29 +3218,42 @@ class SOCToolkit {
   fangText(text) {
     if (!text) return text;
     let t = text;
-    // reverse of defang variants
-    t = t.replace(/hxxps?:\/\//gi, s => s.replace('xx', 'tt'));
-    t = t.replace(/\[(?:dot|\.)\]|\(dot\)|\{dot\}/gi, '.');
-    t = t.replace(/\[(?:at)\]|\(at\)|\{at\}/gi, '@');
-    // Also handle generic [.]
-    t = t.replace(/\[\.\]/g, '.');
+    // Bracketed separators first so the scheme rules below see "://" (EX-4).
+    t = t.replace(/\[:\/\/\]|\(:\/\/\)|\{:\/\/\}/g, '://');
+    t = t.replace(/\[:\]|\(:\)|\{:\}/g, ':');
+    t = t.replace(/\[\/\]|\(\/\)|\{\/\}/g, '/');
+    // [.] (.) {.} [dot] (dot) {dot}; a spelled-out " dot " only when bracketed.
+    t = t.replace(/\[\s*(?:\.|dot)\s*\]|\(\s*(?:\.|dot)\s*\)|\{\s*(?:\.|dot)\s*\}/gi, '.');
+    // 1.1.1[,]1 - only between digits so prose commas survive.
+    t = t.replace(/(\d)\[,\](?=\d)/g, '$1.');
+    t = t.replace(/\[\s*(?:at|@)\s*\]|\(\s*(?:at|@)\s*\)|\{\s*(?:at|@)\s*\}/gi, '@');
+    // Scheme variants: hxxp, hXXp, h**p, h__p, hxxps, fxp, fxps
+    t = t.replace(/\bh(?:xx|\*\*|tt|__)p(s?)(?=:\/\/)/gi, 'http$1');
+    t = t.replace(/\bfxp(s?)(?=:\/\/)/gi, 'ftp$1');
     return t;
   }
 
   extractIOCs(text) {
     const results = [];
     if (!text) return results;
+    text = String(text);
+    // Hard cap (EX-3): truncate and say so instead of freezing the popup.
+    const cap = this.extractMaxChars || 5 * 1024 * 1024;
+    this._lastExtractTruncated = text.length > cap;
+    if (this._lastExtractTruncated) {
+      text = text.slice(0, cap);
+      try {
+        this.showNotification(`Input is over ${Math.round(cap / 1048576)} MB; only the first ${Math.round(cap / 1048576)} MB was scanned for IOCs`, 'info');
+      } catch (e) { /* notification is best effort */ }
+    }
     text = this.deobfuscateText(text);
 
-    // Modularized extraction
-    this._extractUrls(text, results);
-    this._extractNetworkIOCs(text, results);
-    this._extractSecurityIOCs(text, results);
-    this._extractFinancialIOCs(text, results);
-    this._extractHardwareIOCs(text, results);
-    this._extractBrowserIOCs(text, results);
-    this._extractHashes(text, results);
-    this._extractDomains(text, results);
+    // Shared state: spans let later types skip text already claimed by a URL
+    // (or a quoted path); hosts holds exact URL/email hostnames (EX-2).
+    const ctx = { text, spans: { url: [], auth: [], quoted: [] }, hosts: new Set() };
+    this._extractUrls(text, results, ctx);
+    this._runIocTable(text, results, ctx, this._iocTypeTable());
+    this._extractDomains(text, results, ctx);
 
     return this._dedupeResults(results);
   }
@@ -2877,124 +3278,89 @@ class SOCToolkit {
     }
   }
 
-  _extractUrls(text, results) {
-    (text.match(this.patterns.url) || []).forEach(v => {
-      this._addResult(results, 'URL', v, 'url');
+  _extractUrls(text, results, ctx) {
+    const re = new RegExp(this.patterns.url.source, this.patterns.url.flags);
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      const raw = this._cutUrl(text, m.index, m[0]);
+      // Resume right after the cut so 'http://a/1','http://b/2' yields both.
+      re.lastIndex = m.index + Math.max(raw.length, 1);
+      const parsed = this._parseUrl(raw);
+      if (!parsed) continue;
+      this._addSpan(ctx, 'url', m.index, m.index + raw.length);
+      this._addSpan(ctx, 'auth', m.index, m.index + parsed.authorityLength);
+      ctx.hosts.add(parsed.host);
+      const row = { type: 'URL', value: parsed.value, category: 'url' };
+      if (parsed.tags.length) row.tags = parsed.tags;
+      if (parsed.punycode) row.punycode = parsed.punycode;
+      results.push(row);
       // Chrome/Edge store detail URLs carry the extension ID as the last path
       // segment; surface it as its own pivot row (_dedupeResults collapses it
       // with a standalone occurrence of the same ID).
-      const host = (v.match(/^https?:\/\/([^/?#]+)/) || [])[1] || '';
-      if (/(^|\.)chromewebstore\.google\.com$/i.test(host) ||
-          /(^|\.)microsoftedge\.microsoft\.com$/i.test(host)) {
-        const seg = v.split(/[?#]/)[0].split('/').filter(Boolean).pop() || '';
+      if (/(^|\.)chromewebstore\.google\.com$/i.test(parsed.host) ||
+          /(^|\.)microsoftedge\.microsoft\.com$/i.test(parsed.host)) {
+        const seg = parsed.value.split(/[?#]/)[0].split('/').filter(Boolean).pop() || '';
         if (/^[a-p]{32}$/.test(seg)) {
           this._addResult(results, 'Extension ID', seg, 'extension');
         }
       }
-    });
-  }
-
-  _extractNetworkIOCs(text, results) {
-    // IPv4
-    (text.match(this.patterns.ipv4) || []).forEach(v => {
-      this._addResult(results, 'IPv4', v, 'ip');
-    });
-
-    // IPv6
-    (text.match(this.patterns.ipv6) || []).forEach(v => {
-      if (this.isValidIPv6(v)) {
-        this._addResult(results, 'IPv6', v.toLowerCase(), 'ip');
+      // Integer / hex / octal hosts (http://0x7f000001/) -> dotted IPv4.
+      const numericIp = this._normalizeNumericHost(parsed.host);
+      if (numericIp) {
+        results.push({ type: 'IPv4', value: numericIp, category: 'ip', original: parsed.host, tags: ['obfuscated-ip'] });
       }
-    });
-
-    // Emails
-    (text.match(this.patterns.email) || []).forEach(v => {
-      this._addResult(results, 'Email', v, 'email');
-    });
-  }
-
-  _extractSecurityIOCs(text, results) {
-    // CVEs
-    (text.match(this.patterns.cve) || []).forEach(v => {
-      this._addResult(results, 'CVE', v.toUpperCase(), 'cve');
-    });
-
-    // MITRE ATT&CK
-    (text.match(this.patterns.mitre) || []).forEach(v => {
-      this._addResult(results, 'MITRE', v.toUpperCase(), 'mitre');
-    });
-  }
-
-  _extractFinancialIOCs(text, results) {
-    // Bitcoin
-    (text.match(this.patterns.btc) || []).forEach(v => {
-      this._addResult(results, 'Bitcoin', v, 'crypto');
-    });
-
-    // Ethereum
-    (text.match(this.patterns.eth) || []).forEach(v => {
-      this._addResult(results, 'Ethereum', v.toLowerCase(), 'crypto');
-    });
-  }
-
-  _extractHardwareIOCs(text, results) {
-    (text.match(this.patterns.mac) || []).forEach(v => {
-      this._addResult(results, 'MAC', v.toUpperCase(), 'mac');
-    });
-  }
-
-  _extractBrowserIOCs(text, results) {
-    (text.match(this.patterns.extensionId) || []).forEach(v => {
-      this._addResult(results, 'Extension ID', v, 'extension');
-    });
-  }
-
-  _extractHashes(text, results) {
-    const hashMatches = new Set();
-    
-    // Order: longest to shortest to avoid partial matches
-    const hashTypes = [
-      { type: 'SHA512', pattern: this.patterns.sha512 },
-      { type: 'SHA256', pattern: this.patterns.sha256 },
-      { type: 'SHA1', pattern: this.patterns.sha1 },
-      { type: 'MD5', pattern: this.patterns.md5 }
-    ];
-
-    for (const h of hashTypes) {
-      (text.match(h.pattern) || []).forEach(v => {
-        const lower = v.toLowerCase();
-        if (!hashMatches.has(lower)) {
-          this._addResult(results, h.type, lower, 'hash');
-          hashMatches.add(lower);
-        }
-      });
+    }
+    // Scheme-less webhook / exfil endpoints (t.me/x, discord.com/api/webhooks/...).
+    for (const m of text.matchAll(this.patterns.exfilBare)) {
+      if (this._inSpans(ctx.spans.url, m.index)) continue;
+      const raw = this._cutUrl(text, m.index, m[0]);
+      if (/\/$/.test(raw) && !/ngrok/i.test(raw)) continue;
+      const parsed = this._parseUrl('https://' + raw);
+      if (!parsed) continue;
+      this._addSpan(ctx, 'url', m.index, m.index + raw.length);
+      ctx.hosts.add(parsed.host);
+      const tags = parsed.tags.includes('exfil') ? parsed.tags : parsed.tags.concat('exfil');
+      results.push({ type: 'URL', value: parsed.value, category: 'url', original: raw, tags });
     }
   }
 
-  _extractDomains(text, results) {
-    const existing = new Set(results.map(r => r.value.toLowerCase()));
-    
-    (text.match(this.patterns.domain) || []).forEach(v => {
-      const lower = v.toLowerCase();
-      
-      // Improved deduplication: check if domain is part of an already extracted URL or Email
-      const isDuplicate = results.some(r => 
-        (r.category === 'url' || r.category === 'email') && 
-        r.value.toLowerCase().includes(lower)
-      );
-
-      if (!existing.has(lower) && !isDuplicate) {
-        this._addResult(results, 'Domain', lower, 'domain');
-        existing.add(lower);
+  _extractDomains(text, results, ctx) {
+    const hosts = (ctx && ctx.hosts) || new Set();
+    const urlSpans = ctx && ctx.spans ? ctx.spans.url : [];
+    const seen = new Set();
+    for (const m of text.matchAll(this.patterns.domain)) {
+      const lower = m[0].toLowerCase();
+      // Inside a URL only a nested host counts (?u=evil.com, //evil.com);
+      // path segments like /report.pl are not domains.
+      if (this._inSpans(urlSpans, m.index)) {
+        const before = text.slice(Math.max(0, m.index - 2), m.index);
+        if (!/(?:=|\/\/|@)$/.test(before)) continue;
       }
-    });
+      if (seen.has(lower)) continue;
+      seen.add(lower);
+      // EX-2: suppress only an exact URL/email hostname (Set lookup), never
+      // a substring; evil.com survives next to https://notevil.com/.
+      if (hosts.has(lower)) continue;
+      if (this._isFilenameLikeDomain(lower)) continue;
+      if (!this.isValidDomain(lower)) continue;
+      const row = { type: 'Domain', value: lower, category: 'domain' };
+      const tags = this._hostTags(lower);
+      if (tags.length) row.tags = tags;
+      const puny = this._punycodeHost(lower);
+      if (puny) row.punycode = puny;
+      results.push(row);
+    }
   }
 
   _dedupeResults(results) {
     // Dedupe lives here so every consumer (list, stats, graph, exports, Ask-AI prompt) sees one row per IOC.
+    // URLs (host already lowercased, path case kept) and a few case-bearing
+    // types dedupe exactly; everything else case-insensitively.
     const seen = new Set();
+    const exactTypes = this._caseSensitiveIocTypes || (this._caseSensitiveIocTypes = new Set(['Unix Path', 'JWT', 'User-Agent']));
     return results.filter(r => {
-      const key = r.value.trim().toLowerCase();
+      const v = String(r.value).trim();
+      const key = (r.category === 'url' || exactTypes.has(r.type)) ? v : v.toLowerCase();
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
@@ -3014,12 +3380,18 @@ class SOCToolkit {
         /^\d+\.\d+\.\d+$/, // Version numbers like 1.2.3
         /\.(jpg|png|gif|svg|pdf|doc|docx|xls|xlsx|zip|rar|tar|gz)$/i, // File extensions
       ];
-      this._labelPattern = /^[a-z0-9-]+$/i;
+      // Unicode labels allowed (EX-6); same ranges as patterns.domain.
+      this._labelPattern = /^[a-z0-9\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u024f\u0300-\u036f\u0370-\u03ff\u0400-\u04ff\u0530-\u058f\u0590-\u05ff\u0600-\u06ff\u0900-\u0dff\u0e00-\u0eff\u10a0-\u10ff\u1100-\u11ff\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af-]+$/i;
     }
 
     const labels = domain.toLowerCase().split('.');
     if (labels.length < 2) return false;
-    const tld = labels[labels.length - 1];
+    let tld = labels[labels.length - 1];
+    if (/[^\x00-\x7f]/.test(tld)) {
+      // Unicode TLD: the IANA list holds the xn-- form.
+      const puny = this._punycodeHost(domain.toLowerCase());
+      tld = puny ? puny.split('.').pop() : tld;
+    }
 
     // Check against TLD list - use fallback for common TLDs if full list not loaded
     if (this.tlds && this.tlds.size > 100) {
@@ -3089,6 +3461,8 @@ class SOCToolkit {
     // Check for zone index (e.g., %eth0) - remove it for validation
     const zoneIndex = ip.indexOf('%');
     const addr = zoneIndex > 0 ? ip.substring(0, zoneIndex) : ip;
+    // "::" and other all-zero forms are not indicators (EX-9).
+    if (/^[0:]*$/.test(addr)) return false;
 
     // Handle IPv4-mapped IPv6 addresses (::ffff:192.168.1.1)
     if (addr.includes('.')) {
@@ -3140,6 +3514,447 @@ class SOCToolkit {
 
     return true;
   }
+
+  // === extract: IOC type table and extraction helpers ===
+  // Ordered type table for every regex-driven IOC type except URL and Domain
+  // (those need cross-type host logic, see _extractUrls/_extractDomains).
+  // Order is dedupe priority: _dedupeResults keeps the first row per value,
+  // so labelled/specific types (JA3, cert thumbprint, KV fields) precede the
+  // generic hash/path rows they would otherwise duplicate.
+  // Entry: { type, category, re, norm?, validate?(m, ctx), skip?: [spanKey], mark?: spanKey }
+  // validate returns null to drop, or {value, type?, category?, ...extra} (or an array).
+  _iocTypeTable() {
+    if (this._iocTable) return this._iocTable;
+    const P = this.patterns;
+    const up = v => v.toUpperCase();
+    const low = v => v.toLowerCase();
+    this._iocTable = [
+      { type: 'Hostname', category: 'host', re: P.kvField, validate: (m, ctx) => this._validateKvField(m, ctx) },
+      { type: 'JA3', category: 'fingerprint', re: P.ja3, validate: m => ({ type: m[1].toLowerCase() === 'ja3s' ? 'JA3S' : 'JA3', value: m[2].toLowerCase() }) },
+      { type: 'Cert Thumbprint', category: 'fingerprint', re: P.certThumbprint, mark: 'thumbprint', validate: m => ({ value: m[1].replace(/:/g, '').toLowerCase() }) },
+      { type: 'User-Agent', category: 'useragent', re: P.userAgent, validate: m => this._cleanUserAgent(m[1] || m[2]) },
+      { type: 'ASN', category: 'asn', re: P.asn, validate: m => this._validateAsn(m[1] || m[2]) },
+      { type: 'IPv4', category: 'ip', re: P.ipv4, validate: (m, ctx) => this._validateIPv4Match(m, ctx) },
+      { type: 'IPv4', category: 'ip', re: P.labelledIntIp, validate: m => this._validateLabelledIntIp(m[1]) },
+      { type: 'IPv6', category: 'ip', re: P.ipv6, validate: (m, ctx) => this._validateIPv6Match(m, ctx) },
+      // EX-5: an email inside a URL authority is userinfo, not a mailbox.
+      { type: 'Email', category: 'email', re: P.email, skip: ['auth'], validate: (m, ctx) => {
+        ctx.hosts.add(m[0].slice(m[0].lastIndexOf('@') + 1).toLowerCase());
+        return { value: m[0] };
+      } },
+      { type: 'CVE', category: 'cve', re: P.cve, norm: up },
+      { type: 'CWE', category: 'cwe', re: P.cwe, norm: up },
+      { type: 'MITRE', category: 'mitre', re: P.mitre, norm: up },
+      { type: 'MITRE Tactic', category: 'mitre', re: P.mitreTactic },
+      { type: 'MITRE Software', category: 'mitre', re: P.mitreSoftware },
+      { type: 'MITRE Group', category: 'mitre', re: P.mitreGroup },
+      { type: 'Bitcoin', category: 'crypto', re: P.btc, validate: m => (m[0].startsWith('bc1') || [0, 5].includes(this._base58CheckVersion(m[0]))) ? { value: m[0] } : null },
+      { type: 'Litecoin', category: 'crypto', re: P.ltc, validate: m => (m[0].startsWith('ltc1') || [48, 50].includes(this._base58CheckVersion(m[0]))) ? { value: m[0] } : null },
+      { type: 'Bitcoin Cash', category: 'crypto', re: P.bch, norm: low },
+      { type: 'Tron', category: 'crypto', re: P.trx, validate: m => this._base58CheckVersion(m[0]) === 0x41 ? { value: m[0] } : null },
+      { type: 'Monero', category: 'crypto', re: P.xmr },
+      { type: 'Ethereum', category: 'crypto', re: P.eth, norm: low },
+      { type: 'MAC', category: 'mac', re: P.mac, skip: ['thumbprint'], norm: up },
+      { type: 'Extension ID', category: 'extension', re: P.extensionId },
+      { type: 'JWT', category: 'token', re: P.jwt },
+      { type: 'AWS Access Key', category: 'cloud', re: P.awsAccessKey },
+      { type: 'AWS ARN', category: 'cloud', re: P.awsArn, validate: m => ({ value: this._trimTrailing(m[0]) }) },
+      { type: 'AWS Instance ID', category: 'cloud', re: P.awsInstanceId },
+      { type: 'SID', category: 'identity', re: P.sid },
+      { type: 'GUID', category: 'guid', re: P.guid, norm: up },
+      { type: 'Windows Path', category: 'file', re: P.quotedPath, skip: ['url'], mark: 'quoted', validate: m => this._validateQuotedPath(m[2]) },
+      { type: 'Registry Key', category: 'registry', re: P.registry, skip: ['quoted'], validate: m => ({ value: this._trimTrailing(m[0]) }) },
+      { type: 'Named Pipe', category: 'file', re: P.namedPipe, skip: ['quoted'], validate: m => ({ value: this._trimTrailing(m[0]) }) },
+      { type: 'Windows Path', category: 'file', re: P.winPath, skip: ['quoted', 'url'], validate: (m, ctx) => this._validatePathMatch(m, ctx) },
+      { type: 'Unix Path', category: 'file', re: P.unixPath, skip: ['quoted', 'url'], validate: (m, ctx) => this._validatePathMatch(m, ctx) },
+      { type: 'Filename', category: 'file', re: P.filename, skip: ['quoted', 'url'], validate: m => this._validateFilename(m[0]) },
+      { type: 'TLSH', category: 'fingerprint', re: P.tlsh, norm: up },
+      { type: 'ssdeep', category: 'fingerprint', re: P.ssdeep, validate: m => this._validateSsdeep(m) },
+      { type: 'JA4', category: 'fingerprint', re: P.ja4, norm: low },
+      { type: 'SHA512', category: 'hash', re: P.sha512, norm: low },
+      // SHA384 has no hash-lookup provider; kept out of the enrichable 'hash' category.
+      { type: 'SHA384', category: 'fingerprint', re: P.sha384, norm: low },
+      { type: 'SHA256', category: 'hash', re: P.sha256, norm: low },
+      { type: 'SHA1', category: 'hash', re: P.sha1, norm: low },
+      { type: 'MD5', category: 'hash', re: P.md5, norm: low },
+      { type: 'Onion', category: 'onion', re: P.onion, skip: ['url'], norm: low },
+    ];
+    return this._iocTable;
+  }
+
+  _runIocTable(text, results, ctx, table) {
+    for (const entry of table) {
+      for (const m of text.matchAll(entry.re)) {
+        if (entry.skip && entry.skip.some(k => this._inSpans(ctx.spans[k], m.index))) continue;
+        const out = entry.validate ? entry.validate(m, ctx) : { value: entry.norm ? entry.norm(m[0]) : m[0] };
+        if (!out) continue;
+        let added = false;
+        for (const o of Array.isArray(out) ? out : [out]) {
+          if (!o || !o.value) continue;
+          results.push(Object.assign({ type: entry.type, category: entry.category }, o));
+          added = true;
+        }
+        if (added && entry.mark) this._addSpan(ctx, entry.mark, m.index, m.index + m[0].length);
+      }
+    }
+  }
+
+  _addSpan(ctx, key, start, end) {
+    const list = ctx.spans[key] || (ctx.spans[key] = []);
+    if (list.length && list[list.length - 1][0] > start) list.unsorted = true;
+    list.push([start, end]);
+  }
+
+  // Binary search over [start, end) spans: is idx inside any of them?
+  _inSpans(spans, idx) {
+    if (!spans || !spans.length) return false;
+    if (spans.unsorted) {
+      spans.sort((a, b) => a[0] - b[0]);
+      spans.unsorted = false;
+    }
+    let lo = 0;
+    let hi = spans.length - 1;
+    let hit = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (spans[mid][0] <= idx) { hit = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    return hit >= 0 && idx < spans[hit][1];
+  }
+
+  // EX-1: strip trailing sentence punctuation and unbalanced closers, keep
+  // balanced ones (https://x.com/a(b)c).
+  _trimTrailing(value) {
+    let v = value;
+    const openers = { ')': '(', ']': '[', '}': '{', '>': '<' };
+    for (;;) {
+      if (!v) return v;
+      const last = v[v.length - 1];
+      if (/[.,;:!?'"\u201d\u2019\u00bb\u203a\u2026]/.test(last)) { v = v.slice(0, -1); continue; }
+      const open = openers[last];
+      if (open) {
+        let balance = 0;
+        for (const ch of v) {
+          if (ch === open) balance++;
+          else if (ch === last) balance--;
+        }
+        if (balance < 0) { v = v.slice(0, -1); continue; }
+      }
+      return v;
+    }
+  }
+
+  // A URL opened by a quote ends at the matching quote ('http://x/a.ps1').
+  _cutUrl(text, index, raw) {
+    const closers = { '"': '"', "'": "'", '\u201c': '\u201d', '\u2018': '\u2019', '\u00ab': '\u00bb' };
+    const closer = index > 0 ? closers[text[index - 1]] : null;
+    let v = raw;
+    if (closer) {
+      const k = v.indexOf(closer);
+      if (k > 0) v = v.slice(0, k);
+    }
+    return this._trimTrailing(v);
+  }
+
+  // Parse a candidate URL; returns null when there is no usable host.
+  // The host (not userinfo, not path) is lowercased for dedupe (EX-9).
+  _parseUrl(raw) {
+    const m = /^([a-z][a-z0-9+.-]*):\/\/([^/?#]*)/i.exec(raw);
+    if (!m) return null;
+    const scheme = m[1].toLowerCase();
+    const authority = m[2];
+    const at = authority.lastIndexOf('@');
+    const userinfo = at >= 0 ? authority.slice(0, at + 1) : '';
+    const hostport = authority.slice(at + 1);
+    let host = hostport;
+    let port = '';
+    if (hostport.startsWith('[')) {
+      const end = hostport.indexOf(']');
+      if (end < 0) return null;
+      host = hostport.slice(0, end + 1);
+      port = hostport.slice(end + 1);
+    } else {
+      const colon = hostport.lastIndexOf(':');
+      if (colon >= 0) { host = hostport.slice(0, colon); port = hostport.slice(colon); }
+    }
+    if (port && !/^:\d{1,5}$/.test(port)) return null;
+    // file:///etc/passwd has no host: not a network IOC.
+    if (!host) return null;
+    if (!/^(?:\[[0-9a-z:.%]+\]|[\w.~%\u00c0-\uffff-]+)$/i.test(host) || !/[a-z0-9\u00c0-\uffff]/i.test(host)) return null;
+    const hostLower = host.toLowerCase();
+    const rest = raw.slice(m[0].length);
+    const value = `${scheme}://${userinfo}${hostLower}${port}${rest}`;
+    const bareHost = hostLower.replace(/^\[|\]$/g, '');
+    return {
+      value,
+      host: bareHost,
+      authorityLength: m[0].length,
+      tags: this._urlTags(scheme, bareHost, rest),
+      punycode: this._punycodeHost(bareHost)
+    };
+  }
+
+  _hostTags(host) {
+    const tags = [];
+    if (/(?:^|\.)(?:blob\.core\.windows\.net|s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com|storage\.googleapis\.com)$/.test(host)) tags.push('cloud-storage');
+    if (/(?:^|\.)ngrok(?:-free)?\.(?:io|app|dev)$|^transfer\.sh$/.test(host)) tags.push('exfil');
+    return tags;
+  }
+
+  // Tags for webhook / exfil endpoints, mining pools and cloud storage URLs.
+  _urlTags(scheme, host, rest) {
+    const tags = this._hostTags(host);
+    const hp = host + rest.toLowerCase();
+    if (!tags.includes('exfil') &&
+        /^(?:(?:www\.)?discord(?:app)?\.com\/api\/webhooks\/|api\.telegram\.org\/bot|t\.me\/|telegram\.me\/|(?:www\.)?pastebin\.com\/)/.test(hp)) {
+      tags.push('exfil');
+    }
+    if (scheme === 's3' || scheme === 'gs') { if (!tags.includes('cloud-storage')) tags.push('cloud-storage'); }
+    if (scheme.startsWith('stratum')) tags.push('mining-pool');
+    return tags;
+  }
+
+  // Unicode host -> xn-- form (metadata only; the Unicode value is kept).
+  _punycodeHost(host) {
+    if (!host || !/[^\x00-\x7f]/.test(host)) return null;
+    try {
+      const h = new URL(`http://${host}/`).hostname;
+      return h && h !== host ? h : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // http://0x7f000001/, http://2130706433/, http://0177.0.0.1/ -> dotted IPv4.
+  _normalizeNumericHost(host) {
+    if (!host || !/^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+)){0,3}$/i.test(host)) return null;
+    if (this.isValidIP(host)) return null; // already canonical dotted-decimal
+    try {
+      const h = new URL(`http://${host}/`).hostname;
+      return /^\d+\.\d+\.\d+\.\d+$/.test(h) && this.isValidIP(h) ? h : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // ip=0x7f000001 / dst: 2130706433 (labelled only; bare integers are too noisy).
+  _validateLabelledIntIp(raw) {
+    const n = /^0x/i.test(raw) ? parseInt(raw.slice(2), 16) : Number(raw);
+    if (!Number.isFinite(n) || n < 0 || n > 0xffffffff) return null;
+    const ip = [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.');
+    return this.isValidIP(ip) ? { value: ip, original: raw, tags: ['obfuscated-ip'] } : null;
+  }
+
+  _validateIPv4Match(m, ctx) {
+    const v = m[0];
+    const i = m.index;
+    const end = i + v.length;
+    const text = ctx.text;
+    if (!this.isValidIP(v)) return null;
+    // EX-9: part of a longer dotted run (1.2.3.4.5, OIDs) or a version string.
+    if (/^\.\d/.test(text.slice(end, end + 2))) return null;
+    if (i >= 2 && /\d\.$/.test(text.slice(i - 2, i))) return null;
+    if (/(?:^|[^a-z])(?:v|ver|version|build|release|rev|revision|firmware|fw)\.?[\s:=#]*$/i.test(text.slice(Math.max(0, i - 16), i))) return null;
+    const inUrl = this._inSpans(ctx.spans.url, i);
+    const tail = text.slice(end, end + 7);
+    // EX-8: CIDR is its own row; the network address is not a host IOC.
+    const cidr = /^\/(\d{1,2})(?!\d)/.exec(tail);
+    if (cidr && !inUrl && Number(cidr[1]) <= 32) {
+      return { type: 'CIDR', category: 'network', value: `${v}/${Number(cidr[1])}` };
+    }
+    const out = [{ value: v }];
+    // EX-8: IP:port keeps the bare IP (enrichable) and adds an IP:Port row.
+    const port = /^:(\d{1,5})(?!\d)/.exec(tail);
+    if (port && !inUrl && Number(port[1]) > 0 && Number(port[1]) <= 65535) {
+      out.push({ type: 'IP:Port', category: 'network', value: `${v}:${Number(port[1])}`, ip: v, port: Number(port[1]) });
+    }
+    return out;
+  }
+
+  _validateIPv6Match(m, ctx) {
+    const v = m[0];
+    if (!this.isValidIPv6(v)) return null;
+    const end = m.index + v.length;
+    const cidr = /^\/(\d{1,3})(?!\d)/.exec(ctx.text.slice(end, end + 5));
+    if (cidr && Number(cidr[1]) <= 128 && !this._inSpans(ctx.spans.url, m.index)) {
+      return { type: 'CIDR', category: 'network', value: `${v.toLowerCase()}/${Number(cidr[1])}` };
+    }
+    return { value: v.toLowerCase() };
+  }
+
+  _validateAsn(digits) {
+    const n = Number(digits);
+    if (!Number.isFinite(n) || n < 1 || n > 4294967295) return null;
+    return { value: `AS${n}` };
+  }
+
+  _cleanUserAgent(raw) {
+    if (!raw) return null;
+    // Unquoted values end at the next key=value field or a tab.
+    let v = raw.split(/\t|\s+[A-Za-z_][\w.-]*=/)[0].trim();
+    v = v.replace(/["',;]+$/, '').trim();
+    if (v.length < 3 || !/[A-Za-z]/.test(v)) return null;
+    return { value: v };
+  }
+
+  // Hostname= / User= / Image= style alert fields -> Hostname / Username / FilePath.
+  _validateKvField(m, ctx) {
+    if (this._inSpans(ctx.spans.url, m.index)) return null;
+    const key = m[1].toLowerCase();
+    let v = (m[2] || m[3] || m[4] || '').trim();
+    if (!v || /^(?:-|n\/a|null|none|unknown)$/i.test(v)) return null;
+    if (['hostname', 'computer', 'computername', 'devicename', 'workstationname'].includes(key)) {
+      v = this._trimTrailing(v);
+      if (!/^[\w.-]{1,255}$/.test(v)) return null;
+      // A public FQDN belongs to the Domain extractor (enrichable).
+      if (this.isValidDomain(v.toLowerCase())) return null;
+      return { type: 'Hostname', category: 'host', value: v };
+    }
+    if (['subjectusername', 'targetusername', 'username', 'user', 'accountname'].includes(key)) {
+      v = this._trimTrailing(v);
+      if (!v || v.length > 104 || /[=<>]/.test(v)) return null;
+      return { type: 'Username', category: 'identity', value: v };
+    }
+    // Image / ParentImage / ...: unquoted values may still hold a known
+    // spaced segment (C:\Program Files\...), so re-match with the path regex.
+    if (m[4]) {
+      const sticky = this._winPathSticky || (this._winPathSticky = new RegExp(this.patterns.winPath.source, 'y'));
+      sticky.lastIndex = m.index + m[0].length - m[4].length;
+      const pm = sticky.exec(ctx.text);
+      if (pm && pm[0].length > v.length) v = pm[0];
+    }
+    v = this._trimTrailing(v);
+    if (!/^(?:[A-Za-z]:\\|\\\\|%[A-Za-z_][\w()]*%\\|\/)/.test(v)) return null;
+    return { type: 'FilePath', category: 'file', value: v };
+  }
+
+  _validateQuotedPath(v) {
+    // Only quoted paths that need the quotes (contain spaces) and are not a
+    // whole command line ("C:\x.exe /c whoami").
+    if (!/\s/.test(v) || /\s[-/]\S/.test(v)) return null;
+    const value = v.trim();
+    if (/^(?:HKLM|HKCU|HKCR|HKCC|HKU|HKEY_)/i.test(value)) return { type: 'Registry Key', category: 'registry', value };
+    if (/^\\\\\.\\pipe\\/i.test(value)) return { type: 'Named Pipe', category: 'file', value };
+    if (value.startsWith('/')) return { type: 'Unix Path', category: 'file', value };
+    return { value };
+  }
+
+  _validatePathMatch(m, ctx) {
+    let v = m[0];
+    // Cut at a closing quote when the path was opened by one.
+    const prev = m.index > 0 ? ctx.text[m.index - 1] : '';
+    if ((prev === '"' || prev === "'") && v.includes(prev)) v = v.slice(0, v.indexOf(prev));
+    v = this._trimTrailing(v);
+    if (v.startsWith('/')) {
+      // Root plus at least one more segment (/tmp/x, not /tmp/).
+      if (!/^\/(?:dev\/shm|[^/]+)\/[^/]/.test(v)) return null;
+    } else if (/^[A-Za-z]:\\$|^%[^%]+%\\$/.test(v)) {
+      return null;
+    }
+    return { value: v };
+  }
+
+  // EX-9: filename-like stems (readme, config, setup, lib*) on extensions
+  // that double as TLDs (.md .sh .so .py ...).
+  _looksLikeFilenameStem(stem) {
+    return /^(?:lib[a-z0-9-]*|readme|changelog|license|licence|contributing|config|configure|setup|install|installer|uninstall|index|main|build|make|run|start|stop|test|tests|update|upgrade|script|scripts|deploy|init|entrypoint|docker-entrypoint|bootstrap|app|util|utils|helper|helpers|server|client|package|manage|settings|models|views|mod|notes|todo|agents|claude|payload|exploit|shell|backdoor|miner|dropper|loader|stager|launcher|cmd|run-[a-z0-9-]+|start-[a-z0-9-]+|install-[a-z0-9-]+)$/.test(stem);
+  }
+
+  _isFilenameLikeDomain(domain) {
+    const labels = domain.split('.');
+    if (labels.length !== 2) return false;
+    const fileExtTlds = this._fileExtTlds || (this._fileExtTlds = new Set(['md', 'sh', 'so', 'py', 'rs', 'pl', 'ps', 'pm', 'app', 'one', 'mov', 'cc', 'zip']));
+    return fileExtTlds.has(labels[1]) && this._looksLikeFilenameStem(labels[0]);
+  }
+
+  _validateFilename(v) {
+    const lower = v.toLowerCase();
+    const labels = lower.split('.');
+    const ext = labels[labels.length - 1];
+    // Product names, not files.
+    if (ext === 'js' && /^(?:node|next|nuxt|vue|react|angular|express|three|d3|chart|ember|backbone|socket\.io|moment|p5|anime|alpine|solid|deno|nest|meteor|knockout|handlebars|underscore|require|ext|preact|svelte)\.js$/.test(lower)) return null;
+    // .sh / .app / .one are also TLDs: only a filename-looking stem counts.
+    if (['sh', 'app', 'one'].includes(ext) && !(labels.length === 2 && (this._looksLikeFilenameStem(labels[0]) || labels[0].includes('_')))) return null;
+    return { value: v };
+  }
+
+  _validateSsdeep(m) {
+    const block = Number(m[1]);
+    const unit = block / 3;
+    // Block sizes are 3 * 2^n; chunk must carry letters (rules out timestamps).
+    if (!Number.isInteger(unit) || unit < 1 || (unit & (unit - 1)) !== 0) return null;
+    if (m[2].length < 6 || !/[A-Za-z]/.test(m[2])) return null;
+    return { value: m[0] };
+  }
+
+  // Base58Check (BTC/LTC legacy, TRX): version byte, or -1 when the
+  // checksum fails. Cuts random base58-shaped false positives.
+  _base58CheckVersion(addr) {
+    const alphabet = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+    const bytes = [];
+    for (const ch of addr) {
+      let carry = alphabet.indexOf(ch);
+      if (carry < 0) return -1;
+      for (let j = 0; j < bytes.length; j++) {
+        carry += bytes[j] * 58;
+        bytes[j] = carry & 0xff;
+        carry >>= 8;
+      }
+      while (carry) { bytes.push(carry & 0xff); carry >>= 8; }
+    }
+    for (const ch of addr) { if (ch === '1') bytes.push(0); else break; }
+    const data = Uint8Array.from(bytes.reverse());
+    if (data.length !== 25) return -1;
+    const payload = data.slice(0, 21);
+    const check = this._sha256(this._sha256(payload));
+    for (let i = 0; i < 4; i++) if (check[i] !== data[21 + i]) return -1;
+    return data[0];
+  }
+
+  // Synchronous SHA-256 (crypto.subtle is async; extraction is sync).
+  _sha256(data) {
+    const K = this._sha256K || (this._sha256K = Uint32Array.from([
+      0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+      0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+      0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+      0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+      0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+      0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+      0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+      0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+    ]));
+    const len = data.length;
+    const total = ((len + 9 + 63) >> 6) << 6;
+    const buf = new Uint8Array(total);
+    buf.set(data);
+    buf[len] = 0x80;
+    const dv = new DataView(buf.buffer);
+    dv.setUint32(total - 4, (len * 8) >>> 0);
+    dv.setUint32(total - 8, Math.floor((len * 8) / 0x100000000));
+    const H = Uint32Array.from([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
+    const W = new Uint32Array(64);
+    const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+    for (let off = 0; off < total; off += 64) {
+      for (let i = 0; i < 16; i++) W[i] = dv.getUint32(off + i * 4);
+      for (let i = 16; i < 64; i++) {
+        const s0 = rotr(W[i - 15], 7) ^ rotr(W[i - 15], 18) ^ (W[i - 15] >>> 3);
+        const s1 = rotr(W[i - 2], 17) ^ rotr(W[i - 2], 19) ^ (W[i - 2] >>> 10);
+        W[i] = (W[i - 16] + s0 + W[i - 7] + s1) | 0;
+      }
+      let a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+      for (let i = 0; i < 64; i++) {
+        const t1 = (h + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + K[i] + W[i]) | 0;
+        const t2 = ((rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+        h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+      }
+      H[0] += a; H[1] += b; H[2] += c; H[3] += d; H[4] += e; H[5] += f; H[6] += g; H[7] += h;
+    }
+    const out = new Uint8Array(32);
+    const odv = new DataView(out.buffer);
+    for (let i = 0; i < 8; i++) odv.setUint32(i * 4, H[i]);
+    return out;
+  }
+  // === end extract ===
 
   // === Window controls ===
   // Single reconciler for layout-affecting body classes.
@@ -3243,7 +4058,20 @@ class SOCToolkit {
     return new Promise((resolve) => {
       try {
         chrome.storage.local.get(['customOsintSources'], (res) => {
-          this.customOsintSources = Array.isArray(res.customOsintSources) ? res.customOsintSources : [];
+          const stored = Array.isArray(res.customOsintSources) ? res.customOsintSources : [];
+          // Stored sources are re-validated on load (UI-8): an old or
+          // hand-edited javascript:/http: template is disabled, not rendered.
+          let disabled = 0;
+          this.customOsintSources = stored
+            .filter((src) => src && typeof src === 'object')
+            .map((src) => {
+              const safe = this._isSafeOsintUrl(src.url);
+              if (!safe) disabled++;
+              return Object.assign(SocOsintTpl.migrateSource(src), { disabled: !safe });
+            });
+          if (disabled) {
+            this.showNotification(`${disabled} custom OSINT source(s) disabled: only https:// URLs are allowed. Edit them in Settings.`, 'error');
+          }
           resolve();
         });
       } catch (e) {
@@ -3256,7 +4084,7 @@ class SOCToolkit {
 
   saveCustomOsintSources() {
     try {
-      chrome.storage.local.set({ customOsintSources: this.customOsintSources });
+      this._storageSet({ customOsintSources: this.customOsintSources }, 'Failed to save OSINT sources');
       // Clear OSINT links cache when custom sources change
       this._osintLinksCache.clear();
       // Update bulk preference selector to reflect current custom sources
@@ -3286,7 +4114,8 @@ class SOCToolkit {
     chrome.storage.local.get(['socSettings'], (res) => {
       const s = res.socSettings || {};
       s.bulkLinkPreference = name;
-      chrome.storage.local.set({ socSettings: s }, () => {
+      this._storageSet({ socSettings: s }, 'Failed to save the link preference').then((ok) => {
+        if (!ok) return;
         // Update select if present
         const sel = document.getElementById('bulkLinkPreference');
         if (sel) sel.value = name;
@@ -3365,7 +4194,8 @@ class SOCToolkit {
       <div class="osint-source-item" draggable="true" data-osint-index="${index}">
         <div class="osint-source-header">
           <div class="osint-source-name">${this.escapeHtml(source.name)}</div>
-          <div class="osint-source-type">${this.escapeHtml(source.types)}</div>
+          ${source.disabled ? '<div class="osint-source-type" style="color:var(--danger-color);" title="Only https:// URLs are allowed. Edit the source to re-enable it.">disabled: https only</div>' : ''}
+          <div class="osint-source-type">${this.escapeHtml(SocOsintTpl.typesLabel(source.types))}</div>
         </div>
         <div class="osint-source-url">${this.escapeHtml(source.url)}</div>
         <div class="osint-source-actions">
@@ -3462,18 +4292,16 @@ class SOCToolkit {
   showOsintEditor(source = null, editIndex = null) {
     const editor = document.getElementById('osintEditor');
     const nameInput = document.getElementById('osintNameInput');
-    const typesInput = document.getElementById('osintTypesInput');
     const urlInput = document.getElementById('osintUrlInput');
 
     if (source) {
       nameInput.value = source.name;
-      typesInput.value = source.types;
       urlInput.value = source.url;
     } else {
       nameInput.value = '';
-      typesInput.value = 'all';
       urlInput.value = '';
     }
+    this._osintRenderTypePicker(source ? source.types : 'all');
 
     editor.style.display = 'block';
     editor.dataset.editIndex = editIndex !== null ? editIndex : '';
@@ -3488,12 +4316,11 @@ class SOCToolkit {
 
   saveCustomOsintSource() {
     const nameInput = document.getElementById('osintNameInput');
-    const typesInput = document.getElementById('osintTypesInput');
     const urlInput = document.getElementById('osintUrlInput');
     const editor = document.getElementById('osintEditor');
 
     const name = nameInput.value.trim();
-    const types = typesInput.value;
+    const types = this._osintReadTypePicker();
     const url = urlInput.value.trim();
 
     if (!name || !url) {
@@ -3501,15 +4328,17 @@ class SOCToolkit {
       return;
     }
 
-    if (!url.includes('{{IOC}}')) {
-      this.showNotification('URL must contain {{IOC}} placeholder', 'error');
+    const tplCheck = SocOsintTpl.validateTemplate(url);
+    if (!tplCheck.ok) {
+      this.showNotification(tplCheck.error, 'error');
       return;
     }
 
-    // Only http(s) schemes — block javascript:/data: and other unexpected schemes
-    // from being stored and later turned into a clickable link.
-    if (!/^https?:\/\//i.test(url)) {
-      this.showNotification('URL must start with http:// or https://', 'error');
+    // https only (UI-8): block javascript:/data:/http: from being stored and
+    // later turned into a clickable link. Checked again on load and at
+    // link-build time.
+    if (!this._isSafeOsintUrl(url)) {
+      this.showNotification('URL must start with https://', 'error');
       return;
     }
 
@@ -3531,8 +4360,1351 @@ class SOCToolkit {
     this.closeOsintEditor();
   }
 
+  // === popup: audit fixes (init, privacy, overlays, Ask AI, OSINT guard) ===
+
+  // Run one init step; log and continue on failure so a single bad record
+  // cannot abort init (UI-1).
+  async _initStep(name, fn) {
+    try {
+      return await fn();
+    } catch (e) {
+      console.error(`init: ${name} failed:`, e);
+      return undefined;
+    }
+  }
+
+  // Run a regex in regex_worker.js with a REGEX_TIMEOUT_MS budget (UI-3).
+  // Resolves { matches, truncated, error } or { timedOut: true }; resolves
+  // null when a newer run superseded this one. Falls back to the in-thread
+  // runRegex only where Worker is unavailable (e.g. the Node test harness).
+  _runRegexAsync(pattern, flags, text, maxMatches = 500, timeoutMs = REGEX_TIMEOUT_MS) {
+    this._cancelRegexRun();
+    if (typeof Worker !== 'function') {
+      return Promise.resolve(this.runRegex(pattern, flags, text, maxMatches));
+    }
+    let worker = this._regexWorker;
+    if (!worker) {
+      try {
+        worker = new Worker('regex_worker.js');
+      } catch (e) {
+        console.warn('Regex worker unavailable, running in the popup:', e);
+        return Promise.resolve(this.runRegex(pattern, flags, text, maxMatches));
+      }
+      this._regexWorker = worker;
+    }
+    this._regexRunId = (this._regexRunId || 0) + 1;
+    const id = this._regexRunId;
+    return new Promise((resolve) => {
+      let timer = null;
+      const finish = (result) => {
+        clearTimeout(timer);
+        if (this._regexPending && this._regexPending.id === id) this._regexPending = null;
+        resolve(result);
+      };
+      timer = setTimeout(() => {
+        // A catastrophic pattern never yields; only terminate() stops it.
+        this._terminateRegexWorker();
+        finish({ matches: [], truncated: false, error: null, timedOut: true });
+      }, timeoutMs);
+      worker.onmessage = (ev) => {
+        const d = (ev && ev.data) || {};
+        if (d.id !== id) return;
+        finish({ matches: Array.isArray(d.matches) ? d.matches : [], truncated: !!d.truncated, error: d.error || null });
+      };
+      worker.onerror = (ev) => {
+        this._terminateRegexWorker();
+        finish({ matches: [], truncated: false, error: (ev && ev.message) || 'Regex worker failed' });
+      };
+      this._regexPending = { id, cancel: () => finish(null) };
+      try {
+        worker.postMessage({ id, pattern, flags, text, maxMatches });
+      } catch (e) {
+        this._terminateRegexWorker();
+        finish({ matches: [], truncated: false, error: e && e.message ? e.message : String(e) });
+      }
+    });
+  }
+
+  // Drop an in-flight regex run. The worker may be stuck backtracking, so it
+  // is terminated rather than reused.
+  _cancelRegexRun() {
+    const pending = this._regexPending;
+    if (!pending) return;
+    this._regexPending = null;
+    this._terminateRegexWorker();
+    pending.cancel();
+  }
+
+  _terminateRegexWorker() {
+    const w = this._regexWorker;
+    this._regexWorker = null;
+    if (w) {
+      try { w.terminate(); } catch (e) { /* already gone */ }
+    }
+  }
+
+  // e.code based Alt+digit (UI-13); e.key fallback for synthetic events.
+  _altDigit(e) {
+    const m = /^(?:Digit|Numpad)([1-9])$/.exec((e && e.code) || '');
+    if (m) return m[1];
+    return e && /^[1-9]$/.test(e.key) ? e.key : null;
+  }
+
+  // WAI-ARIA tabs: Left/Right/Home/End move focus and selection.
+  _onTabKeydown(e, btn) {
+    const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
+    if (!keys.includes(e.key)) return;
+    const tabs = Array.from(document.querySelectorAll('.tab-btn'));
+    const i = tabs.indexOf(btn);
+    if (i < 0 || !tabs.length) return;
+    let next = i;
+    if (e.key === 'ArrowLeft') next = (i - 1 + tabs.length) % tabs.length;
+    else if (e.key === 'ArrowRight') next = (i + 1) % tabs.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = tabs.length - 1;
+    e.preventDefault();
+    this.switchTab(tabs[next].dataset.tab);
+    try { tabs[next].focus(); } catch (err) {}
+  }
+
+  // Ctrl/Cmd+Enter triggers the primary action of the focused field only
+  // (UI-9). Fields without a primary button do nothing.
+  _handleCtrlEnter(e) {
+    const id = e && e.target && e.target.id;
+    const actions = {
+      iocInput: () => this.analyzeIOCs(),
+      transformInput: () => this.runTextTool(),
+      cmdLineInput: () => this.runCommandLineTool(),
+      urlUnfurlInput: () => this.renderUrlUnfurl(),
+      snippetNameInput: () => this.saveSnippetFromEditor(),
+      snippetContentInput: () => this.saveSnippetFromEditor(),
+      osintNameInput: () => this.saveCustomOsintSource(),
+      osintUrlInput: () => this.saveCustomOsintSource()
+    };
+    const fn = id && actions[id];
+    if (!fn) return false;
+    if (typeof e.preventDefault === 'function') e.preventDefault();
+    fn();
+    return true;
+  }
+
+  // Close the topmost open overlay; true when Escape was consumed (UI-5).
+  _closeTopOverlay() {
+    const shown = (id, display) => {
+      const el = document.getElementById(id);
+      return el && el.style && el.style.display === display ? el : null;
+    };
+    // The consent dialog handles its own Escape (capture listener).
+    if (shown('consentModal', 'flex')) return true;
+    const menu = document.getElementById('graphNodeContextMenu');
+    if (menu && menu.parentElement) {
+      menu.parentElement.removeChild(menu);
+      return true;
+    }
+    const dropdowns = Array.from(document.querySelectorAll('.dropdown.open') || []);
+    if (dropdowns.length) {
+      dropdowns.forEach((d) => d.classList.remove('open'));
+      return true;
+    }
+    if (shown('keyboardShortcutsModal', 'flex')) { this.hideKeyboardShortcuts(); return true; }
+    const cache = shown('pdnsAsnCacheModal', 'flex');
+    if (cache) { cache.style.display = 'none'; return true; }
+    if (shown('snippetEditor', 'block')) { this.closeSnippetEditor(); return true; }
+    if (shown('osintEditor', 'block')) { this.closeOsintEditor(); return true; }
+    return false;
+  }
+
+  // Escape-clear with an ~8 s Undo toast that restores input and results.
+  _clearWithUndo() {
+    const input = document.getElementById('iocInput');
+    const snapshot = {
+      input: input ? input.value : '',
+      iocs: Array.isArray(this.lastIOCs) ? this.lastIOCs : null,
+      rawInput: this.lastIOCInput || ''
+    };
+    this.clearIOCs();
+    if (snapshot.input || (snapshot.iocs && snapshot.iocs.length)) this._showUndoClear(snapshot);
+  }
+
+  _showUndoClear(snapshot) {
+    this._dismissUndoClear();
+    this._undoSnapshot = snapshot;
+    const toast = document.createElement('div');
+    toast.className = 'notification info persistent undo-toast';
+    toast.setAttribute('role', 'status');
+    const label = document.createElement('span');
+    label.textContent = 'Analysis cleared. ';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn btn-small undo-clear-btn';
+    btn.textContent = 'Undo';
+    btn.addEventListener('click', () => this._undoClear());
+    toast.appendChild(label);
+    toast.appendChild(btn);
+    document.body.appendChild(toast);
+    this._undoToast = toast;
+    this._undoTimer = setTimeout(() => this._dismissUndoClear(), 8000);
+  }
+
+  _dismissUndoClear() {
+    clearTimeout(this._undoTimer);
+    this._undoTimer = null;
+    if (this._undoToast) {
+      try { this._undoToast.remove(); } catch (e) {}
+    }
+    this._undoToast = null;
+    this._undoSnapshot = null;
+  }
+
+  _undoClear() {
+    const snap = this._undoSnapshot;
+    this._dismissUndoClear();
+    if (!snap) return false;
+    const input = document.getElementById('iocInput');
+    if (input) input.value = snap.input;
+    this.lastIOCs = snap.iocs;
+    this.lastIOCInput = snap.rawInput;
+    if (snap.iocs && snap.iocs.length) this.displayIOCResults(snap.iocs);
+    this._persistAnalysis({ savedIOCInput: snap.input, lastAnalysisResults: snap.iocs || [] });
+    this.showNotification('Analysis restored', 'success');
+    return true;
+  }
+
+  // Persist the analyst's input / results; lastError checked (UI-6, UI-14).
+  // A no-op when "Remember pasted input" is off. The timestamp drives the
+  // "forget after N hours" expiry.
+  _persistAnalysis(fields) {
+    if (!this.rememberInput) return Promise.resolve(false);
+    return this._storageSet(Object.assign({}, fields, { savedIOCInputAt: Date.now() }), 'Failed to save the analysis');
+  }
+
+  _removeStoredSession() {
+    return new Promise((resolve) => {
+      try {
+        chrome.storage.local.remove(['savedIOCInput', 'lastAnalysisResults', 'savedIOCInputAt'], () => {
+          const err = chrome.runtime && chrome.runtime.lastError;
+          if (err) console.warn('Failed to clear stored input:', err.message || err);
+          resolve(!err);
+        });
+      } catch (e) {
+        console.warn('Failed to clear stored input:', e);
+        resolve(false);
+      }
+    });
+  }
+
+  // True when saved input is older than the configured retention. Data
+  // without a timestamp predates the setting and is treated as expired.
+  _sessionExpired(savedAt) {
+    const hours = Number(this.rememberInputHours);
+    if (!(hours > 0)) return false;
+    if (typeof savedAt !== 'number') return true;
+    return Date.now() - savedAt > hours * 3600000;
+  }
+
+  // Restore the saved input and last results, honouring "Remember pasted
+  // input" and its expiry; stale or unwanted data is deleted instead.
+  _restoreSession() {
+    return new Promise((resolve) => {
+      try {
+        chrome.storage.local.get(['savedIOCInput', 'lastAnalysisResults', 'savedIOCInputAt'], (res) => {
+          try {
+            res = res || {};
+            const results = Array.isArray(res.lastAnalysisResults) ? res.lastAnalysisResults : [];
+            if (!res.savedIOCInput && !results.length) return;
+            if (!this.rememberInput || this._sessionExpired(res.savedIOCInputAt)) {
+              this._removeStoredSession();
+              return;
+            }
+            const iocInput = document.getElementById('iocInput');
+            if (iocInput && typeof res.savedIOCInput === 'string') iocInput.value = res.savedIOCInput;
+            if (results.length) {
+              this.lastIOCs = results;
+              this.lastIOCInput = typeof res.savedIOCInput === 'string' ? res.savedIOCInput : '';
+              this.displayIOCResults(this.lastIOCs);
+            }
+          } catch (e) {
+            console.error('Failed to restore the saved analysis:', e);
+          } finally {
+            resolve();
+          }
+        });
+      } catch (e) {
+        console.error('Failed to read the saved analysis:', e);
+        resolve();
+      }
+    });
+  }
+
+  // Settings > Privacy: remember-input toggle, retention, clear button.
+  _setupPrivacyControls() {
+    document.getElementById('rememberInputToggle')?.addEventListener('change', (e) => {
+      this.rememberInput = !!e.target.checked;
+      this.saveSettings();
+      if (!this.rememberInput) {
+        this._removeStoredSession();
+        this.showNotification('Pasted input will no longer be saved', 'success');
+      }
+    });
+    document.getElementById('rememberInputHours')?.addEventListener('change', (e) => {
+      const hours = Number(e.target.value);
+      this.rememberInputHours = Number.isFinite(hours) && hours >= 0 ? hours : 24;
+      this.saveSettings();
+    });
+    document.getElementById('askAiSendLiveToggle')?.addEventListener('change', (e) => {
+      this.askAiSendLive = !!e.target.checked;
+      this.saveSettings();
+    });
+    document.getElementById('clearStoredInputBtn')?.addEventListener('click', async () => {
+      const ok = await this._removeStoredSession();
+      this.showNotification(ok ? 'Stored input and results cleared' : 'Could not clear stored input', ok ? 'success' : 'error');
+    });
+  }
+
+  // chrome.storage.local.set with a lastError check (UI-14). Resolves true on
+  // success. Errors are logged and, when a message is given, shown.
+  _storageSet(payload, errorMessage) {
+    return new Promise((resolve) => {
+      try {
+        chrome.storage.local.set(payload, () => {
+          const err = chrome.runtime && chrome.runtime.lastError;
+          if (err) {
+            console.warn('storage.set failed:', err.message || err);
+            if (errorMessage) this.showNotification(`${errorMessage}: ${err.message || err}`, 'error');
+            resolve(false);
+            return;
+          }
+          resolve(true);
+        });
+      } catch (e) {
+        console.warn('storage.set threw:', e);
+        if (errorMessage) this.showNotification(errorMessage, 'error');
+        resolve(false);
+      }
+    });
+  }
+
+  // Custom OSINT URL templates must be absolute https:// URLs (UI-8).
+  _isSafeOsintUrl(url) {
+    if (typeof url !== 'string') return false;
+    const trimmed = url.trim();
+    if (!/^https:\/\//i.test(trimmed)) return false;
+    try {
+      const u = new URL(trimmed.replace(/\{\{IOC\}\}/g, 'ioc'));
+      return u.protocol === 'https:' && !!u.hostname;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // "Submit live urlscan scan" (contract with WS bg): sends
+  // { action: 'urlscanSubmit', url } and renders the reply, escaped.
+  async _submitUrlscan(btn) {
+    const url = (btn && btn.getAttribute && btn.getAttribute('data-url')) || '';
+    if (!url) return null;
+    const ok = await this._ensureConsent('enrichment');
+    if (!ok) return null;
+    const out = btn.parentElement && btn.parentElement.querySelector
+      ? btn.parentElement.querySelector('.urlscan-submit-result')
+      : null;
+    btn.disabled = true;
+    if (out) out.textContent = 'Submitting to urlscan.io…';
+    const res = await new Promise((resolve) => {
+      try {
+        chrome.runtime.sendMessage({ action: 'urlscanSubmit', url }, (reply) => {
+          const err = chrome.runtime.lastError;
+          resolve(err ? { status: 'error', errorMessage: err.message || String(err) } : reply);
+        });
+      } catch (e) {
+        resolve({ status: 'error', errorMessage: e && e.message ? e.message : String(e) });
+      }
+    });
+    btn.disabled = false;
+    if (out) out.innerHTML = this._renderUrlscanSubmitResult(res);
+    return res;
+  }
+
+  _renderUrlscanSubmitResult(res) {
+    const err = (msg) => `<div style="color:var(--danger-color);font-size:11px;">${this.escapeHtml(msg)}</div>`;
+    if (!res || typeof res !== 'object') return err('No response from the background worker.');
+    if (res.status === 'error') {
+      return err([res.errorMessage, res.errorCode && `code: ${res.errorCode}`].filter(Boolean).join(' | ') || 'urlscan submission failed');
+    }
+    const data = res.data && typeof res.data === 'object' ? res.data : res;
+    const lines = Object.entries(data)
+      .filter(([, v]) => v !== null && v !== undefined && v !== '' && typeof v !== 'function')
+      .slice(0, 8)
+      .map(([k, v]) => {
+        const display = typeof v === 'object' ? JSON.stringify(v) : String(v);
+        return `<span class="source-data-line"><b>${this.escapeHtml(k)}:</b> ${this.escapeHtml(display.slice(0, 120))}</span>`;
+      }).join('');
+    // background's normalizeUrlscanResult puts the human report page in
+    // data.scanLink; apiUrl is the JSON API endpoint, last resort only.
+    const candidates = [data.scanLink, data.reportUrl, data.resultUrl, data.result, res.apiUrl];
+    const link = candidates.find((u) => typeof u === 'string' && u.startsWith('https://'));
+    const linkHtml = link
+      ? `<a class="source-link" href="${this.escapeHtml(link)}" target="_blank" rel="noopener noreferrer"><i class="fa-solid fa-arrow-up-right-from-square"></i> Scan result</a>`
+      : '';
+    return `<div class="source-data">${lines || '<span style="color:var(--text-secondary);">Submitted</span>'}</div>${linkHtml}`;
+  }
+
+  // === end popup ===
+
+  // === f-enrich: MD5 file hashing + RDAP/DNS provider toggles ===
+  // Files above this size get a warning: the whole file is read into memory
+  // once (Web Crypto needs one buffer) and three digests run over it.
+  static get FENRICH_LARGE_FILE_BYTES() { return 500 * 1024 * 1024; }
+
+  _fenrichSizeWarning(size) {
+    return Number(size) > SOCToolkit.FENRICH_LARGE_FILE_BYTES
+      ? ' - large file (>500 MB): hashing reads it all into memory and may be slow'
+      : '';
+  }
+
+  async _fenrichFileMd5(arrayBuffer) {
+    try {
+      const md5 = typeof SocMD5 !== 'undefined' ? SocMD5 : null;
+      if (!md5) return 'MD5 unavailable';
+      return await md5.hashArrayBuffer(arrayBuffer);
+    } catch (error) {
+      console.error('Error calculating MD5:', error);
+      return 'Error calculating hash';
+    }
+  }
+
+  // Same storage contract as the built-in provider list (enrichmentProviders[pid]).
+  _fenrichWireProviderToggles() {
+    const ids = ['rdap', 'dns'];
+    chrome.storage.local.get(['enrichmentProviders'], (res) => {
+      const saved = (res && res.enrichmentProviders) || {};
+      ids.forEach((pid) => {
+        const input = document.getElementById(`providerToggle_${pid}`);
+        if (!input) return;
+        input.checked = saved[pid] !== false;
+        input.addEventListener('change', () => {
+          chrome.storage.local.get(['enrichmentProviders'], (r2) => {
+            const prefs = (r2 && r2.enrichmentProviders) || {};
+            prefs[pid] = input.checked;
+            this._storageSet({ enrichmentProviders: prefs }, 'Failed to save provider settings');
+          });
+        });
+      });
+    });
+  }
+  // === end f-enrich ===
+
+  // === allowlist: known-good suppression ===
+  // Thin glue over features/allowlist.js (SocAllowlist). Matched IOCs are not
+  // removed: rows are marked known-good (muted + badge + reason) and kept out
+  // of auto/bulk enrichment, the graph and Copy All / export-all unless the
+  // matching toggle is on. Config lives in chrome.storage.local `allowlist`.
+  _allowlistApi() {
+    return typeof SocAllowlist !== 'undefined' ? SocAllowlist : null;
+  }
+
+  _allowlistCompiled() {
+    const api = this._allowlistApi();
+    if (!api) return null;
+    if (!this._allowlist) this._allowlist = api.compile(api.DEFAULTS);
+    return this._allowlist;
+  }
+
+  _allowlistConfig() {
+    const c = this._allowlistCompiled();
+    return c ? c.config : null;
+  }
+
+  _allowlistMatch(ioc) {
+    const c = this._allowlistCompiled();
+    return c ? c.match(ioc) : null;
+  }
+
+  _allowlistFilter(iocs) {
+    return (iocs || []).filter((ioc) => !this._allowlistMatch(ioc));
+  }
+
+  _allowlistGraphIocs(iocs) {
+    const cfg = this._allowlistConfig();
+    return cfg && cfg.graphKnownGood ? iocs : this._allowlistFilter(iocs);
+  }
+
+  _allowlistIsKnownGoodRow(row) {
+    return !!(row && row.classList && typeof row.classList.contains === 'function' && row.classList.contains('known-good'));
+  }
+
+  // Accepts a row (.ioc-item) or an element inside one.
+  _allowlistKeepForExport(el) {
+    const cfg = this._allowlistConfig();
+    if (!cfg || cfg.includeKnownGood || !el) return true;
+    const isRow = el.classList && typeof el.classList.contains === 'function' && el.classList.contains('ioc-item');
+    const row = isRow ? el : (typeof el.closest === 'function' ? el.closest('.ioc-item') : null);
+    return !this._allowlistIsKnownGoodRow(row);
+  }
+
+  _allowlistEmptyExportMessage(fallback) {
+    const cfg = this._allowlistConfig();
+    const kg = Array.from(document.querySelectorAll('.ioc-item.known-good')).length;
+    if (cfg && !cfg.includeKnownGood && kg > 0) {
+      return `${fallback}: only known-good IOCs (turn on "Include known-good" in Settings > Allowlist)`;
+    }
+    return fallback;
+  }
+
+  _allowlistRowVisible(item) {
+    const cfg = this._allowlistConfig();
+    return !(cfg && cfg.hideKnownGood && this._allowlistIsKnownGoodRow(item));
+  }
+
+  _allowlistBadgeHtml(match) {
+    if (!match) return '';
+    const reason = this.escapeHtml(match.reason);
+    return `<span class="known-good-badge" title="Known-good: ${reason}">known-good</span>` +
+      `<span class="known-good-reason">${reason}</span>`;
+  }
+
+  // Header toggle "Hide known-good (N)" and per-row "Add to allowlist".
+  _allowlistAfterRender(iocs) {
+    this._allowlistKnownGoodCount = (iocs || []).filter((ioc) => this._allowlistMatch(ioc)).length;
+    this._allowlistRefreshHeader();
+    document.querySelectorAll('.allowlist-add-btn').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+        this._allowlistAddFromRow(btn.closest('.ioc-item'));
+      });
+    });
+  }
+
+  _allowlistRefreshHeader() {
+    const btn = document.getElementById('allowlistHideToggle');
+    if (!btn) return;
+    const cfg = this._allowlistConfig();
+    const n = this._allowlistKnownGoodCount || 0;
+    const on = !!(cfg && cfg.hideKnownGood);
+    btn.hidden = n === 0;
+    btn.textContent = `Hide known-good (${n})`;
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    btn.classList.toggle('active', on);
+  }
+
+  _allowlistToggleHide() {
+    const cfg = this._allowlistConfig();
+    return cfg ? this._allowlistSave({ hideKnownGood: !cfg.hideKnownGood }) : Promise.resolve(false);
+  }
+
+  async _allowlistAddFromRow(item) {
+    const api = this._allowlistApi();
+    if (!api || !item) return;
+    const value = this.fangText(item.getAttribute('data-value') || '');
+    if (!value) return;
+    const known = (this.lastIOCs || []).find((ioc) => ioc.value === value);
+    const ioc = known || { value, category: item.getAttribute('data-type') || '', type: item.querySelector('.ioc-type')?.textContent || '' };
+    const line = api.entryForIoc(ioc);
+    if (!line) return;
+    const cfg = this._allowlistConfig();
+    const { entries, added } = api.mergeEntries(cfg.entries, line);
+    const ok = await this._allowlistSave({ entries });
+    if (ok) this.showNotification(added ? `Added ${line} to the allowlist` : `${line} is already in the allowlist`, 'success');
+  }
+
+  _allowlistSetup() {
+    const api = this._allowlistApi();
+    if (!api) return;
+    const el = (id) => document.getElementById(id);
+
+    // Results-header toggle, built here so popup.html keeps one allowlist block.
+    const controls = document.querySelector('#iocResults .ioc-controls') || document.querySelector('.ioc-controls');
+    if (controls && !el('allowlistHideToggle')) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = 'allowlistHideToggle';
+      btn.className = 'btn btn-small';
+      btn.title = 'Hide or show IOCs marked known-good by the allowlist';
+      btn.hidden = true;
+      btn.addEventListener('click', () => this._allowlistToggleHide());
+      controls.appendChild(btn);
+    }
+
+    const toggles = {
+      allowlistEnabled: (v) => ({ enabled: v }),
+      allowlistIncludeKnownGood: (v) => ({ includeKnownGood: v }),
+      allowlistGraphKnownGood: (v) => ({ graphKnownGood: v }),
+      allowlistBuiltinPrivateIps: (v) => ({ builtins: { privateIps: v } }),
+      allowlistBuiltinLocalNames: (v) => ({ builtins: { localNames: v } }),
+      allowlistBuiltinMajorInfra: (v) => ({ builtins: { majorInfra: v } }),
+    };
+    Object.entries(toggles).forEach(([id, patch]) => {
+      el(id)?.addEventListener('change', (e) => this._allowlistSave(patch(!!e.target.checked)));
+    });
+    el('allowlistSaveBtn')?.addEventListener('click', () => {
+      this._allowlistSave({ entries: el('allowlistEntries')?.value || '' }).then((ok) => {
+        if (ok) this.showNotification('Allowlist saved', 'success');
+      });
+    });
+    el('allowlistExportBtn')?.addEventListener('click', () => this._allowlistExport());
+    el('allowlistImportBtn')?.addEventListener('click', () => el('allowlistImportFile')?.click());
+    el('allowlistImportFile')?.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (file) this._allowlistImportFile(file);
+      e.target.value = '';
+    });
+
+    try {
+      chrome.storage.onChanged?.addListener((changes, area) => {
+        if (area === 'local' && changes && changes[api.STORAGE_KEY]) {
+          this._allowlistApply(changes[api.STORAGE_KEY].newValue);
+        }
+      });
+    } catch (e) { /* not available in every context */ }
+
+    this._allowlistLoad();
+  }
+
+  _allowlistLoad() {
+    const api = this._allowlistApi();
+    return new Promise((resolve) => {
+      try {
+        chrome.storage.local.get([api.STORAGE_KEY], (res) => {
+          this._allowlistApply(res && res[api.STORAGE_KEY]);
+          resolve();
+        });
+      } catch (e) {
+        console.warn('allowlist load failed:', e);
+        resolve();
+      }
+    });
+  }
+
+  // Compile a stored config, sync the settings card and re-mark the results.
+  _allowlistApply(stored) {
+    const api = this._allowlistApi();
+    if (!api) return;
+    const before = this._allowlist ? JSON.stringify(this._allowlist.config) : '';
+    this._allowlist = api.compile(stored);
+    this._allowlistRenderSettings();
+    if (JSON.stringify(this._allowlist.config) === before) return;
+    if (Array.isArray(this.lastIOCs) && this.lastIOCs.length) {
+      this.displayIOCResults(this.lastIOCs);
+    } else {
+      this._allowlistRefreshHeader();
+    }
+  }
+
+  async _allowlistSave(patch) {
+    const api = this._allowlistApi();
+    if (!api) return false;
+    const cur = this._allowlistConfig();
+    const next = api.normalizeConfig(Object.assign({}, cur, patch, {
+      builtins: Object.assign({}, cur.builtins, patch && patch.builtins),
+    }));
+    const ok = await this._storageSet({ [api.STORAGE_KEY]: next }, 'Failed to save the allowlist');
+    if (ok) this._allowlistApply(next);
+    return ok;
+  }
+
+  _allowlistRenderSettings() {
+    const c = this._allowlist;
+    if (!c) return;
+    const cfg = c.config;
+    const el = (id) => document.getElementById(id);
+    const setCheck = (id, v) => { const x = el(id); if (x) x.checked = !!v; };
+    setCheck('allowlistEnabled', cfg.enabled);
+    setCheck('allowlistIncludeKnownGood', cfg.includeKnownGood);
+    setCheck('allowlistGraphKnownGood', cfg.graphKnownGood);
+    setCheck('allowlistBuiltinPrivateIps', cfg.builtins.privateIps);
+    setCheck('allowlistBuiltinLocalNames', cfg.builtins.localNames);
+    setCheck('allowlistBuiltinMajorInfra', cfg.builtins.majorInfra);
+    const ta = el('allowlistEntries');
+    if (ta) ta.value = cfg.entries;
+    const errs = el('allowlistErrors');
+    if (errs) {
+      errs.hidden = c.errors.length === 0;
+      errs.textContent = c.errors.length
+        ? `${c.errors.length} line(s) ignored: ` + c.errors.slice(0, 5).map((e) => `line ${e.line} "${e.text}": ${e.reason}`).join('; ')
+        : '';
+    }
+    const status = el('allowlistStatus');
+    if (status) status.textContent = `${c.rules.length} entr${c.rules.length === 1 ? 'y' : 'ies'} active`;
+  }
+
+  _allowlistExport() {
+    const api = this._allowlistApi();
+    if (!api) return;
+    const blob = new Blob([api.exportText(this._allowlistConfig())], { type: 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `soc-allowlist-${new Date().toISOString().split('T')[0]}.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  _allowlistImportText(text) {
+    const api = this._allowlistApi();
+    if (!api) return Promise.resolve(0);
+    const { entries, added } = api.mergeEntries(this._allowlistConfig().entries, String(text || ''));
+    return this._allowlistSave({ entries }).then((ok) => {
+      if (ok) this.showNotification(`Imported ${added} allowlist entr${added === 1 ? 'y' : 'ies'}`, 'success');
+      return ok ? added : 0;
+    });
+  }
+
+  _allowlistImportFile(file) {
+    if (file.size > 1024 * 1024) {
+      this.showNotification('Allowlist file is too large (max 1 MB)', 'error');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = (ev) => this._allowlistImportText(ev.target && ev.target.result);
+    reader.onerror = () => this.showNotification('Could not read the allowlist file', 'error');
+    reader.readAsText(file);
+  }
+  // === end allowlist ===
+
+  // === f-export: STIX 2.1 / MISP / enriched exports ===
+  // Builds CSV/JSON/MD/STIX/MISP through features/export_formats.js. Returns
+  // null for other formats (or when the module is missing) so exportIOCs
+  // keeps its own branches.
+  _fexportBuild(format, iocs) {
+    const X = globalThis.SocExport;
+    if (!X || !X.FORMATS[format]) return null;
+    const rows = iocs.map((i) => {
+      // Rows may show a defanged value; exports and enrichment use the live one.
+      const value = X.shouldDefang(i) ? this.fangText(i.value) : i.value;
+      const stored = this.enrichmentByIoc && this.enrichmentByIoc.get(value);
+      return { value, type: i.type, category: i.category, enrichment: stored ? stored.result : null };
+    });
+    return X.build(format, rows, {
+      defang: X.resolveDefang(format, this._fexportDefang),
+      csvCell: toCsvCell,
+    });
+  }
+
+  _fexportSetDefang(format, on) {
+    const X = globalThis.SocExport;
+    if (!X || !X.FORMATS[format]) return Promise.resolve(false);
+    this._fexportDefang = Object.assign({}, this._fexportDefang, { [format]: Boolean(on) });
+    const prefs = this._fexportDefang;
+    return new Promise((resolve) => {
+      // Read-modify-write: socSettings is shared with other settings writers.
+      chrome.storage.local.get(['socSettings'], (res) => {
+        const s = Object.assign({}, res && res.socSettings);
+        s.exportOptions = Object.assign({}, s.exportOptions, { defang: Object.assign({}, prefs) });
+        this._storageSet({ socSettings: s }, 'Failed to save the export option').then(resolve);
+      });
+    });
+  }
+
+  _fexportInit() {
+    const X = globalThis.SocExport;
+    this._fexportDefang = Object.assign({}, X ? X.DEFAULT_DEFANG : {});
+    const box = document.getElementById('exportDefangOptions');
+    // Toggling a checkbox must not close the Actions dropdown.
+    if (box) box.addEventListener('click', (e) => e.stopPropagation());
+    const inputs = () => Array.from((box && box.querySelectorAll('input[data-defang-format]')) || []);
+    const sync = () => inputs().forEach((input) => {
+      const fmt = input.getAttribute('data-defang-format');
+      input.checked = X ? X.resolveDefang(fmt, this._fexportDefang) : false;
+    });
+    inputs().forEach((input) => input.addEventListener('change', () => {
+      this._fexportSetDefang(input.getAttribute('data-defang-format'), input.checked);
+    }));
+    sync();
+    try {
+      chrome.storage.local.get(['socSettings'], (res) => {
+        const saved = res && res.socSettings && res.socSettings.exportOptions && res.socSettings.exportOptions.defang;
+        if (saved && typeof saved === 'object') {
+          for (const [fmt, on] of Object.entries(saved)) {
+            if (typeof on === 'boolean' && X && X.FORMATS[fmt]) this._fexportDefang[fmt] = on;
+          }
+        }
+        sync();
+      });
+    } catch (e) {
+      console.warn('export options load failed:', e);
+    }
+  }
+  // === end f-export ===
+
+  // === f-redact: Ask AI redaction + prompt preview ===
+  _loadAskAiRedactionDefaults() {
+    return new Promise((resolve) => {
+      const R = globalThis.SocRedact;
+      try {
+        chrome.storage.local.get([R.STORAGE_KEY], (res) => resolve(R.normalizeOptions(res && res[R.STORAGE_KEY])));
+      } catch (e) {
+        resolve(R.normalizeOptions(null));
+      }
+    });
+  }
+
+  _setupAskAiRedaction() {
+    const R = globalThis.SocRedact;
+    if (!R) return;
+    // The modal lives inside the Settings block of popup.html; re-parent it so
+    // it is visible from every tab.
+    const modal = document.getElementById('askAiPreviewModal');
+    try { if (modal && document.body && modal.parentElement !== document.body) document.body.appendChild(modal); } catch (e) {}
+    this._loadAskAiRedactionDefaults().then((opts) => {
+      for (const c of R.CLASSES) {
+        const box = document.getElementById(`askAiRedactDefault_${c}`);
+        if (!box) continue;
+        box.checked = opts[c];
+        box.addEventListener('change', async () => {
+          const cur = await this._loadAskAiRedactionDefaults();
+          cur[c] = !!box.checked;
+          const ok = await this._storageSet({ [R.STORAGE_KEY]: cur }, 'Could not save redaction defaults');
+          if (ok) this.showNotification('Ask AI redaction defaults saved', 'success');
+        });
+      }
+    });
+  }
+
+  // Shows the redacted prompt and resolves { prompt, truncatedChars, open }
+  // for Copy / Copy & open, or null on Cancel / Esc. The placeholder mapping
+  // is rendered here only; it never enters the prompt or storage.
+  async _askAiPreview(iocs, raw, template, live) {
+    const R = globalThis.SocRedact;
+    const modal = document.getElementById('askAiPreviewModal');
+    const text = document.getElementById('askAiPreviewText');
+    if (!R || !modal || !text) {
+      this.showNotification('Ask AI preview unavailable', 'error');
+      return null;
+    }
+    const opts = await this._loadAskAiRedactionDefaults();
+    const el = (id) => document.getElementById(id);
+    const copyBtn = el('askAiPreviewCopyBtn');
+    const openBtn = el('askAiPreviewCopyOpenBtn');
+    const ack = el('askAiRedactSecretAck');
+    const labels = { secrets: 'secret', usernames: 'user', internalIps: 'internal IP', internalHosts: 'internal host', emails: 'email' };
+    let current = null;
+
+    const render = () => {
+      const r = R.redactAll(iocs, raw, opts);
+      const info = TriagePrompt.buildTriagePromptInfo(r.iocs, r.raw, template, { defang: !live, skipLinks: R.isPlaceholder });
+      current = { prompt: info.prompt, truncatedChars: info.truncatedChars };
+      text.value = info.prompt;
+      for (const c of R.CLASSES) {
+        const n = el(`askAiRedact_${c}Count`);
+        if (n) n.textContent = r.detected[c] ? `(${r.detected[c]} found)` : '';
+      }
+      // Secrets can only go out unredacted after an explicit acknowledgment.
+      const unredacted = !opts.secrets ? r.detected.secrets : 0;
+      const warn = el('askAiRedactSecretWarning');
+      if (warn) warn.style.display = unredacted ? 'block' : 'none';
+      const warnText = el('askAiRedactSecretWarningText');
+      if (warnText) {
+        warnText.textContent = unredacted
+          ? `Warning: ${unredacted} secret${unredacted === 1 ? '' : 's'} (keys, tokens, passwords) will be sent unredacted.`
+          : '';
+      }
+      const blocked = unredacted > 0 && !(ack && ack.checked);
+      for (const b of [copyBtn, openBtn]) if (b) b.disabled = blocked;
+      const parts = R.CLASSES.filter((c) => r.counts[c]).map((c) => `${r.counts[c]} ${labels[c]}${r.counts[c] === 1 ? '' : 's'}`);
+      let summary = parts.length ? `Redacted: ${parts.join(', ')}.` : 'Nothing redacted.';
+      if (info.truncatedChars > 0) summary += ` Alert text truncated (${info.truncatedChars} chars left out).`;
+      const sum = el('askAiPreviewSummary');
+      if (sum) sum.textContent = summary;
+      const map = el('askAiRedactMapping');
+      if (map) {
+        map.innerHTML = r.mapping.length
+          ? '<table style="width:100%; border-collapse:collapse;"><thead><tr><th style="text-align:left;">Placeholder</th><th style="text-align:left;">Original</th></tr></thead><tbody>' +
+            r.mapping.map((m) => `<tr><td><code>${this.escapeHtml(m.placeholder)}</code></td><td><code>${this.escapeHtml(m.original)}</code></td></tr>`).join('') +
+            '</tbody></table>'
+          : '<span>No placeholders.</span>';
+      }
+    };
+
+    return new Promise((resolve) => {
+      const boxes = R.CLASSES.map((c) => [c, el(`askAiRedact_${c}`)]).filter(([, b]) => b);
+      const onToggle = (c, b) => () => {
+        opts[c] = !!b.checked;
+        if (c === 'secrets' && ack) ack.checked = false;
+        render();
+      };
+      const toggleHandlers = boxes.map(([c, b]) => { b.checked = opts[c]; const h = onToggle(c, b); b.addEventListener('change', h); return [b, h]; });
+      if (ack) ack.checked = false;
+      const onAck = () => render();
+      const previousFocus = document.activeElement;
+      const finish = (decision) => {
+        try { modal.style.display = 'none'; } catch (e) {}
+        for (const [b, h] of toggleHandlers) b.removeEventListener('change', h);
+        if (ack) ack.removeEventListener('change', onAck);
+        for (const [b, h] of buttons) if (b) b.removeEventListener('click', h);
+        document.removeEventListener('keydown', onKey, true);
+        try { if (previousFocus && typeof previousFocus.focus === 'function') previousFocus.focus(); } catch (e) {}
+        // The mapping is display-only; drop it with the dialog.
+        const map = el('askAiRedactMapping');
+        if (map) map.innerHTML = '';
+        resolve(decision);
+      };
+      const pick = (open) => () => {
+        if ((copyBtn && copyBtn.disabled) || !current) return;
+        finish(Object.assign({ open }, current));
+      };
+      const cancel = () => finish(null);
+      const buttons = [[copyBtn, pick(false)], [openBtn, pick(true)], [el('askAiPreviewCancelBtn'), cancel], [el('askAiPreviewCloseBtn'), cancel]];
+      const onKey = (ev) => {
+        // Capture phase: no global shortcut (Esc-clear, Alt+digit) acts behind the dialog.
+        ev.stopPropagation();
+        if (ev.key === 'Escape') { ev.preventDefault(); cancel(); }
+      };
+      for (const [b, h] of buttons) if (b) b.addEventListener('click', h);
+      if (ack) ack.addEventListener('change', onAck);
+      document.addEventListener('keydown', onKey, true);
+      render();
+      modal.style.display = 'flex';
+      try { (el('askAiPreviewCancelBtn') || text).focus(); } catch (e) {}
+    });
+  }
+  // === end f-redact ===
+
+  // === f-cases: named investigations ===
+  // Logic lives in features/investigations.js (globalThis.SocCases); this is
+  // storage I/O (key `investigations`) and UI glue for the IOC tab Cases card.
+  _setupCases() {
+    const C = globalThis.SocCases;
+    if (!C) return;
+    this._cases = [];
+    this._activeCaseId = null;
+    this._caseIncludeTouched = false;
+    this._casePendingEnriched = 0;
+    const el = (id) => document.getElementById(id);
+    el('caseSaveBtn')?.addEventListener('click', () => this._casesSave(false));
+    el('caseSaveNewBtn')?.addEventListener('click', () => this._casesSave(true));
+    el('caseIncludeInput')?.addEventListener('change', () => { this._caseIncludeTouched = true; });
+    el('casesCard')?.addEventListener('toggle', () => this._casesSyncInputDefault());
+    el('caseImportBtn')?.addEventListener('click', () => el('caseImportFile')?.click());
+    el('caseImportFile')?.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      if (file.size > C.LIMITS.maxImportBytes) {
+        this.showNotification(`Case file is too large (max ${Math.round(C.LIMITS.maxImportBytes / 1024)} KB)`, 'error');
+        e.target.value = '';
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = (ev) => { this._casesImportText(ev.target.result); e.target.value = ''; };
+      reader.readAsText(file);
+    });
+    el('caseCompareBtn')?.addEventListener('click', () => this._casesCompareSelected());
+    el('caseCompareCopyBtn')?.addEventListener('click', () => {
+      const out = el('caseCompareOutput');
+      if (out && out.textContent) this.copyToClipboard(out.textContent);
+    });
+    el('casesList')?.addEventListener('click', (e) => {
+      const btn = e.target && e.target.closest ? e.target.closest('button[data-case-action]') : null;
+      if (!btn) return;
+      const id = btn.dataset.caseId;
+      const action = btn.dataset.caseAction;
+      if (action === 'open') this._casesOpen(id);
+      else if (action === 'rename') this._casesStartRename(id);
+      else if (action === 'duplicate') this._casesDuplicate(id);
+      else if (action === 'export') this._casesExport(id);
+      else if (action === 'delete') this._casesDelete(id);
+      else if (action === 'timeline') this._casesToggleTimeline(id);
+    });
+    this._casesInstallHooks();
+    return this._casesLoad();
+  }
+
+  // Timeline hooks: wrap the instance methods so analyses and enrichments
+  // of the open case land on its timeline without touching those methods.
+  _casesInstallHooks() {
+    const analyze = this.analyzeIOCs;
+    this.analyzeIOCs = (...args) => {
+      const out = analyze.apply(this, args);
+      if (this._activeCaseId && Array.isArray(this.lastIOCs)) {
+        const n = this.lastIOCs.length;
+        this._casesTouch(this._activeCaseId, 'analyzed', `${n} IOC${n === 1 ? '' : 's'}`);
+      }
+      return out;
+    };
+    const record = this._recordEnrichment;
+    this._recordEnrichment = (...args) => {
+      const out = record.apply(this, args);
+      if (this._activeCaseId) {
+        this._casePendingEnriched++;
+        clearTimeout(this._caseEnrichTimer);
+        this._caseEnrichTimer = setTimeout(() => this._casesFlushEnriched(), 1500);
+      }
+      return out;
+    };
+    const clear = this.clearIOCs;
+    this.clearIOCs = (...args) => {
+      this._casesSetActive(null);
+      return clear.apply(this, args);
+    };
+  }
+
+  // Fold new enrichment summaries into the open case and log one event.
+  _casesFlushEnriched() {
+    const C = globalThis.SocCases;
+    const count = this._casePendingEnriched;
+    this._casePendingEnriched = 0;
+    const c = C.findCase(this._cases, this._activeCaseId);
+    if (!c || !count) return Promise.resolve(false);
+    const now = Date.now();
+    const enrichment = Object.assign({}, c.enrichment, C.summarizeEnrichment(this.enrichmentByIoc, c.iocs));
+    const next = C.appendEvent(Object.assign({}, c, { enrichment, updatedAt: now }), 'enriched', now, `${count} result${count === 1 ? '' : 's'}`);
+    return this._casesCommit(C.upsert(this._cases, next), 'Failed to update the case');
+  }
+
+  _casesLoad() {
+    const C = globalThis.SocCases;
+    return new Promise((resolve) => {
+      try {
+        chrome.storage.local.get([C.STORAGE_KEY], (res) => {
+          const err = chrome.runtime && chrome.runtime.lastError;
+          if (err) console.warn('Failed to load cases:', err.message || err);
+          this._cases = C.sortCases(C.normalizeStore(res && res[C.STORAGE_KEY]));
+          this._casesRender();
+          resolve(this._cases);
+        });
+      } catch (e) {
+        console.warn('Failed to load cases:', e);
+        resolve([]);
+      }
+    });
+  }
+
+  // Persist a { ok, cases, error } result from SocCases; caps and lastError
+  // surface as notifications. Resolves true when stored.
+  async _casesCommit(result, errorMessage) {
+    const C = globalThis.SocCases;
+    if (!result.ok) {
+      this.showNotification(result.error, 'error');
+      return false;
+    }
+    const ok = await this._storageSet({ [C.STORAGE_KEY]: C.toStore(result.cases) }, errorMessage || 'Failed to save cases');
+    if (ok) {
+      this._cases = result.cases;
+      this._casesRender();
+    }
+    return ok;
+  }
+
+  _casesSyncInputDefault() {
+    const box = document.getElementById('caseIncludeInput');
+    if (box && !this._caseIncludeTouched) box.checked = this.rememberInput !== false;
+    const hint = document.getElementById('caseInputHint');
+    if (hint) hint.hidden = this.rememberInput !== false;
+  }
+
+  // Raw input is saved only when the box is ticked. It defaults to the
+  // "Remember pasted input" setting, so with that off cases hold IOCs only.
+  _casesIncludeInput() {
+    this._casesSyncInputDefault();
+    const box = document.getElementById('caseIncludeInput');
+    return !!(box && box.checked);
+  }
+
+  _casesSnapshot() {
+    const input = document.getElementById('iocInput');
+    const el = (id) => document.getElementById(id);
+    return {
+      name: el('caseNameInput')?.value || '',
+      tags: el('caseTagsInput')?.value || '',
+      notes: el('caseNotesInput')?.value || '',
+      input: (input && input.value) || this.lastIOCInput || '',
+      includeInput: this._casesIncludeInput(),
+      iocs: Array.isArray(this.lastIOCs) ? this.lastIOCs : [],
+      enrichment: this.enrichmentByIoc,
+      now: Date.now(),
+    };
+  }
+
+  async _casesSave(asNew) {
+    const C = globalThis.SocCases;
+    const snap = this._casesSnapshot();
+    if (!snap.iocs.length && !(snap.includeInput && snap.input.trim())) {
+      this.showNotification('Nothing to save: analyze some input first', 'error');
+      return null;
+    }
+    const existing = !asNew && C.findCase(this._cases, this._activeCaseId);
+    const c = existing ? C.updateCase(existing, snap) : C.createCase(snap);
+    if (!existing && this._cases.some((x) => x.name === c.name)) {
+      // Same name as another case: keep both, distinguishable.
+      c.name = C.normalizeName(`${c.name} (${new Date(c.createdAt).toISOString().slice(11, 19)})`);
+    }
+    const ok = await this._casesCommit(C.upsert(this._cases, c), 'Failed to save the case');
+    if (!ok) return null;
+    this._casesSetActive(c.id);
+    this.showNotification(existing ? `Case "${c.name}" updated` : `Case "${c.name}" saved`, 'success');
+    return c;
+  }
+
+  _casesSetActive(id) {
+    this._activeCaseId = id || null;
+    const c = id ? globalThis.SocCases.findCase(this._cases, id) : null;
+    const label = document.getElementById('casesActiveLabel');
+    if (label) label.textContent = c ? `Open: ${this.truncateText(c.name, 30)}` : '';
+    const el = (x) => document.getElementById(x);
+    if (c) {
+      if (el('caseNameInput')) el('caseNameInput').value = c.name;
+      if (el('caseTagsInput')) el('caseTagsInput').value = c.tags.join(', ');
+      if (el('caseNotesInput')) el('caseNotesInput').value = c.notes;
+    }
+  }
+
+  // Restore a case into the IOC tab: input (if saved), results, enrichment chips.
+  _casesOpen(id) {
+    const C = globalThis.SocCases;
+    const c = C.findCase(this._cases, id);
+    if (!c) return false;
+    const input = document.getElementById('iocInput');
+    if (input) input.value = c.inputSaved ? c.input : '';
+    const iocs = c.iocs.map((i) => Object.assign({}, i, i.tags ? { tags: i.tags.slice() } : {}));
+    this._enrichmentRemainder = {};
+    this._refreshEnrichRemainingItem();
+    this._osintLinksCache.clear();
+    for (const [value, stored] of C.enrichmentToResults(c.enrichment)) {
+      if (!this.enrichmentByIoc.has(value)) this.enrichmentByIoc.set(value, stored);
+    }
+    this.lastIOCs = iocs;
+    this.lastIOCInput = c.inputSaved ? c.input.trim() : '';
+    this.clearGraph();
+    this.displayIOCResults(iocs);
+    this._persistAnalysis({ lastAnalysisResults: iocs, savedIOCInput: c.inputSaved ? c.input : '' });
+    this._caseIncludeTouched = true;
+    const box = document.getElementById('caseIncludeInput');
+    if (box) box.checked = c.inputSaved;
+    this._casesSetActive(c.id);
+    this.showNotification(`Opened case "${c.name}"`, 'success');
+    return true;
+  }
+
+  _casesStartRename(id) {
+    const c = globalThis.SocCases.findCase(this._cases, id);
+    const rowEl = Array.from(document.querySelectorAll('[data-case-row]')).find((r) => r.dataset.caseRow === id);
+    const row = rowEl && rowEl.querySelector('.case-name');
+    if (!c || !row) return;
+    const input = document.createElement('input');
+    input.className = 'settings-input';
+    input.value = c.name;
+    input.maxLength = globalThis.SocCases.LIMITS.maxNameLength;
+    input.setAttribute('aria-label', 'New case name');
+    let done = false;
+    const finish = (commit) => {
+      if (done) return;
+      done = true;
+      if (commit && input.value.trim() && input.value !== c.name) this._casesRename(id, input.value);
+      else this._casesRender();
+    };
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
+    });
+    input.addEventListener('blur', () => finish(true));
+    row.textContent = '';
+    row.appendChild(input);
+    input.focus();
+    input.select();
+  }
+
+  async _casesRename(id, name) {
+    const C = globalThis.SocCases;
+    const ok = await this._casesCommit(C.rename(this._cases, id, name, Date.now()), 'Failed to rename the case');
+    if (ok && id === this._activeCaseId) this._casesSetActive(id);
+    return ok;
+  }
+
+  async _casesDuplicate(id) {
+    const C = globalThis.SocCases;
+    const res = C.duplicate(this._cases, id, Date.now());
+    const ok = await this._casesCommit(res, 'Failed to duplicate the case');
+    if (ok) this.showNotification(`Duplicated as "${res.copy.name}"`, 'success');
+    return ok ? res.copy : null;
+  }
+
+  async _casesDelete(id) {
+    const C = globalThis.SocCases;
+    const { cases, removed } = C.remove(this._cases, id);
+    if (!removed) return false;
+    const ok = await this._casesCommit({ ok: true, cases, error: null }, 'Failed to delete the case');
+    if (!ok) return false;
+    if (this._activeCaseId === id) this._casesSetActive(null);
+    this._casesShowUndoDelete(removed);
+    return true;
+  }
+
+  _casesShowUndoDelete(removed) {
+    this._casesDismissUndo();
+    const toast = document.createElement('div');
+    toast.className = 'notification info persistent undo-toast';
+    toast.setAttribute('role', 'status');
+    const label = document.createElement('span');
+    label.textContent = `Case "${this.truncateText(removed.name, 30)}" deleted. `;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn btn-small undo-clear-btn';
+    btn.textContent = 'Undo';
+    btn.addEventListener('click', () => this._casesUndoDelete());
+    toast.appendChild(label);
+    toast.appendChild(btn);
+    document.body.appendChild(toast);
+    this._caseUndo = { toast, removed, timer: setTimeout(() => this._casesDismissUndo(), 8000) };
+  }
+
+  _casesDismissUndo() {
+    const u = this._caseUndo;
+    this._caseUndo = null;
+    if (!u) return;
+    clearTimeout(u.timer);
+    try { u.toast.remove(); } catch (e) {}
+  }
+
+  async _casesUndoDelete() {
+    const u = this._caseUndo;
+    this._casesDismissUndo();
+    if (!u) return false;
+    const ok = await this._casesCommit(globalThis.SocCases.restore(this._cases, u.removed), 'Failed to restore the case');
+    if (ok) this.showNotification(`Case "${u.removed.name}" restored`, 'success');
+    return ok;
+  }
+
+  _casesTouch(id, type, detail) {
+    const C = globalThis.SocCases;
+    if (!C.findCase(this._cases, id)) return Promise.resolve(false);
+    return this._casesCommit(C.touch(this._cases, id, type, Date.now(), detail), 'Failed to update the case');
+  }
+
+  async _casesExport(id) {
+    const C = globalThis.SocCases;
+    const c = C.findCase(this._cases, id);
+    if (!c) return null;
+    const json = C.exportCase(c, Date.now());
+    downloadFile(C.exportFilename(c), json);
+    await this._casesTouch(id, 'exported', 'JSON');
+    return json;
+  }
+
+  async _casesImportText(text) {
+    const C = globalThis.SocCases;
+    const res = C.parseImport(String(text ?? ''), { now: Date.now(), existing: this._cases });
+    if (!res.ok) {
+      this.showNotification(`Case import failed: ${res.error}`, 'error');
+      return null;
+    }
+    const ok = await this._casesCommit(C.upsert(this._cases, res.case), 'Failed to import the case');
+    if (!ok) return null;
+    this.showNotification(`Imported case "${res.case.name}"`, 'success');
+    return res.case;
+  }
+
+  _casesCompare(idA, idB) {
+    const C = globalThis.SocCases;
+    const a = C.findCase(this._cases, idA);
+    const b = C.findCase(this._cases, idB);
+    if (!a || !b) return null;
+    const result = C.compare(a, b);
+    return { result, text: C.formatComparison(result, a.name, b.name) };
+  }
+
+  _casesCompareSelected() {
+    const a = document.getElementById('caseCompareA')?.value;
+    const b = document.getElementById('caseCompareB')?.value;
+    if (!a || !b || a === b) {
+      this.showNotification('Pick two different cases to compare', 'error');
+      return null;
+    }
+    const cmp = this._casesCompare(a, b);
+    if (!cmp) return null;
+    const out = document.getElementById('caseCompareOutput');
+    if (out) { out.textContent = cmp.text; out.hidden = false; }
+    const copy = document.getElementById('caseCompareCopyBtn');
+    if (copy) copy.hidden = false;
+    return cmp;
+  }
+
+  _casesToggleTimeline(id) {
+    this._caseTimelineOpen = this._caseTimelineOpen === id ? null : id;
+    this._casesRender();
+  }
+
+  _casesRender() {
+    const C = globalThis.SocCases;
+    const list = document.getElementById('casesList');
+    const count = document.getElementById('casesCount');
+    if (count) count.textContent = `(${this._cases.length}/${C.LIMITS.maxCases})`;
+    this._casesSyncInputDefault();
+    if (list) {
+      if (!this._cases.length) {
+        list.innerHTML = '<div class="settings-hint">No saved cases. Analyze something, name it and press Save case.</div>';
+      } else {
+        const fmt = (t) => new Date(t).toISOString().slice(0, 16).replace('T', ' ');
+        const icon = { open: 'fa-folder-open', rename: 'fa-pen', duplicate: 'fa-clone', export: 'fa-file-export', timeline: 'fa-clock-rotate-left', delete: 'fa-trash' };
+        list.innerHTML = this._cases.map((c) => {
+          const id = this.escapeHtml(c.id);
+          const name = this.escapeHtml(c.name);
+          const buttons = ['open', 'rename', 'duplicate', 'export', 'timeline', 'delete'].map((a) =>
+            `<button type="button" class="btn btn-secondary btn-small btn-icon" data-case-action="${a}" data-case-id="${id}" title="${a[0].toUpperCase() + a.slice(1)} ${name}" aria-label="${a[0].toUpperCase() + a.slice(1)} ${name}"><i class="fa-solid ${icon[a]}" aria-hidden="true"></i></button>`).join('');
+          const tags = c.tags.length ? ` · ${c.tags.map((t) => this.escapeHtml(t)).join(', ')}` : '';
+          const active = c.id === this._activeCaseId ? ' <b>(open)</b>' : '';
+          const timeline = this._caseTimelineOpen === c.id
+            ? `<ol class="settings-hint case-timeline" style="margin:4px 0 0 18px;padding:0;">${c.events.map((e) =>
+              `<li>${this.escapeHtml(fmt(e.at))} ${this.escapeHtml(e.type)}${e.detail ? ': ' + this.escapeHtml(e.detail) : ''}</li>`).join('')}</ol>`
+            : '';
+          return `<div class="snippet-item" role="listitem" data-case-row="${id}" style="padding:6px 8px;">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <span class="case-name" style="font-weight:600;flex:1;min-width:100px;">${name}${active}</span>
+              <span style="display:flex;gap:3px;">${buttons}</span>
+            </div>
+            <div class="settings-hint">${c.iocs.length} IOC${c.iocs.length === 1 ? '' : 's'} · ${Object.keys(c.enrichment).length} enriched · ${c.inputSaved ? 'input saved' : 'IOCs only'} · updated ${this.escapeHtml(fmt(c.updatedAt))}${tags}</div>
+            ${c.notes ? `<div class="settings-hint" style="white-space:pre-wrap;">${this.escapeHtml(this.truncateText(c.notes, 160))}</div>` : ''}
+            ${timeline}
+          </div>`;
+        }).join('');
+      }
+    }
+    for (const selId of ['caseCompareA', 'caseCompareB']) {
+      const sel = document.getElementById(selId);
+      if (!sel) continue;
+      const prev = sel.value;
+      sel.innerHTML = this._cases.map((c) => `<option value="${this.escapeHtml(c.id)}">${this.escapeHtml(this.truncateText(c.name, 40))}</option>`).join('');
+      if (prev && this._cases.some((c) => c.id === prev)) sel.value = prev;
+      else if (selId === 'caseCompareB' && this._cases[1]) sel.value = this._cases[1].id;
+    }
+  }
+  // === end f-cases ===
+
+  // === f-osint: custom OSINT placeholders, type picker, recommended pack ===
+
+  // Render the per-source IOC type checkboxes into #osintTypesPicker.
+  _osintRenderTypePicker(types) {
+    const box = document.getElementById('osintTypesPicker');
+    if (!box) return;
+    const selected = new Set(SocOsintTpl.typesList(types));
+    const all = selected.has('all');
+    box.innerHTML = SocOsintTpl.CATEGORIES.map((c) => `
+      <label class="settings-radio"><input type="checkbox" data-osint-type="${this.escapeHtml(c.value)}"${!all && selected.has(c.value) ? ' checked' : ''}> ${this.escapeHtml(c.label)}</label>`).join('');
+  }
+
+  // Checked categories, normalised for storage ('all' when none checked).
+  _osintReadTypePicker() {
+    const box = document.getElementById('osintTypesPicker');
+    const checked = box ? Array.from(box.querySelectorAll('input[data-osint-type]:checked')) : [];
+    return SocOsintTpl.normalizeTypes(checked.map((i) => i.dataset.osintType));
+  }
+
+  // Append the curated source pack, skipping names/URLs already configured.
+  addRecommendedOsintSources() {
+    const { list, added } = SocOsintTpl.mergeRecommended(this.customOsintSources);
+    if (!added) {
+      this.showNotification('All recommended sources are already added', 'info');
+      return 0;
+    }
+    this.customOsintSources = list;
+    this.saveCustomOsintSources();
+    this.displayCustomOsintSources();
+    this.showNotification(`Added ${added} recommended OSINT source(s)`, 'success');
+    return added;
+  }
+
+  // === end f-osint ===
+
   // === IOC Graph Visualization ===
   generateIOCGraph(iocs) {
+    iocs = this._allowlistGraphIocs(iocs);
     const graphContainer = document.getElementById('iocGraph');
     if (!graphContainer || !this.enableGraph) return;
 
@@ -3708,7 +5880,7 @@ class SOCToolkit {
           items.push({ id: 'open-vt', label: 'Open in VirusTotal' });
           items.push({ id: 'open-cyberchef', label: 'Open in CyberChef' });
         } else if (node.group === 'url') {
-          items.push({ id: 'url-agent-enrich', label: 'Enrich URL (Agents)' });
+          if (/^https?:\/\//i.test(this.getNodeValue(node))) items.push({ id: 'url-agent-enrich', label: 'Enrich URL (Agents)' });
           items.push({ id: 'open-vt', label: 'Open in VirusTotal' });
           items.push({ id: 'open-cyberchef', label: 'Open in CyberChef' });
         } else {
@@ -3854,7 +6026,11 @@ class SOCToolkit {
           if (e.key === 'ArrowDown') { e.preventDefault(); focusItem(focusedIndex + 1); }
           else if (e.key === 'ArrowUp') { e.preventDefault(); focusItem(focusedIndex - 1); }
           else if (e.key === 'Enter') { e.preventDefault(); itemsEls[focusedIndex].click(); }
-          else if (e.key === 'Escape') { this._removeGraphContextIfExists(); }
+          else if (e.key === 'Escape') {
+            // Claim the Escape so the global handler does not also clear the analysis (UI-5).
+            e.preventDefault(); e.stopPropagation();
+            this._removeGraphContextIfExists();
+          }
         };
         menu.addEventListener('keydown', keyHandler);
 
@@ -3882,10 +6058,20 @@ class SOCToolkit {
       else if (ioc.category === 'email') emailIOCs.push(ioc);
     }
 
+    // Exact host match (or a parent domain), never a substring: since EX-2
+    // keeps evil.com next to https://notevil.com/x, a substring test drew a
+    // false edge between them in the graph and the Obsidian export.
+    const hostMatches = (host, domain) => {
+      const h = String(host || '').toLowerCase();
+      const d = String(domain || '').toLowerCase();
+      return !!h && !!d && (h === d || h.endsWith('.' + d));
+    };
+
     // URL to domain relationships
     for (const url of urlIOCs) {
+      const parsed = this._parseUrl(String(url.value));
       for (const domain of domainIOCs) {
-        if (url.value.includes(domain.value)) {
+        if (parsed && hostMatches(parsed.host, domain.value)) {
           relationships.push({
             source: url.value,
             target: domain.value,
@@ -3897,8 +6083,9 @@ class SOCToolkit {
 
     // Email to domain relationships
     for (const email of emailIOCs) {
+      const emailHost = String(email.value).slice(String(email.value).lastIndexOf('@') + 1);
       for (const domain of domainIOCs) {
-        if (email.value.includes(domain.value)) {
+        if (hostMatches(emailHost, domain.value)) {
           relationships.push({
             source: email.value,
             target: domain.value,
@@ -4103,7 +6290,7 @@ class SOCToolkit {
           .slice(0, 6)
           .map(([k, v]) => {
             const display = typeof v === 'object' ? JSON.stringify(v) : String(v);
-            return `<span class="source-data-line"><b>${this.escapeHtml(k)}:</b> ${this.escapeHtml(display.slice(0, 80))}<button class="source-copy-btn" data-copy="${this.escapeHtml(display)}" title="Copy value"><i class="fa-solid fa-copy"></i></button></span>`;
+            return `<span class="source-data-line"><b>${this.escapeHtml(k)}:</b> ${this.escapeHtml(display.slice(0, 80))}<button class="source-copy-btn" data-copy="${this.escapeHtml(display)}" title="Copy value" aria-label="Copy ${this.escapeHtml(k)}"><i class="fa-solid fa-copy" aria-hidden="true"></i></button></span>`;
           })
           .join('') : '';
         // Defense-in-depth: only render apiUrl if it is an https:// deep link, so a
@@ -4119,6 +6306,17 @@ class SOCToolkit {
         const safeProvider = String(s.provider || 'src').replace(/[^a-z0-9]/gi, '_');
         const rawId = `raw_${safeProvider}_${Date.now()}`;
         const rawJson = JSON.stringify(s.data || {}, null, 2).slice(0, 2000);
+        // urlscan live scans are opt-in (contract with WS bg): the background
+        // only searches existing scans and sets canSubmit when a live scan is
+        // possible. Submitting makes urlscan.io fetch the URL.
+        const submitUrl = String(result.ioc || (s.data && s.data.url) || '');
+        const urlscanSubmit = String(s.provider || '').toLowerCase() === 'urlscan' && s.canSubmit === true && submitUrl
+          ? `<div class="urlscan-submit">
+    <div class="settings-hint" style="color:var(--warning-color);">urlscan.io will visit this URL; the owner may notice.</div>
+    <button type="button" class="btn btn-small urlscan-submit-btn" data-url="${this.escapeHtml(submitUrl)}">Submit live urlscan scan</button>
+    <div class="urlscan-submit-result" role="status"></div>
+  </div>`
+          : '';
         return `
 <div class="enrichment-source-card">
   <div class="source-header">
@@ -4132,6 +6330,7 @@ class SOCToolkit {
     ${cachedBadge}
     <button class="enrichment-raw-toggle" data-raw-target="${this.escapeHtml(rawId)}">View JSON</button>
   </div>
+  ${urlscanSubmit}
   <pre class="enrichment-raw-json" id="${this.escapeHtml(rawId)}">${this.escapeHtml(rawJson)}</pre>
 </div>`;
       }).join('');
@@ -4147,6 +6346,13 @@ class SOCToolkit {
           if (!el) return;
           el.classList.toggle('open');
           btn.textContent = el.classList.contains('open') ? 'Hide JSON' : 'View JSON';
+        });
+      });
+
+      sourceCards.querySelectorAll('.urlscan-submit-btn').forEach((btn) => {
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          this._submitUrlscan(btn);
         });
       });
 
@@ -4435,9 +6641,9 @@ class SOCToolkit {
   runRegexTool() {
     const pattern = document.getElementById('regexPatternInput')?.value ?? '';
     const flags = document.getElementById('regexFlagsInput')?.value || 'g';
-    const text = document.getElementById('regexTextInput')?.value ?? '';
+    let text = document.getElementById('regexTextInput')?.value ?? '';
     const out = document.getElementById('regexResults');
-    if (!out) return;
+    if (!out) return Promise.resolve();
     // One-line SR announcement: the match list itself stays out of the
     // live region so screen readers hear a summary, not the whole dump.
     const status = document.getElementById('regexStatus');
@@ -4446,28 +6652,43 @@ class SOCToolkit {
     // Empty pattern matches at every index — render the neutral state
     // instead of one row per character position.
     if (!pattern.trim()) {
+      this._cancelRegexRun();
       out.innerHTML = '';
       announce('enter a pattern to test');
-      return;
+      return Promise.resolve();
     }
-    const { matches, truncated, error } = this.runRegex(pattern, flags, text);
-    if (error) {
-      out.innerHTML = `<div class="settings-shortcut-row" style="color:var(--danger-color);"><span>Error</span><span>${this.escapeHtml(error)}</span></div>`;
-      announce(`Error: ${error}`);
-      return;
-    }
-    announce(`${matches.length} matches${truncated ? ' (showing first 500)' : ''}`);
-    if (!matches.length) {
-      out.innerHTML = '';
-      return;
-    }
-    const rows = matches.map((m, i) => {
-      const groups = m.groups.length
-        ? ` — groups: ${m.groups.map(g => this.escapeHtml(g == null ? '' : g)).join(', ')}`
-        : '';
-      return row(`#${i + 1} @ index ${m.index}`, m.text + groups);
-    }).join('');
-    out.innerHTML = rows;
+    const textCapped = text.length > REGEX_TEXT_LIMIT;
+    if (textCapped) text = text.slice(0, REGEX_TEXT_LIMIT);
+    const capNote = textCapped ? ` (input capped at ${REGEX_TEXT_LIMIT} chars)` : '';
+    // Off the main thread with a time budget (UI-3).
+    return this._runRegexAsync(pattern, flags, text).then((result) => {
+      if (!result) return; // superseded by a newer run
+      const { matches, truncated, error, timedOut } = result;
+      if (timedOut) {
+        const msg = `Pattern timed out after ${REGEX_TIMEOUT_MS} ms; simplify it (nested quantifiers) or shorten the text`;
+        out.innerHTML = `<div class="settings-shortcut-row" style="color:var(--danger-color);"><span>Timeout</span><span>${this.escapeHtml(msg)}</span></div>`;
+        announce(`Pattern timed out${capNote}`);
+        return;
+      }
+      if (error) {
+        out.innerHTML = `<div class="settings-shortcut-row" style="color:var(--danger-color);"><span>Error</span><span>${this.escapeHtml(error)}</span></div>`;
+        announce(`Error: ${error}`);
+        return;
+      }
+      announce(`${matches.length} matches${truncated ? ' (showing first 500)' : ''}${capNote}`);
+      if (!matches.length) {
+        out.innerHTML = '';
+        return;
+      }
+      const rows = matches.map((m, i) => {
+        // row() escapes once; escaping groups here too rendered &amp;amp; (UI-10).
+        const groups = m.groups.length
+          ? ` — groups: ${m.groups.map(g => (g == null ? '' : String(g))).join(', ')}`
+          : '';
+        return row(`#${i + 1} @ index ${m.index}`, m.text + groups);
+      }).join('');
+      out.innerHTML = rows;
+    });
   }
 
   // Pure URL core using the URL API; never throws.
@@ -4518,7 +6739,11 @@ class SOCToolkit {
     const out = document.getElementById('urlUnfurlResults');
     if (!inputEl || !out) return;
     // Refang first so defanged indicators still extract, matching the IOC input.
-    const urls = this.fangText(inputEl.value).match(this.patterns.url) || [];
+    // patterns.url is only a candidate; extractIOCs trims trailing
+    // punctuation, quotes and userinfo the same way the IOC tab does.
+    const urls = this.extractIOCs(this.fangText(inputEl.value))
+      .filter((ioc) => ioc.category === 'url')
+      .map((ioc) => ioc.value);
     const row = (label, value) => `<div class="settings-shortcut-row"><span>${this.escapeHtml(label)}</span><span>${this.escapeHtml(value)}</span></div>`;
     out.innerHTML = row('URLs found', String(urls.length)) +
       urls.map(u => row('', u)).join('');
@@ -4535,6 +6760,7 @@ class SOCToolkit {
     const t = String(text || '').toLowerCase();
     if (t.length < 12) return false;
     if (/\b(powershell|pwsh|mshta|rundll32|regsvr32|certutil|bitsadmin|msiexec|schtasks|wmic|vssadmin|wscript|cscript|installutil|regasm|regsvcs|msxsl|nltest|klist|dsquery)\b/.test(t)) return true;
+    if (/\b(wevtutil|ntdsutil|psexec|paexec|rclone|mavinject|msbuild|adfind|cmdkey|icacls|fsutil|bcdedit|xmrig|osascript|launchctl|csrutil|spctl|dscl|setcap|iptables)(?:\.exe)?\s/.test(t)) return true;
     if (/(?:^|\s)(?:cmd)(?:\.exe)?\s+\/[ck]\b/.test(t)) return true;
     if (/\b(?:curl|wget)\b[^|;\n]{0,240}\|\s*(?:sudo\s+)?(?:ba|z|da|k)?sh\b/.test(t)) return true;
     if (/\b(?:bash|sh|zsh|dash|ksh)\b\s+-c\b/.test(t)) return true;
@@ -4581,26 +6807,42 @@ class SOCToolkit {
   // Try to decode Base64(-url) blobs >= 40 chars embedded in a command.
   // PowerShell -EncodedCommand payloads are UTF-16LE, so both UTF-8 and
   // UTF-16LE are attempted; a decode counts when it is mostly printable.
-  _tryDecodeBase64Blobs(text) {
+  // gzip/zlib payloads (magic bytes) are inflated first, and raw deflate is
+  // tried when the text mentions DeflateStream. maxBytes bounds the
+  // decoded output, maxBlobs the number of results.
+  _tryDecodeBase64Blobs(text, { maxBlobs = 10, maxBytes = 200 * 1024 } = {}) {
     const out = [];
-    for (const m of String(text).matchAll(/[A-Za-z0-9+/_-]{40,}={0,2}/g)) {
+    const src = String(text);
+    const deflateHint = /deflatestream/i.test(src);
+    let attempts = 0;
+    for (const m of src.matchAll(/[A-Za-z0-9+/_-]{40,}={0,2}/g)) {
+      if (out.length >= maxBlobs || maxBytes <= 0 || ++attempts > 50) break;
       let bin;
       try { bin = atob(m[0].replace(/-/g, '+').replace(/_/g, '/')); } catch (e) { continue; }
       const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
-      for (const enc of ['utf-8', 'utf-16le']) {
-        let decoded;
-        try { decoded = new TextDecoder(enc, { fatal: false }).decode(bytes); } catch (e) { continue; }
-        const printable = [...decoded].filter((ch) => ch === '\n' || ch === '\t' || (ch >= ' ' && ch <= '~')).length;
-        if (decoded.trim().length >= 8 && printable / Math.max(decoded.length, 1) > 0.9) {
-          out.push({ blob: m[0], decoded, enc });
-          break;
-        }
+      let hit = null;
+      const gzip = bytes.length > 18 && bytes[0] === 0x1f && bytes[1] === 0x8b;
+      const zlib = bytes.length > 6 && (bytes[0] & 0x0f) === 8 && ((bytes[0] << 8) | bytes[1]) % 31 === 0;
+      if (gzip || zlib) {
+        const inflated = this._cmdlineInflate(bytes, gzip ? 'gzip' : 'zlib', maxBytes);
+        if (inflated) hit = this._cmdlinePrintableDecode(inflated, gzip ? 'gzip' : 'deflate');
       }
+      if (!hit) hit = this._cmdlinePrintableDecode(bytes, 'base64');
+      if (!hit && deflateHint) {
+        const inflated = this._cmdlineInflate(bytes, 'raw', maxBytes);
+        if (inflated) hit = this._cmdlinePrintableDecode(inflated, 'deflate');
+      }
+      if (!hit) continue;
+      const decoded = hit.decoded.slice(0, maxBytes);
+      maxBytes -= decoded.length;
+      out.push({ blob: m[0], decoded, enc: hit.enc, kind: hit.kind });
     }
     return out;
   }
 
-  analyzeCommandLine(raw, depth = 0) {
+  // Run the rule bank over one piece of text (no decoding, no global IOC
+  // pass). Returns the normalized text, obfuscation findings and matches.
+  _matchCommandLineRules(raw) {
     const { text, findings } = this._normalizeCommandLine(raw);
     const rawText = String(raw);
     const matched = [];
@@ -4609,52 +6851,98 @@ class SOCToolkit {
       // obfuscation-artifact rules (carets, backticks) can still fire —
       // normalization strips exactly the characters they look for.
       let src = text;
-      let m = rule.re.exec(src);
+      let m = this._cmdlineRuleExec(rule, src);
       if (!m && rawText !== text) {
         src = rawText;
-        m = rule.re.exec(src);
+        m = this._cmdlineRuleExec(rule, src);
       }
       if (!m) continue;
       // Pivot: indicators near the matched span get OSINT links in the UI.
       // The URL often sits inside the parens the pattern stops at, so look
-      // at a window around the match, not just the matched text.
-      const window = src.slice(Math.max(0, m.index - 80), m.index + m[0].length + 80);
-      const hitIocs = this.extractIOCs(window).slice(0, 5);
+      // at a window around the match, not just the matched text. Long
+      // matches (a 100 KB blob) are clipped so the pivot stays cheap.
+      const window = src.slice(Math.max(0, m.index - 80), m.index + Math.min(m[0].length, 400) + 80);
+      // Network indicators are the pivot; paths/filenames only fill the
+      // remaining slots (sort is stable, so source order holds per rank).
+      const rank = { url: 0, ip: 1, domain: 2, network: 3, email: 4, onion: 5, hash: 6 };
+      const hitIocs = this.extractIOCs(window)
+        .map((ioc, i) => ({ ioc, i, r: rank[ioc.category] ?? 9 }))
+        .sort((a, b) => a.r - b.r || a.i - b.i)
+        .slice(0, 5)
+        .map((x) => x.ioc);
       matched.push({ ...rule, snippet: m[0].slice(0, 120), iocs: hitIocs });
     }
+    return { text, findings, matched };
+  }
 
-    // Decode embedded Base64 and run the rules against the payload too
-    // (one level deep). Encoded cradles are the whole reason this matters.
+  analyzeCommandLine(raw, depth = 0) {
+    let input = String(raw == null ? '' : raw);
+    const notes = [];
+    const maxInput = this.CMDLINE_MAX_INPUT || 128 * 1024;
+    if (input.length > maxInput) {
+      notes.push({ sev: 'info', title: 'Input truncated',
+        why: `Only the first ${Math.round(maxInput / 1024)} KB of ${Math.round(input.length / 1024)} KB were analyzed.` });
+      input = input.slice(0, maxInput);
+    }
+    const { text, findings, matched } = this._matchCommandLineRules(input);
+
+    // Decode embedded payloads (Base64, gzip/deflate Base64, char-code
+    // arrays, \x escapes), recursively, and run the rules against every
+    // layer. Encoded cradles are the whole reason this matters.
     let decodedText = null;
-    if (depth === 0) {
-      const blobs = this._tryDecodeBase64Blobs(text);
-      if (blobs.length) {
-        const first = blobs[0];
-        decodedText = first.decoded;
+    const layers = depth === 0 ? this._collectCommandLineLayers(text) : [];
+    if (layers.length) {
+      decodedText = layers[0].decoded;
+      const seenTitles = new Set(findings.map((f) => f.title));
+      layers.forEach((layer, i) => {
+        const kindTitle = {
+          base64: 'Decoded Base64 payload',
+          gzip: 'Decompressed Base64 payload (gzip)',
+          deflate: 'Decompressed Base64 payload (deflate)',
+          charcode: 'Decoded char-code string',
+          hex: 'Decoded hex escapes'
+        }[layer.kind] || 'Decoded payload';
         findings.push({
-          sev: 'medium', title: 'Decoded Base64 payload',
-          why: `The encoded block decodes (${first.enc}) to the text below; the rules also ran against it.`,
-          decodedText: first.decoded.slice(0, 600)
+          // The first decoded layer is the signal; further layers are shown
+          // for reading but do not pile up score on their own.
+          sev: i === 0 ? 'medium' : 'info',
+          title: layer.depth > 1 ? `${kindTitle} (layer ${layer.depth})` : kindTitle,
+          why: `Layer ${layer.depth}: the encoded block decodes${layer.enc ? ` (${layer.enc})` : ''} to the text below; the rules also ran against it.`,
+          decodedText: layer.decoded.slice(0, 2000),
+          layer: layer.depth
         });
-        const sub = this.analyzeCommandLine(first.decoded, 1);
+        const sub = this._matchCommandLineRules(layer.decoded);
         for (const m2 of sub.matched) {
-          if (!matched.some((m) => m.id === m2.id)) matched.push({ ...m2, via: 'decoded payload' });
+          if (!matched.some((m) => m.id === m2.id)) matched.push({ ...m2, via: `decoded layer ${layer.depth}` });
         }
-        for (const f2 of sub.findings) findings.push(f2);
+        for (const f2 of sub.findings) {
+          if (seenTitles.has(f2.title)) continue;
+          seenTitles.add(f2.title);
+          findings.push(f2);
+        }
+      });
+      const deepest = Math.max(...layers.map((l) => l.depth));
+      if (deepest > 1) {
+        findings.push({ sev: 'medium', mitre: 'T1027', title: 'Multi-layer encoding',
+          why: `The payload is encoded ${deepest} layers deep. Wrapping an encoded payload in another encoding only serves to hide it.` });
       }
     }
+    for (const n of notes) findings.push(n);
 
     const all = matched.concat(findings);
+    // 'info' notes (extra decoded layers, truncation) are shown but carry
+    // no weight and do not move the verdict off "clean".
+    const scored = all.filter((h) => this.CMDLINE_SEVERITY_WEIGHT[h.sev]);
     let score = 0;
-    for (const hit of all) score += this.CMDLINE_SEVERITY_WEIGHT[hit.sev] || 0;
+    for (const hit of scored) score += this.CMDLINE_SEVERITY_WEIGHT[hit.sev];
     score = Math.min(100, score);
     // Severity-aware verdict: a single critical or two high-severity hits
     // read as high risk; one high (or accumulated mediums) stays at
     // suspicious — heuristics should not shout "malicious" alone.
-    const highs = all.filter((h) => h.sev === 'high').length;
+    const highs = scored.filter((h) => h.sev === 'high').length;
     let verdict;
-    if (all.length === 0) verdict = 'clean';
-    else if (all.some((h) => h.sev === 'critical') || highs >= 2 || score >= 60) verdict = 'malicious';
+    if (scored.length === 0) verdict = 'clean';
+    else if (scored.some((h) => h.sev === 'critical') || highs >= 2 || score >= 60) verdict = 'malicious';
     else if (highs >= 1 || score >= 15) verdict = 'suspicious';
     else verdict = 'review';
 
@@ -4662,7 +6950,7 @@ class SOCToolkit {
     // and if present decoded) text, deduped by value.
     const seen = new Set();
     const iocs = [];
-    for (const src of [text, decodedText]) {
+    for (const src of [text, ...layers.map((l) => l.decoded)]) {
       if (!src) continue;
       for (const ioc of this.extractIOCs(src)) {
         const k = ioc.value.toLowerCase();
@@ -4672,7 +6960,7 @@ class SOCToolkit {
       }
     }
 
-    return { verdict, score, matched, findings, iocs, decodedText };
+    return { verdict, score, matched, findings, iocs, decodedText, layers };
   }
 
   runCommandLineTool() {
@@ -4712,7 +7000,7 @@ class SOCToolkit {
       const freshIocs = (hit.iocs || []).filter((i) => { const k = i.value.toLowerCase(); if (shownValues.has(k)) return false; shownValues.add(k); return true; });
       const iocs = freshIocs.length ? `<div class="osint-links cmdline-hit-iocs">${iocRows(freshIocs)}</div>` : '';
       return `<div class="cmdline-finding">
-        <div class="cmdline-finding-head"><b>${this.escapeHtml(hit.title)}</b>${mitre}</div>
+        <div class="cmdline-finding-head"><b>${this.escapeHtml(hit.title)}</b>${mitre}${hit.via ? ` <span class="cmdline-score">via ${this.escapeHtml(hit.via)}</span>` : ''}</div>
         <div class="cmdline-why">${this.escapeHtml(hit.why)}</div>
         ${snippet}
         ${decoded}
@@ -4756,6 +7044,268 @@ class SOCToolkit {
     target.scrollIntoView?.({ block: 'start' });
   }
 
+  // === cmdline: decoding layers and rule helpers ===
+  // Decode `bytes` as UTF-8 or UTF-16LE; accept only mostly-printable text.
+  _cmdlinePrintableDecode(bytes, kind) {
+    for (const enc of ['utf-8', 'utf-16le']) {
+      let decoded;
+      try { decoded = new TextDecoder(enc, { fatal: false }).decode(bytes); } catch (e) { continue; }
+      if (decoded.trim().length < 8) continue;
+      let printable = 0;
+      for (let i = 0; i < decoded.length; i++) {
+        const c = decoded.charCodeAt(i);
+        if (c === 10 || c === 13 || c === 9 || (c >= 32 && c <= 126)) printable++;
+      }
+      if (printable / Math.max(decoded.length, 1) > 0.9) return { decoded, enc, kind };
+    }
+    return null;
+  }
+
+  // Minimal synchronous inflater (RFC 1951, gzip/zlib wrappers) so the
+  // analyzer can read [IO.Compression.GzipStream]/DeflateStream payloads
+  // without going async. Output is capped at maxOut bytes; malformed input
+  // returns null.
+  _cmdlineInflate(data, wrapper, maxOut) {
+    let pos = 0;
+    if (wrapper === 'gzip') {
+      const flg = data[3];
+      pos = 10;
+      if (flg & 4) pos += 2 + (data[10] | (data[11] << 8));
+      if (flg & 8) { while (pos < data.length && data[pos] !== 0) pos++; pos++; }
+      if (flg & 16) { while (pos < data.length && data[pos] !== 0) pos++; pos++; }
+      if (flg & 2) pos += 2;
+    } else if (wrapper === 'zlib') {
+      pos = 2;
+    }
+    const out = [];
+    let bitbuf = 0;
+    let bitcnt = 0;
+    const bits = (n) => {
+      while (bitcnt < n) {
+        if (pos >= data.length) throw new Error('eof');
+        bitbuf |= data[pos++] << bitcnt;
+        bitcnt += 8;
+      }
+      const v = bitbuf & ((1 << n) - 1);
+      bitbuf >>>= n;
+      bitcnt -= n;
+      return v;
+    };
+    const build = (lengths) => {
+      const count = new Array(16).fill(0);
+      const symbol = new Array(lengths.length).fill(0);
+      for (const l of lengths) count[l]++;
+      count[0] = 0;
+      const offs = new Array(16).fill(0);
+      for (let i = 1; i < 16; i++) offs[i] = offs[i - 1] + count[i - 1];
+      lengths.forEach((l, i) => { if (l) symbol[offs[l]++] = i; });
+      return { count, symbol };
+    };
+    const decode = (h) => {
+      let code = 0;
+      let first = 0;
+      let index = 0;
+      for (let len = 1; len < 16; len++) {
+        code |= bits(1);
+        const c = h.count[len];
+        if (code - c < first) return h.symbol[index + (code - first)];
+        index += c;
+        first = (first + c) << 1;
+        code <<= 1;
+      }
+      throw new Error('bad code');
+    };
+    const LBASE = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
+    const LEXT = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
+    const DBASE = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
+    const DEXT = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
+    const ORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+    try {
+      let last = 0;
+      while (!last && out.length < maxOut) {
+        last = bits(1);
+        const type = bits(2);
+        if (type === 0) {
+          bitbuf = 0;
+          bitcnt = 0;
+          if (pos + 4 > data.length) return null;
+          const len = data[pos] | (data[pos + 1] << 8);
+          const nlen = data[pos + 2] | (data[pos + 3] << 8);
+          if (len !== (~nlen & 0xffff)) return null;
+          pos += 4;
+          if (pos + len > data.length) return null;
+          for (let i = 0; i < len && out.length < maxOut; i++) out.push(data[pos + i]);
+          pos += len;
+          continue;
+        }
+        let lencode;
+        let distcode;
+        if (type === 1) {
+          const l = new Array(288);
+          for (let i = 0; i < 288; i++) l[i] = i < 144 ? 8 : i < 256 ? 9 : i < 280 ? 7 : 8;
+          lencode = build(l);
+          distcode = build(new Array(30).fill(5));
+        } else if (type === 2) {
+          const nlen = bits(5) + 257;
+          const ndist = bits(5) + 1;
+          const ncode = bits(4) + 4;
+          const cl = new Array(19).fill(0);
+          for (let i = 0; i < ncode; i++) cl[ORDER[i]] = bits(3);
+          const clcode = build(cl);
+          const lengths = [];
+          while (lengths.length < nlen + ndist) {
+            const sym = decode(clcode);
+            if (sym < 16) { lengths.push(sym); continue; }
+            let rep;
+            let val = 0;
+            if (sym === 16) {
+              if (!lengths.length) return null;
+              val = lengths[lengths.length - 1];
+              rep = 3 + bits(2);
+            } else if (sym === 17) rep = 3 + bits(3);
+            else rep = 11 + bits(7);
+            for (let i = 0; i < rep; i++) lengths.push(val);
+          }
+          if (lengths.length !== nlen + ndist) return null;
+          lencode = build(lengths.slice(0, nlen));
+          distcode = build(lengths.slice(nlen));
+        } else {
+          return null;
+        }
+        for (;;) {
+          let sym = decode(lencode);
+          if (sym < 256) { out.push(sym); if (out.length >= maxOut) break; continue; }
+          if (sym === 256) break;
+          sym -= 257;
+          if (sym >= 29) return null;
+          const len = LBASE[sym] + bits(LEXT[sym]);
+          const dsym = decode(distcode);
+          if (dsym >= 30) return null;
+          const dist = DBASE[dsym] + bits(DEXT[dsym]);
+          if (dist > out.length) return null;
+          for (let i = 0; i < len && out.length < maxOut; i++) out.push(out[out.length - dist]);
+          if (out.length >= maxOut) break;
+        }
+      }
+    } catch (e) {
+      if (!out.length) return null;
+    }
+    return out.length ? Uint8Array.from(out) : null;
+  }
+
+  // Non-Base64 encodings: PowerShell char-code arrays ([char]73+[char]69,
+  // [char[]](73,69,88) -join '', (73,69 | % {[char]$_})) and \xHH runs.
+  _cmdlineDecodeOther(text) {
+    const out = [];
+    const src = String(text);
+    const num = '(?:0x[0-9a-f]{1,4}|\\d{1,5})';
+    const toChars = (list) => {
+      const codes = list.map((n) => parseInt(n, /^0x/i.test(n) ? 16 : 10));
+      if (codes.some((c) => !(c === 9 || c === 10 || c === 13 || (c >= 32 && c <= 126)))) return null;
+      return String.fromCharCode(...codes);
+    };
+    const chain = new RegExp(`(?:\\[char\\]\\s*\\(?\\s*${num}\\s*\\)?\\s*\\+?\\s*){4,}`, 'gi');
+    for (const m of src.matchAll(chain)) {
+      const decoded = toChars(m[0].match(new RegExp(num, 'gi')));
+      if (decoded && decoded.trim().length >= 4) out.push({ blob: m[0], decoded, enc: '[char] codes', kind: 'charcode' });
+      if (out.length >= 10) return out;
+    }
+    const list = new RegExp(`${num}(?:\\s*,\\s*${num}){3,}`, 'gi');
+    for (const m of src.matchAll(list)) {
+      const ctx = src.slice(Math.max(0, m.index - 60), m.index + m[0].length + 60);
+      if (!/\[char/i.test(ctx)) continue;
+      const decoded = toChars(m[0].split(/\s*,\s*/));
+      if (decoded && decoded.trim().length >= 4) out.push({ blob: m[0], decoded, enc: 'char-code array', kind: 'charcode' });
+      if (out.length >= 10) return out;
+    }
+    for (const m of src.matchAll(/(?:\\x[0-9a-f]{2}){8,}/gi)) {
+      const bytes = Uint8Array.from(m[0].split(/\\x/i).filter(Boolean).map((h) => parseInt(h, 16)));
+      const hit = this._cmdlinePrintableDecode(bytes, 'hex');
+      if (hit) out.push({ blob: m[0], decoded: hit.decoded, enc: '\\x escapes', kind: 'hex' });
+      if (out.length >= 10) return out;
+    }
+    return out;
+  }
+
+  // Every decodable layer under `text`, depth-first, up to maxDepth deep,
+  // maxLayers layers and maxBytes of decoded text in total.
+  _collectCommandLineLayers(text) {
+    const limits = this.CMDLINE_DECODE_LIMITS || { maxLayers: 10, maxDepth: 3, maxBytes: 200 * 1024 };
+    const layers = [];
+    const seen = new Set();
+    let budget = limits.maxBytes;
+    const visit = (src, depth) => {
+      if (depth > limits.maxDepth) return;
+      const found = this._tryDecodeBase64Blobs(src, { maxBlobs: limits.maxLayers - layers.length, maxBytes: budget })
+        .concat(this._cmdlineDecodeOther(src));
+      for (const d of found) {
+        if (layers.length >= limits.maxLayers || budget <= 0) return;
+        if (seen.has(d.decoded)) continue;
+        seen.add(d.decoded);
+        const decoded = d.decoded.slice(0, budget);
+        budget -= decoded.length;
+        layers.push({ ...d, decoded, depth });
+        visit(decoded, depth + 1);
+      }
+    };
+    visit(String(text), 1);
+    return layers;
+  }
+
+  // rule.re.exec, except rules flagged skipInertQuotes ignore hits that
+  // sit inside a quoted argument of git/echo/Write-Host/grep (a commit
+  // message mentioning Invoke-Expression is not execution).
+  _cmdlineRuleExec(rule, src) {
+    const m = rule.re.exec(src);
+    if (!m || !rule.skipInertQuotes) return m;
+    const spans = this._cmdlineInertSpans(src);
+    if (!spans.length) return m;
+    const inside = (i) => spans.some(([a, b]) => i >= a && i < b);
+    const re = new RegExp(rule.re.source, rule.re.flags.replace('g', '') + 'g');
+    for (const hit of src.matchAll(re)) {
+      if (!inside(hit.index)) return hit;
+    }
+    return null;
+  }
+
+  // [start, end) spans of quoted strings that are only data: arguments of
+  // git, echo, Write-Host/Write-Output, grep/findstr/Select-String in a
+  // statement that is not piped or redirected anywhere.
+  _cmdlineInertSpans(src) {
+    const INERT = new Set(['git', 'echo', 'write-host', 'write-output', 'grep', 'egrep', 'fgrep', 'rg', 'findstr', 'select-string']);
+    const spans = [];
+    let stmtStart = 0;
+    let quotes = [];
+    let quote = null;
+    let qStart = 0;
+    let sink = false;
+    const close = (end, piped) => {
+      const first = src.slice(stmtStart, end).trim().split(/\s+/)[0] || '';
+      const cmd = first.replace(/^["']|["']$/g, '').split(/[\\/]/).pop().toLowerCase().replace(/\.exe$/, '');
+      if (INERT.has(cmd) && !piped && !sink) spans.push(...quotes);
+      quotes = [];
+      sink = false;
+      stmtStart = end + 1;
+    };
+    for (let i = 0; i < src.length; i++) {
+      const c = src[i];
+      if (quote) {
+        if (c === quote) { quotes.push([qStart, i + 1]); quote = null; }
+        continue;
+      }
+      if (c === '"' || c === "'") { quote = c; qStart = i; continue; }
+      if (c === '>') sink = true;
+      if (c === '|') {
+        if (src[i + 1] === '|') { close(i, false); i++; stmtStart = i + 1; } else close(i, true);
+        continue;
+      }
+      if (c === ';' || c === '&' || c === '\n') close(i, false);
+    }
+    close(src.length, false);
+    return spans;
+  }
+  // === end cmdline ===
+
   // === File Hash Analysis ===
   selectFile() {
     const fileInput = document.getElementById('fileHashInput');
@@ -4771,7 +7321,7 @@ class SOCToolkit {
     const resultsDiv = document.getElementById('fileHashResults');
 
     if (file) {
-      fileNameSpan.textContent = `${file.name} (${this.formatBytes(file.size)})`;
+      fileNameSpan.textContent = `${file.name} (${this.formatBytes(file.size)})${this._fenrichSizeWarning(file.size)}`;
       hashBtn.style.display = 'inline-block';
       resultsDiv.style.display = 'none';
       this.selectedFile = file;
@@ -4797,17 +7347,17 @@ class SOCToolkit {
     try {
       const arrayBuffer = await this.selectedFile.arrayBuffer();
 
-      // Calculate hashes. MD5 is intentionally omitted: the Web Crypto API does
-      // not implement it, and the popup's FNV-1a helper is a 32-bit
-      // identifier — not a real MD5 — so surfacing it as a file MD5 would emit a
-      // bogus IOC.
-      const [sha1Hash, sha256Hash] = await Promise.all([
+      // Web Crypto has no MD5; features/md5.js hashes the same buffer in
+      // chunks (no second copy).
+      const [md5Hash, sha1Hash, sha256Hash] = await Promise.all([
+        this._fenrichFileMd5(arrayBuffer),
         this.calculateHash(arrayBuffer, 'SHA-1'),
         this.calculateHash(arrayBuffer, 'SHA-256')
       ]);
 
       const results = `File: ${this.selectedFile.name}
 Size: ${this.formatBytes(this.selectedFile.size)}
+MD5:    ${md5Hash}
 SHA1:   ${sha1Hash}
 SHA256: ${sha256Hash}
 Type:   ${this.selectedFile.type || 'Unknown'}`;
@@ -4861,6 +7411,25 @@ Type:   ${this.selectedFile.type || 'Unknown'}`;
 // Initialize the toolkit
 // Initialize the toolkit
 const toolkit = new SOCToolkit();
+
+// Coerce a stored or imported snippet to string fields. Returns null for
+// non-object entries. A numeric name or object content used to throw in
+// escapeHtml / search and abort popup init on every open (UI-1).
+function normalizeSnippet(s) {
+  if (!s || typeof s !== 'object' || Array.isArray(s)) return null;
+  const str = (v) => {
+    if (typeof v === 'string') return v;
+    if (v == null) return '';
+    if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+    if (Array.isArray(v) && v.every((x) => typeof x === 'string')) return v.join('\n');
+    try { return JSON.stringify(v); } catch (e) { return ''; }
+  };
+  const out = Object.assign({}, s, { name: str(s.name), content: str(s.content) });
+  for (const k of ['id', 'trigger', 'description']) {
+    if (k in s) out[k] = str(s[k]);
+  }
+  return out;
+}
 
 // --- Snippet preset helpers (module scope) ---
 const SNIPPET_PRESETS = {
@@ -4934,7 +7503,8 @@ function importSnippetsPreset(presetKey = 'internal', options = { merge: true })
         const parsed = JSON.parse(raw);
         const preset = SNIPPET_PRESETS[presetKey] || SNIPPET_PRESETS.internal;
         const imported = preset.import(parsed);
-        const normalized = imported.map(s => ({
+        // Imported JSON is untrusted: drop non-objects, coerce every field.
+        const normalized = imported.map(normalizeSnippet).filter(Boolean).map(s => ({
           id: s.id || `imp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           name: s.name || 'Unnamed',
           trigger: s.trigger || '',

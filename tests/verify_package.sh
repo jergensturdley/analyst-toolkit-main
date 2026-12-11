@@ -39,8 +39,15 @@ REQUIRED=(
   popup.js
   popup.html
   triage_prompt.js
+  features/allowlist.js
+  features/export_formats.js
+  features/redaction.js
+  features/osint_templates.js
+  regex_worker.js
   tlds.js
   vis-network.js
+  features/md5.js
+  features/investigations.js
   icons/icon16.png
   icons/icon32.png
   icons/icon48.png

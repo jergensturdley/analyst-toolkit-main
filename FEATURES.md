@@ -83,6 +83,7 @@
 - Add your own internal tools and platforms
 - Use {{IOC}} placeholder for dynamic URLs
 - Filter by IOC type or apply to all types
+- URL templates must be `https://`; stored sources with any other scheme are disabled (flagged in Settings) until edited
 
 ## ⚡ Auto-Enrichment
 
@@ -91,6 +92,24 @@
 Each result row shows a verdict chip and risk score once enriched. Click the chip to expand per-provider facts, each with its own copy button; "Details" opens the full enrichment panel. The Links button toggles the OSINT link list per row.
 
 Enrichment asks for consent on first use, honors per-provider toggles and API keys, and reads the enrichment cache, so re-analyzing the same text within the cache TTL spends no quota. Closing the popup stops an in-flight queue. Completed results stay cached, and after reopening each remaining IOC enriches in one click from its row's Enrich button, with cache hits costing no quota.
+
+## ✅ Allowlist (known-good suppression)
+
+Settings > Allowlist marks IOCs you already know are benign. Matches are never removed:
+the row is muted with a **known-good** badge and the reason, and it is skipped by
+auto-enrich, the relation graph and Copy All / Copy by type / export-all. Toggles let you
+include known-good IOCs in copies/exports or the graph, and **Hide known-good (N)** in the
+results header hides the rows. The check button on a result row adds it to your list.
+
+- **Built-in lists** (each toggleable): private/reserved IPs, `localhost` and
+  `.local`/`.internal`/`.corp`/`.lan` names, and a short list of major infrastructure domains
+  (microsoft.com, google.com, Akamai, cloudflare.com, github.com, amazonaws.com root only ...).
+  The infrastructure list applies to bare domains only, never to URLs or emails, and never
+  to shared/free hosting (github.io, pages.dev, workers.dev, S3 buckets, ngrok, duckdns ...).
+- **Your list**, one entry per line: `example.com`, `*.example.com` (domain and subdomains),
+  `8.8.8.8`, `10.20.0.0/16`, `2001:db8::/32`, a URL, a hash, or `type:value`
+  (`domain:x.com`, `file:C:\Windows\System32\svchost.exe`). `#` starts a comment.
+  Wildcards on shared hosting are refused. Import/Export as a text file.
 
 ## 🛠️ Batch Operations
 
@@ -142,25 +161,24 @@ Individual buttons for:
 
 ### Extension Control
 - **Ctrl+Shift+S** (Cmd+Shift+S on Mac): Open SOC Toolkit
-- **Ctrl+Shift+T** (Cmd+Shift+T on Mac): Toggle snippet expansion
+- **Alt+Shift+S** (Option+Shift+S on Mac): Toggle snippet expansion
 
 ### Page-Level Actions
 - **Ctrl+Alt+L**: Show snippets for copying
 - **Ctrl+Alt+S**: Toggle snippet system on/off
 
-### Input Actions
-- **Ctrl+Enter**: Analyze IOCs (when in input field)
+### Popup Shortcuts
+- **Ctrl/Cmd+Enter**: Analyze IOCs while the IOC input has focus; in the Transform, Command Line, URL Unfurl, snippet and OSINT editor fields it runs that field's own primary action instead
+- **Alt+1 / 2 / 3 / 4** (Option on Mac): IOC Analysis / Tools / Snippets / Settings tab
+- **Arrow keys** on a focused tab move between tabs
+- **Esc**: closes the open menu, dropdown, dialog or editor first; otherwise clears the analysis (an "Undo" toast restores it for about 8 seconds) or, in the floating window, closes the window
+- **?**: Show the shortcut reference
 
 ## 🎨 Themes
 
 ### Available Themes
-- **Matrix (Green)**: Classic terminal green on black
-- **Cyber Blue**: Modern cybersecurity blue
-- **Alert Red**: High-contrast security red
-- **Royal Purple**: Professional purple theme
-- **Security Orange**: Warm security orange
-- **Neon Cyan**: Bright cyan theme
-- **Auto (System)**: Follows system theme preference
+- **Arc** (default), **Coffee**, **Monokai**, **Oceanic**, **Solarized**, **Earth**, **Midnight**
+- **Auto (System)**: Arc in dark mode, Coffee in light mode
 
 ### Theme Features
 - Consistent color schemes across all IOC types
@@ -180,7 +198,7 @@ Individual buttons for:
 - Open the toolkit in a persistent window from the header button or Settings → Window & Layout
 - Fluid sizing: the UI fills whatever size you resize the window to
 - Drag the bottom-right grip to resize the window
-- Esc closes the floating window (in the toolbar popup, Esc clears the analysis); an open dialog takes precedence
+- Esc closes the floating window (in the toolbar popup, Esc clears the analysis with an Undo toast); an open dialog, menu or editor takes precedence
 - Position and size are remembered between sessions on Chrome (Firefox reopens at the default geometry)
 
 ### Navigation Layout
@@ -195,27 +213,25 @@ Individual buttons for:
 ### Local Processing
 - All IOC extraction happens locally in your browser
 - No data sent to external servers for processing
-- Chrome local storage only for user preferences
 
-### User-Initiated Actions
-- OSINT lookups only when you click links
+### Network Activity
+- OSINT links open only when you click them
+- Enrichment calls third-party provider APIs when you click Enrich, use the graph menu, or turn on "Auto-enrich found IOCs" (off by default; asks for consent on first use)
+- urlscan.io never scans a URL live unless you press "Submit live urlscan scan" (urlscan.io then visits the URL)
+- Ask AI copies a prompt to the clipboard and opens your chosen AI chat; it asks for consent on first use. Indicators are defanged by default and the pasted alert text is fenced as untrusted data (context over 2000 characters is truncated with a visible marker)
 - Clipboard operations require user action
-- No automatic external connections
 
 ### Data Storage
-- Snippets stored locally
-- Investigation notes stored locally
-- Settings stored locally
+- Snippets, settings, API keys and enrichment caches live in the browser's extension storage (`chrome.storage.local`, not encrypted)
+- Pasted input and the last results are remembered between opens by default; Settings → Privacy & Consent can turn this off, set how long they are kept (24 hours by default) and clear them now
 - No cloud sync or external storage
 
 ## 📝 Snippet Management
 
 ### Features
-- Create reusable text snippets
-- Tag-based organization
-- Search and filter
-- Template variables (date, time, etc.)
-- Export/import as JSON
+- Create reusable text snippets (name + content)
+- Search by name or content
+- Export/import as JSON (internal format or VS Code snippets), merge or replace on import
 
 ### Usage
 - Quick access via popup
@@ -224,10 +240,13 @@ Individual buttons for:
 
 ## 🧰 Tools
 
+Domain enrichment includes two keyless sources (toggle in Settings > Enrichment Providers): **RDAP** (registration date, domain age, registrar, status, nameservers via rdap.org; domains registered under 30 days ago are tagged `newly-registered`) and **DNS** (current A/AAAA/MX/NS/TXT over DNS-over-HTTPS, Cloudflare with Google fallback). Resolved IPs are added to the graph linked to the domain; they are not enriched until you right-click one and choose "Enrich IP", and private answers are never enriched.
+
 Every card collapses to its header and drag-resizes via its bottom grip; both states are remembered between sessions.
 
 ### File Hash Analysis
-- Select a local file and compute its SHA-1 / SHA-256 (nothing leaves the browser)
+- Select a local file and compute its MD5 / SHA-1 / SHA-256 (nothing leaves the browser). MD5 is a bundled pure-JS implementation (`features/md5.js`, Web Crypto has no MD5) that hashes the file buffer in chunks without copying it; it is for lookups, not integrity
+- Files over 500 MB show a warning: hashing reads the whole file into memory
 - Copy the hashes straight into a ticket or the IOC input
 
 ### Transform Workbench
@@ -236,6 +255,7 @@ Every card collapses to its header and drag-resizes via its bottom grip; both st
 
 ### Regex Tester
 - Matching runs live as you type (150ms debounce); shows the match count and each match's index and capture groups
+- Patterns run in a background worker with a 500 ms budget, so a catastrophic pattern reports "timed out" instead of freezing the popup; test text is capped at 200,000 characters
 - Presets for IPv4, domain, URL, email, MD5, SHA256 and JWT reuse the same patterns as IOC extraction
 
 ### URL Unfurl
@@ -243,10 +263,12 @@ Every card collapses to its header and drag-resizes via its bottom grip; both st
 - "Extract URLs" lists every URL found in pasted text (defanged URLs are refanged first)
 
 ### Command Line Analyzer
-- Paste a Windows or sh/bash command line and get a plain-English explanation of every suspicious pattern: what it does, why it is flagged, and a MITRE ATT&CK technique link
-- ~45 local heuristics: encoded PowerShell, download cradles (IEX/DownloadString, certutil, bitsadmin, msiexec), LOLBin proxy execution (mshta, rundll32, regsvr32), persistence (schtasks, run keys, cron), credential access, reverse shells, `curl | bash`, and more
+- Paste a Windows, sh/bash or macOS command line and get a plain-English explanation of every suspicious pattern: what it does, why it is flagged, and a MITRE ATT&CK technique link
+- ~70 local heuristics: encoded PowerShell, download cradles (IEX/DownloadString, certutil, bitsadmin, msiexec), LOLBin proxy execution (mshta, rundll32 from user-writable paths, regsvr32, mavinject, InstallUtil, MSBuild), persistence (schtasks, run keys, cron, LaunchAgents), credential access (lsass, `ntdsutil ifm`, `reg save HKLM\SAM`, `cmdkey /list`, keychain), defense evasion (Defender tampering, event log / USN journal clearing, firewall off, security agents stopped, Gatekeeper/SIP off), lateral movement (PsExec, remote `sc create`), exfiltration (rclone to cloud remotes), crypto miners, reverse shells (bash, nc/ncat, mkfifo, python/perl/php one-liners), SSH tunnels, sudoers / `ld.so.preload` / setuid backdoors, `curl | bash`, and more
+- Quoted text that is only data (a `git commit -m` message, `echo` / `Write-Host` / `grep` arguments that are not piped or redirected) does not trigger the IEX rule
 - Cuts through common obfuscation before matching: caret splitting (`c^u^r^l`), backtick escaping, mixed-case spelling (`iNvOkE-eXpReSsIoN`), string concatenation, `%VAR%` assembly, each obfuscation trick is reported as its own finding
-- Embedded Base64 decodes inline (UTF-8 and UTF-16LE, covering PowerShell `-EncodedCommand`); the decoded text is shown and the rules run against it
+- Every embedded Base64 blob decodes inline (UTF-8 and UTF-16LE, covering PowerShell `-EncodedCommand`), including gzip/deflate-compressed payloads (`GzipStream` / `DeflateStream`), `[char]` code arrays (`-join`) and `\x` hex escapes. Decoding recurses up to 3 layers deep (nested `-enc`, Base64 inside Base64), capped at 10 layers and 200 KB; each layer is shown and the rules run against all of them
+- Inputs over 128 KB are truncated (and say so) so analysis stays fast
 - Indicators found in or around a match (URLs, domains, IPs, hashes) render beneath the finding with the same OSINT lookup links the IOC rows use, plus an "Indicators in this text" pivot block for everything else the line contains
 - Verdict chip + 0-100 heuristic score; results are advisory, never a claim
 - When IOC analysis input looks like a command line, a small "Analyze as command line" button appears in the results header and jumps straight to the tool with the text loaded
@@ -255,15 +277,10 @@ All tools run locally in the popup, no network calls.
 
 ## 🎯 Context Menu Integration
 
-### Right-Click Actions
+### Right-Click Actions (on selected text)
 - Analyze with SOC Toolkit
-- Quick OSINT lookups
-- Text processing (defang, decode)
-- Add to investigation notes
-- Generate hashes
+- Lookups: VirusTotal, OTX (AlienVault), AbuseIPDB, ipinfo.io, IPAddress.to, MITRE ATT&CK, crypto addresses
+- Text Processing: defang IOCs (copy to clipboard), extract IOCs only, URL decode, generate hash (SHA1/SHA256)
+- CyberChef recipes (decode/encode, malware analysis, EXIF, data formatting)
 
-### Smart Detection
-Context menu adapts based on selected text:
-- Detects IOC type automatically
-- Suggests relevant OSINT sources
-- Provides appropriate processing options
+The menu is the same for every selection; pick the lookup that fits the selected value.

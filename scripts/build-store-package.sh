@@ -62,6 +62,7 @@ REQUIRED_FILES=(
   popup.js
   popup.html
   triage_prompt.js
+  regex_worker.js
   tlds.js
   vis-network.js
 )
@@ -84,6 +85,12 @@ for f in "${REQUIRED_FILES[@]}"; do
   fi
   cp -p "$f" "$STAGING_DIR/"
 done
+
+# Optional feature modules (features/*.js, loaded by popup.html).
+if [ -d features ]; then
+  mkdir -p "$STAGING_DIR/features"
+  cp -p features/*.js "$STAGING_DIR/features/" 2>/dev/null || true
+fi
 
 for d in "${REQUIRED_DIRS[@]}"; do
   if [ ! -d "$d" ]; then

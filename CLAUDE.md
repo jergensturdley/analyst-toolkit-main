@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-SOC Analyst Toolkit — a Manifest V3 Chrome extension (v0.5) for SOC analysts. Extracts IOCs from selected text, generates OSINT lookup links, manages snippets, opens selected text in CyberChef. All processing is local; only user-initiated lookups hit the network.
+SOC Analyst Toolkit — a Manifest V3 Chrome extension (also built for Firefox; current version in `manifest.json`) for SOC analysts. Extracts IOCs from selected text, generates OSINT lookup links, manages snippets, opens selected text in CyberChef. Extraction is local; the network is only used for OSINT links, enrichment (on demand or opt-in auto-enrich, consent-gated) and Ask AI (clipboard + a tab the user opens).
 
 There is no build/bundle step. A `package.json` exists but only to pull in Playwright for the store-screenshot script under `scripts/`; the extension source itself is plain JS/CSS served as-is.
 
@@ -12,7 +12,7 @@ There is no build/bundle step. A `package.json` exists but only to pull in Playw
 
 ```bash
 # Run the offline test suites (Node, ~no setup)
-npm test   # tests/verify_features.js + tests/verify_popup.js + tests/verify_background.js
+npm test   # tests/verify_features.js + tests/verify_popup.js + tests/verify_background.js + tests/verify_popup_audit.js
 
 # Build store packages (clean tree required)
 #   scripts/build-store-package.sh            → dist/soc-analyst-toolkit-<v>.zip (Chrome)
@@ -45,9 +45,12 @@ No linter, formatter, or bundler is configured. All three suites load the real `
 | File | Role |
 |---|---|
 | `manifest.json` | MV3 manifest: permissions, commands, content/background/popup wiring, `side_panel` (Chrome-only — the Firefox build strips the key) |
-| `popup.html` / `popup.js` | The toolbar popup UI. The `SOCToolkit` class (popup.js:32) owns state, IOC parsing, OSINT link generation, graph rendering, snippets, settings, Ask-AI panel, command-line heuristics (`CMDLINE_RULES`) |
+| `popup.html` / `popup.js` | The toolbar popup UI. The `SOCToolkit` class owns state, IOC parsing, OSINT link generation, graph rendering, snippets, settings, Ask-AI panel, command-line heuristics (`CMDLINE_RULES`) |
 | `background.js` | MV3 service worker. Owns cross-origin fetch (popup can't fetch directly), `RateLimiter` (background.js:51), cache I/O, the central `chrome.runtime.onMessage` router (background.js:2199), context menus, notifications |
-| `content.js` | Injected **on demand** via `chrome.scripting.executeScript` (`ensureContentScript` in background.js) — there is no `content_scripts` block in the manifest, so it is not auto-injected into every page. Handles `copyToClipboard`, `toggleSnippets`, `highlightIOCs`, page-snippet UI. Listens via its own `chrome.runtime.onMessage` |
+| `triage_prompt.js` | Ask AI prompt builder (UMD: loaded by popup.html before popup.js, `require`d by tests). Defangs IOCs by default and fences pasted context with a random per-prompt id |
+| `features/allowlist.js` | Allowlist / known-good matcher (`globalThis.SocAllowlist`, plain script loaded by popup.html before `triage_prompt.js`, `require`d by tests). popup.js glue is the `// === allowlist:` block |
+| `regex_worker.js` | Web Worker for the Tools tab regex tester; the popup terminates it after 500 ms so catastrophic patterns cannot freeze the UI |
+| `content.js` | Injected **on demand** via `chrome.scripting.executeScript` (`ensureContentScript` in background.js) — there is no `content_scripts` block in the manifest, so it is not auto-injected into every page. Handles `copyToClipboard` (replies only after the clipboard write settles), `toggleSnippets`, page-snippet UI (closed shadow root, trusted events only). Listens via its own `chrome.runtime.onMessage` |
 | `tlds.js` | TLD allow-list used for domain extraction |
 | `vis-network.js` | Vendored graph viz library (the popup's IOC graph) |
 | `css/`, `icons/`, `webfonts/` | Static assets for the popup UI |
@@ -88,16 +91,17 @@ Three execution contexts, connected by `chrome.runtime` messages. Each context o
 
 1. User selects text on a page, right-clicks → context menu → "Analyze SOC Toolkit" (background.js), or `Ctrl+Shift+S` to open the popup directly.
 2. Popup receives the selected text via `getPendingAnalysis` from background (the context menu stashed it in `pendingAnalysis` / `chrome.storage.local`).
-3. `SOCToolkit.analyzeIOCs` (popup.js:706) runs the regex bank against the input, dedupes, classifies (IP / domain / URL / hash / email / CVE / MITRE / crypto / MAC), and renders the result list + the vis-network graph.
-4. `generateOSINTLinks` (popup.js:1908) builds per-IOC lookup URLs for ~20 providers; the popup's context menu and `openXxxLookup` family in background.js (`openVirusTotalLookup`, `openAlienVaultLookup`, `openAbuseIPDBLookup`, `openIpInfoLookup`, `openMitreLookup`, `openBlockchainLookup`) open them.
+3. `SOCToolkit.analyzeIOCs` runs the regex bank against the input, dedupes, classifies (IP / domain / URL / hash / email / CVE / MITRE / crypto / MAC), and renders the result list + the vis-network graph.
+4. `generateOSINTLinks` builds per-IOC lookup URLs for ~20 providers; the popup's context menu and `openXxxLookup` family in background.js (`openVirusTotalLookup`, `openAlienVaultLookup`, `openAbuseIPDBLookup`, `openIpInfoLookup`, `openMitreLookup`, `openBlockchainLookup`) open them.
 5. Enrichment agents (per `docs/ENRICHMENT.md`) are invoked via `agentEnrich` → `runAgent` in background, with per-provider caching (`agent_<id>_<type>_<ioc>` keys in `chrome.storage.local`) and `RateLimiter` guarding each provider.
 
 ## Persistence
 
 State lives in `chrome.storage.local` under namespaced keys:
 
-- `snippets`, `socSettings`, `savedIOCInput` — popup state
+- `snippets`, `socSettings`, `savedIOCInput` / `lastAnalysisResults` / `savedIOCInputAt` — popup state. The saved input is only written when `socSettings.rememberInput` is on (default) and expires after `socSettings.rememberInputHours` (default 24)
 - `agent_<agentId>_<iocType>_<ioc>` — enrichment cache
+- `allowlist` — known-good suppression config (built-in toggles, user entries text, hide/include/graph toggles); see `features/allowlist.js`
 - `pdns_cache_<domain>`, `asn_cache_<ip>` — passive DNS / ASN lookups
 - `virustoolApiKey` (and similar `<provider>ApiKey`) — user-supplied API keys
 - Custom OSINT sources, theme, agent config — all keys live in `chrome.storage.local`; grep there before adding new top-level keys.

@@ -1,6 +1,6 @@
 # Chrome Web Store Listing — SOC Analyst Toolkit
 
-Store copy reflecting v0.6.2. Host lists and permission names match
+Store copy reflecting v0.7.0. Host lists and permission names match
 `manifest.json` exactly; update both together on any permission change.
 
 ## Store Metadata
@@ -140,6 +140,9 @@ Used to send enrichment and lookup API requests when you enrich an indicator (ma
 - `https://api12.scamalytics.com/*`
 - `https://crt.sh/*`
 - `https://checkurl.phishtank.com/*`
+- `https://rdap.org/*` (domain registration date via RDAP)
+- `https://cloudflare-dns.com/*` (DNS-over-HTTPS resolution)
+- `https://dns.google/*` (DNS-over-HTTPS fallback)
 
 No `<all_urls>` permission is used. Custom user-added OSINT URLs open as normal browser tabs with no special permission.
 
@@ -155,6 +158,7 @@ This extension does not load or execute any remote code. All logic runs locally 
 
 | Version | Date | Notes |
 |---|---|---|
+| 0.7.0 | 2026-12-10 | QA audit fixes (enrichment retries, rate limits, caching, privacy, IOC extraction accuracy and speed); new IOC types; deeper command-line decoding and rules; allowlist; STIX 2.1 / MISP export; Ask AI redaction preview; named cases; RDAP and DNS enrichment; MD5 file hashing; OSINT URL placeholders |
 | 0.6.2 | 2026-10-30 | Command Line Analyzer: local heuristics explain Windows and sh/bash command lines in plain English, with obfuscation stripping, inline Base64 decoding, MITRE links, and OSINT pivots; tabs reordered (Tools second) |
 | 0.6.1 | 2026-10-26 | Actions menu moved to the toolbar; IOC results scroll full-height with a compact type tally; browser extension ID detection; Scamalytics IP enrichment; host permissions trimmed to API hosts; threat.rip removed (offline) |
 | 0.6.0 | 2026-10-07 | Tools tab hardening: safer live regex (match cap, screen-reader summary), keyboard- and touch-friendly resize grips, reliable card state persistence |
