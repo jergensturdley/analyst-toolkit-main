@@ -93,6 +93,24 @@ Each result row shows a verdict chip and risk score once enriched. Click the chi
 
 Enrichment asks for consent on first use, honors per-provider toggles and API keys, and reads the enrichment cache, so re-analyzing the same text within the cache TTL spends no quota. Closing the popup stops an in-flight queue. Completed results stay cached, and after reopening each remaining IOC enriches in one click from its row's Enrich button, with cache hits costing no quota.
 
+## ✅ Allowlist (known-good suppression)
+
+Settings > Allowlist marks IOCs you already know are benign. Matches are never removed:
+the row is muted with a **known-good** badge and the reason, and it is skipped by
+auto-enrich, the relation graph and Copy All / Copy by type / export-all. Toggles let you
+include known-good IOCs in copies/exports or the graph, and **Hide known-good (N)** in the
+results header hides the rows. The check button on a result row adds it to your list.
+
+- **Built-in lists** (each toggleable): private/reserved IPs, `localhost` and
+  `.local`/`.internal`/`.corp`/`.lan` names, and a short list of major infrastructure domains
+  (microsoft.com, google.com, Akamai, cloudflare.com, github.com, amazonaws.com root only ...).
+  The infrastructure list applies to bare domains only, never to URLs or emails, and never
+  to shared/free hosting (github.io, pages.dev, workers.dev, S3 buckets, ngrok, duckdns ...).
+- **Your list**, one entry per line: `example.com`, `*.example.com` (domain and subdomains),
+  `8.8.8.8`, `10.20.0.0/16`, `2001:db8::/32`, a URL, a hash, or `type:value`
+  (`domain:x.com`, `file:C:\Windows\System32\svchost.exe`). `#` starts a comment.
+  Wildcards on shared hosting are refused. Import/Export as a text file.
+
 ## 🛠️ Batch Operations
 
 ### Deduplicate
