@@ -3775,6 +3775,16 @@ class SOCToolkit {
     const v = m[0];
     if (!this.isValidIPv6(v)) return null;
     const end = m.index + v.length;
+    // Code scope operators look like compressed IPv6: std::vector, a::b,
+    // [Convert]::FromBase64String, arn:aws:s3:::bucket. Reject a candidate
+    // glued to identifier characters, any ':::' run, and short all-letter
+    // forms (real addresses with fewer than 3 groups carry a digit: ::1, fe80::1).
+    const prev = m.index > 0 ? ctx.text[m.index - 1] : '';
+    const next = ctx.text[end] || '';
+    if (/[A-Za-z_\])]/.test(prev) || /[G-Zg-z_(]/.test(next)) return null;
+    if (/:::/.test(ctx.text.slice(Math.max(0, m.index - 1), end + 1))) return null;
+    const groups = v.split('%')[0].split(':').filter(Boolean).length;
+    if (groups < 3 && !/\d/.test(v)) return null;
     const cidr = /^\/(\d{1,3})(?!\d)/.exec(ctx.text.slice(end, end + 5));
     if (cidr && Number(cidr[1]) <= 128 && !this._inSpans(ctx.spans.url, m.index)) {
       return { type: 'CIDR', category: 'network', value: `${v.toLowerCase()}/${Number(cidr[1])}` };
