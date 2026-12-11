@@ -29,7 +29,7 @@
       --row-h: 34px;
       --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
       --dur: 140ms;
-      --shadow-pop: 0 6px 18px rgba(0, 0, 0, 0.32);
+      --shadow-pop: 0 4px 12px rgba(0, 0, 0, 0.3);
 
       /* Arc (default): ink slate */
       --bg: #121519;
@@ -717,10 +717,8 @@
     .menu-group-label {
       display: block;
       padding: 8px 8px 3px;
-      font-size: var(--fs-2xs);
+      font-size: var(--fs-xs);
       font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
       color: var(--fg-subtle);
     }
     .menu-group-label:first-child { padding-top: 4px; }
@@ -1020,7 +1018,7 @@
        tab-content scroller moves through long IOC lists. */
     .ioc-list-header {
       position: sticky;
-      top: 0;
+      top: -12px; /* flush with the scroller edge, over the tab padding */
       z-index: 5;
       display: flex;
       align-items: center;
@@ -1181,7 +1179,7 @@
       background: transparent;
       color: var(--fg-muted);
       border-radius: var(--r-sm);
-      font-size: var(--fs-2xs);
+      font-size: var(--fs-xs);
       font-weight: 500;
       font-family: inherit;
       cursor: pointer;
@@ -1261,7 +1259,7 @@
       color: var(--fg);
       border-radius: var(--r-sm);
       padding: 0 8px;
-      font-size: var(--fs-2xs);
+      font-size: var(--fs-xs);
       font-family: inherit;
       cursor: pointer;
       margin-top: 2px;
@@ -1311,7 +1309,7 @@
       border: none;
       border-left: 1px solid var(--line);
       color: var(--fg-subtle);
-      font-size: var(--fs-2xs);
+      font-size: var(--fs-xs);
       font-family: inherit;
       cursor: pointer;
       transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
@@ -1400,7 +1398,7 @@
     .enrichment-source-card .source-data { color: var(--fg-muted); line-height: 1.55; }
     .enrichment-source-card .source-data span { display: inline-block; margin-right: 10px; }
     .enrichment-source-card .source-meta { margin-top: 4px; display: flex; align-items: center; gap: 8px; }
-    .enrichment-source-card .source-link { color: var(--link); text-decoration: none; font-size: var(--fs-2xs); }
+    .enrichment-source-card .source-link { color: var(--link); text-decoration: none; font-size: var(--fs-xs); }
     .enrichment-source-card .source-link:hover { text-decoration: underline; }
     .enrichment-source-card .source-cached-badge {
       font-size: var(--fs-2xs);
@@ -1416,7 +1414,7 @@
     }
     .enrichment-source-card .source-copy-btn:hover { color: var(--fg); }
     .enrichment-raw-toggle {
-      font-size: var(--fs-2xs);
+      font-size: var(--fs-xs);
       color: var(--link);
       cursor: pointer;
       border: none;
@@ -1450,7 +1448,7 @@
       border-radius: 2px;
       overflow: hidden;
     }
-    .enrichment-risk-fill { height: 100%; border-radius: 2px; transition: width 300ms var(--ease); }
+    .enrichment-risk-fill { height: 100%; border-radius: 2px; }
     .enrichment-risk-fill.high { background: var(--danger); }
     .enrichment-risk-fill.medium { background: var(--warn); }
     .enrichment-risk-fill.low { background: var(--ok); }
@@ -1468,7 +1466,7 @@
        results are in view so selection actions stay reachable. */
     .ioc-footer {
       position: sticky;
-      bottom: 0;
+      bottom: -12px;
       z-index: 4;
       display: flex;
       align-items: center;
@@ -1496,6 +1494,8 @@
        wrap instead of pushing the tab sideways. No effect when they fit. */
     .ioc-footer { flex-wrap: wrap; row-gap: 6px; min-width: 0; }
     body.panel .ioc-footer { position: static; }
+    body.panel .ioc-list-header { top: -10px; }
+    @media (max-width: 430px) { .ioc-list-header { top: -10px; } }
     @media (max-width: 600px) { .ioc-footer { position: static; } }
     .ioc-footer .ioc-bulk-actions { flex-wrap: wrap; row-gap: 6px; min-width: 0; }
 
@@ -1802,7 +1802,7 @@
       background: var(--fg-subtle);
     }
     .cmdline-ioc-links { display: inline-flex; flex-wrap: wrap; gap: 4px; }
-    .cmdline-ioc-links .osint-link { height: 20px; font-size: var(--fs-2xs); padding: 0 6px; }
+    .cmdline-ioc-links .osint-link { height: 20px; padding: 0 6px; }
     .cmdline-iocs-head {
       font-size: var(--fs-xs);
       font-weight: 600;
@@ -1869,11 +1869,9 @@
       padding-top: 2px;
     }
     .settings-index-group {
-      padding: 10px 8px 4px;
-      font-size: var(--fs-2xs);
+      padding: 10px 8px 3px;
+      font-size: var(--fs-xs);
       font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
       color: var(--fg-subtle);
     }
     .settings-index-group:first-child { padding-top: 4px; }
@@ -1977,12 +1975,12 @@
     .rate-limit-used { color: var(--fg-muted); font-variant-numeric: tabular-nums; }
     .rate-limit-reset { color: var(--fg-subtle); font-size: var(--fs-2xs); }
     .rate-limit-bar-wrap { flex: 1; margin: 0 8px; height: 4px; background: var(--surface-3); border-radius: 2px; overflow: hidden; }
-    .rate-limit-bar-fill { height: 100%; border-radius: 2px; background: var(--accent); transition: width 300ms var(--ease); }
+    .rate-limit-bar-fill { height: 100%; border-radius: 2px; background: var(--accent); }
     .rate-limit-bar-fill.danger { background: var(--danger); }
 
     /* Storage meter (popup.js sets width and the warn/danger color) */
     .meter { height: 4px; border-radius: 2px; background: var(--surface-3); overflow: hidden; margin-top: 6px; }
-    .meter-fill { height: 100%; width: 0%; background: var(--accent); transition: width 300ms var(--ease), background 300ms var(--ease); }
+    .meter-fill { height: 100%; width: 0%; background: var(--accent); }
 
     /* OSINT sources */
     .osint-source-item {
@@ -2098,6 +2096,7 @@
     .mapping-table { width: 100%; border-collapse: collapse; font-size: var(--fs-xs); }
     .mapping-table th { text-align: left; font-weight: 600; color: var(--fg-muted); padding: 3px 6px; border-bottom: 1px solid var(--line); }
     .mapping-table td { padding: 3px 6px; border-bottom: 1px solid var(--line); font-family: var(--font-mono); color: var(--fg); overflow-wrap: anywhere; }
+    #settings-tab .settings-hint { font-size: var(--fs-sm); }
     body.panel .settings-label { min-width: 96px; }
     @media (max-width: 430px) { .settings-label { min-width: 96px; } }
 
@@ -2127,7 +2126,7 @@
       background: var(--surface);
       border: 1px solid var(--line-strong);
       border-radius: var(--r-lg);
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+      box-shadow: 0 8px 16px rgba(0, 0, 0, 0.36);
       padding: 14px 16px 16px;
       color: var(--fg);
     }
@@ -2246,7 +2245,7 @@
       border-radius: var(--r-md);
       background: var(--surface-3);
       border: 1px solid var(--line-strong);
-      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.3);
+      box-shadow: 0 4px 10px rgba(0, 0, 0, 0.28);
       color: var(--fg);
       font-size: var(--fs-sm);
       animation: toastIn 160ms var(--ease);
@@ -2304,33 +2303,33 @@
   <div id="keyboardShortcutsModal" class="modal" style="display:none;">
     <div class="modal-dialog modal-sm">
       <div class="modal-header">
-        <h3 class="modal-title"><i class="fa-solid fa-keyboard" aria-hidden="true"></i> Keyboard shortcuts</h3>
+        <h2 class="modal-title"><i class="fa-solid fa-keyboard" aria-hidden="true"></i> Keyboard shortcuts</h2>
         <button id="closeKeyboardShortcuts" class="modal-close" aria-label="Close keyboard shortcuts"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
       </div>
       <div class="modal-body">
         <div class="kbd-group">
-          <h4 class="kbd-group-title">Global</h4>
+          <h3 class="kbd-group-title">Global</h3>
           <div class="kbd-row"><span>Show this help</span><kbd>?</kbd></div>
           <div class="kbd-row"><span>Close the open menu or dialog; otherwise clear (with Undo) or close the floating window</span><kbd>Esc</kbd></div>
         </div>
         <div class="kbd-group">
-          <h4 class="kbd-group-title">Navigation</h4>
+          <h3 class="kbd-group-title">Navigation</h3>
           <div class="kbd-row"><span>IOC Analysis tab</span><kbd>Alt+1</kbd></div>
           <div class="kbd-row"><span>Tools tab</span><kbd>Alt+2</kbd></div>
           <div class="kbd-row"><span>Snippets tab</span><kbd>Alt+3</kbd></div>
           <div class="kbd-row"><span>Settings tab</span><kbd>Alt+4</kbd></div>
         </div>
         <div class="kbd-group">
-          <h4 class="kbd-group-title">IOC Analysis</h4>
+          <h3 class="kbd-group-title">IOC Analysis</h3>
           <div class="kbd-row"><span>Analyze IOCs (in the IOC input)</span><kbd>Ctrl/Cmd+Enter</kbd></div>
         </div>
         <div class="kbd-group">
-          <h4 class="kbd-group-title">On Web Pages</h4>
+          <h3 class="kbd-group-title">On Web Pages</h3>
           <div class="kbd-row"><span>Toggle snippets</span><kbd>Ctrl+Alt+S</kbd></div>
           <div class="kbd-row"><span>Show snippets list</span><kbd>Ctrl+Alt+L</kbd></div>
         </div>
         <div class="kbd-group">
-          <h4 class="kbd-group-title">Browser Shortcuts</h4>
+          <h3 class="kbd-group-title">Browser Shortcuts</h3>
           <div class="kbd-row"><span>Open SOC Toolkit</span><kbd>Ctrl+Shift+S</kbd></div>
         </div>
       </div>
@@ -2341,7 +2340,7 @@
   <div id="consentModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="consentModalTitle" style="display:none;">
     <div class="modal-dialog modal-md">
       <div class="modal-header">
-        <h3 id="consentModalTitle" class="modal-title">Send data to a third-party service?</h3>
+        <h2 id="consentModalTitle" class="modal-title">Send data to a third-party service?</h2>
         <button id="consentCloseBtn" type="button" class="modal-close" aria-label="Close consent dialog"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
       </div>
       <div id="consentModalBody" class="modal-body">
@@ -3290,7 +3289,7 @@
     <div id="askAiPreviewModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="askAiPreviewTitle" style="display:none;">
       <div class="modal-dialog modal-lg">
         <div class="modal-header">
-          <h3 id="askAiPreviewTitle" class="modal-title">Review the Ask AI prompt</h3>
+          <h2 id="askAiPreviewTitle" class="modal-title">Review the Ask AI prompt</h2>
           <button id="askAiPreviewCloseBtn" type="button" class="modal-close" aria-label="Cancel Ask AI"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
         </div>
         <div class="modal-body redact-toggles">
@@ -3348,7 +3347,7 @@
     <div class="modal-backdrop" id="pdnsAsnCacheBackdrop"></div>
     <div class="modal-dialog modal-xl">
       <div class="modal-header">
-        <h3 class="modal-title">PDNS / ASN cache</h3>
+        <h2 class="modal-title">PDNS / ASN cache</h2>
         <button id="pdnsCacheClose" class="btn btn-secondary btn-small">Close</button>
       </div>
       <div id="pdnsCacheList" class="modal-body cache-list">
