@@ -2436,7 +2436,7 @@
             <button class="dropdown-item" data-export="graph-png">Graph as PNG</button>
             <button class="dropdown-item" data-export="graph-svg">Graph as SVG</button>
             <!-- f-export -->
-            <button class="dropdown-item" data-export="stix" title="STIX 2.1 bundle with enrichment verdicts">STIX 2.1 bundle</button>
+            <button class="dropdown-item" data-export="stix" title="STIX 2.1 bundle with what each enrichment source reported">STIX 2.1 bundle</button>
             <button class="dropdown-item" data-export="misp" title="MISP event JSON with enrichment comments">MISP event</button>
             <div id="exportDefangOptions" class="menu-defang-options" role="group" aria-label="Defang values per export format">
               <span class="menu-group-label">Defang values</span>
@@ -2573,13 +2573,7 @@
       </div>
     </div>
     <div class="enrichment-panel-body" id="enrichmentPanelBody">
-      <div class="enrichment-risk-bar">
-        <span class="risk-label">Risk Score</span>
-        <div class="enrichment-risk-track">
-          <div class="enrichment-risk-fill low" id="enrichmentRiskFill" style="width:0%"></div>
-        </div>
-        <span class="enrichment-risk-score" id="enrichmentRiskScore">—</span>
-      </div>
+      <div class="enrichment-facts" id="enrichmentFacts" aria-label="What each source reported"></div>
       <div id="enrichmentSourceCards"></div>
     </div>
   </div>
@@ -3364,6 +3358,7 @@
 
   <script src="features/md5.js"></script>
   <script src="features/allowlist.js"></script>
+  <script src="features/evidence.js"></script>
   <script src="features/export_formats.js"></script>
   <script src="features/redaction.js"></script>
   <script src="features/investigations.js"></script>

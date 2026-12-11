@@ -175,24 +175,22 @@ async function main() {
     }
   });
 
-  await test('indicator_types follow the enrichment verdict', () => {
-    const byName = (v) => indicators.find((i) => i.name.endsWith(': ' + v));
-    assert.deepStrictEqual(byName('1.2.3.4').indicator_types, ['malicious-activity']);
-    assert.deepStrictEqual(byName('evil.example').indicator_types, ['anomalous-activity']);
-    assert.deepStrictEqual(byName('bad@evil.example').indicator_types, ['benign']);
-    assert.deepStrictEqual(byName('2001:db8::1').indicator_types, ['unknown']);
+  // The toolkit does not classify IOCs: indicator_types is always 'unknown'
+  // and the merged verdict/riskScore never reach the export.
+  await test('indicator_types stay unknown (no verdict of our own)', () => {
+    for (const ind of indicators) assert.deepStrictEqual(ind.indicator_types, ['unknown'], ind.name);
   });
 
-  await test('x_soc_enrichment carries per-source verdicts', () => {
+  await test('x_soc_enrichment carries attributed per-source facts, no verdict or score', () => {
     const ind = indicators.find((i) => i.name.endsWith(': 1.2.3.4'));
     const e = ind.x_soc_enrichment;
-    assert.strictEqual(e.verdict, 'malicious');
-    assert.strictEqual(e.risk_score, 92);
-    assert.deepStrictEqual(e.sources.map((s) => [s.name, s.verdict]),
-      [['VirusTotal', 'malicious'], ['AbuseIPDB', 'suspicious'], ['IPinfo', 'error']]);
-    assert.strictEqual(ind.confidence, 90);
+    assert.ok(!('verdict' in e) && !('risk_score' in e), 'no merged verdict/score');
+    assert.deepStrictEqual(e.sources.map((s) => [s.name, s.fact]),
+      [['VirusTotal', '12/12 engines flagged'], ['AbuseIPDB', '50% abuse confidence'], ['IPinfo', 'lookup failed']]);
+    assert.ok(!('confidence' in ind), 'no confidence derived from a merged score');
     assert.deepStrictEqual(ind.labels, ['tor']);
-    assert.ok(/verdict=malicious score=92/.test(ind.description));
+    assert.ok(/VirusTotal: 12\/12 engines flagged; AbuseIPDB: 50% abuse confidence/.test(ind.description), ind.description);
+    assert.ok(!/verdict|risk|score=/.test(ind.description), ind.description);
     const plain = indicators.find((i) => i.name.endsWith(': 2001:db8::1'));
     assert.ok(!('x_soc_enrichment' in plain), 'no enrichment property without data');
   });
@@ -235,18 +233,15 @@ async function main() {
     assert.strictEqual(ev.Attribute.length, SAMPLE.length, 'MISP keeps every row');
   });
 
-  await test('MISP to_ids is true only for malicious/suspicious verdicts', () => {
-    assert.strictEqual(attr('1.2.3.4').to_ids, true);
-    assert.strictEqual(attr('evil.example').to_ids, true);
-    assert.strictEqual(attr('bad@evil.example').to_ids, false);
-    assert.strictEqual(attr('2001:db8::1').to_ids, false);
+  await test('MISP leaves to_ids to the analyst (always false, no verdict to derive it from)', () => {
+    for (const a of ev.Attribute) assert.strictEqual(a.to_ids, false, a.value);
   });
 
-  await test('MISP comment carries the enrichment summary; event envelope is valid', () => {
-    assert.ok(/verdict=malicious score=92/.test(attr('1.2.3.4').comment), attr('1.2.3.4').comment);
-    assert.ok(/VirusTotal=malicious; AbuseIPDB=suspicious/.test(attr('1.2.3.4').comment));
+  await test('MISP comment carries the attributed facts; event envelope is valid', () => {
+    assert.ok(/VirusTotal: 12\/12 engines flagged; AbuseIPDB: 50% abuse confidence/.test(attr('1.2.3.4').comment), attr('1.2.3.4').comment);
+    assert.ok(!/verdict|risk/.test(attr('1.2.3.4').comment), attr('1.2.3.4').comment);
     assert.strictEqual(ev.date, '2026-12-10');
-    assert.strictEqual(ev.threat_level_id, '1');
+    assert.strictEqual(ev.threat_level_id, '4', 'threat level undefined: the analyst sets it');
     assert.ok(UUID.test(ev.uuid) && ev.Attribute.every((a) => UUID.test(a.uuid)));
     assert.strictEqual(ev.published, false);
     assert.strictEqual(X.buildMispEvent([SAMPLE[1]]).Event.threat_level_id, '4');
@@ -265,25 +260,44 @@ async function main() {
     assert.strictEqual(out, 'Value,Type\n"2001:db8::1","IPv6"');
   });
 
-  await test('CSV gains Verdict/Score/Sources columns and defangs network values', () => {
+  await test('CSV gains Evidence/Sources columns and defangs network values', () => {
     const out = X.buildCsv([SAMPLE[0], SAMPLE[5]], { defang: true });
     const lines = out.split('\n');
-    assert.strictEqual(lines[0], 'Value,Type,Verdict,Score,Sources');
-    assert.strictEqual(lines[1], '"1[.]2[.]3[.]4","IPv4","malicious","92","VirusTotal=malicious; AbuseIPDB=suspicious; IPinfo=error"');
-    assert.strictEqual(lines[2], '"d41d8cd98f00b204e9800998ecf8427e","MD5","","",""');
+    assert.strictEqual(lines[0], 'Value,Type,Evidence,Sources');
+    assert.strictEqual(lines[1], '"1[.]2[.]3[.]4","IPv4","VT 12/12; AbuseIPDB 50%","VirusTotal: 12/12 engines flagged; AbuseIPDB: 50% abuse confidence; IPinfo: lookup failed"');
+    assert.strictEqual(lines[2], '"d41d8cd98f00b204e9800998ecf8427e","MD5","",""');
   });
 
-  await test('JSON adds verdict/score/sources only when enriched', () => {
+  await test('JSON adds evidence/sources only when enriched', () => {
     const rows = JSON.parse(X.buildJson([SAMPLE[0], SAMPLE[1]]));
     assert.strictEqual(rows[0].value, '1.2.3.4');
-    assert.strictEqual(rows[0].verdict, 'malicious');
+    assert.strictEqual(rows[0].evidence, 'VT 12/12; AbuseIPDB 50%');
+    assert.ok(!('verdict' in rows[0]) && !('score' in rows[0]));
     assert.strictEqual(rows[0].sources.length, 3);
+    assert.strictEqual(rows[0].sources[0].fact, '12/12 engines flagged');
     assert.deepStrictEqual(Object.keys(rows[1]), ['value', 'type', 'category']);
   });
 
-  await test('Markdown appends the verdict and defangs URLs/emails', () => {
+  await test('context labels travel in every format (no known_good field)', () => {
+    const ctx = { label: 'CDN', detail: 'Akamai (akamaized.net)', lowPriority: false };
+    const row = { value: 'a1.akamaized.net', type: 'Domain', category: 'domain', context: ctx };
+    const csv = X.buildCsv([row, SAMPLE[1]], { defang: false }).split('\n');
+    assert.strictEqual(csv[0], 'Value,Type,Context');
+    assert.strictEqual(csv[1], '"a1.akamaized.net","Domain","CDN (Akamai (akamaized.net))"');
+    assert.strictEqual(csv[2], '"2001:db8::1","IPv6",""');
+    assert.deepStrictEqual(JSON.parse(X.buildJson([row]))[0].context, ctx);
+    const ind = X.buildStixBundle([row]).objects[1];
+    assert.deepStrictEqual(ind.x_soc_context, { label: 'CDN', detail: 'Akamai (akamaized.net)', low_priority: false });
+    assert.ok(X.buildMispEvent([row]).Event.Attribute[0].comment.includes('[CDN (Akamai (akamaized.net))]'));
+    assert.ok(X.buildMarkdown([row]).includes('[CDN (Akamai (akamaized.net))]'));
+    for (const out of [csv.join('\n'), X.buildJson([row]), JSON.stringify(X.buildStixBundle([row])), JSON.stringify(X.buildMispEvent([row]))]) {
+      assert.ok(!/known.?good/i.test(out), 'no known_good in exports');
+    }
+  });
+
+  await test('Markdown appends the attributed facts and defangs URLs/emails', () => {
     const out = X.buildMarkdown([SAMPLE[0], SAMPLE[4], SAMPLE[3]], { defang: true });
-    assert.ok(out.includes('- **IPv4**: 1[.]2[.]3[.]4 | verdict **malicious**, score 92'), out);
+    assert.ok(out.includes('- **IPv4**: 1[.]2[.]3[.]4 | VT 12/12; AbuseIPDB 50%'), out);
     assert.ok(out.includes('bad[at]evil[.]example'), out);
     assert.ok(out.includes('hxxp://x[.]example'), out);
   });
@@ -342,23 +356,23 @@ async function main() {
     const b = JSON.parse(out);
     const ind = b.objects.find((o) => o.type === 'indicator');
     assert.strictEqual(ind.pattern, "[ipv4-addr:value = '1.2.3.4']");
-    assert.strictEqual(ind.x_soc_enrichment.verdict, 'malicious');
+    assert.strictEqual(ind.x_soc_enrichment.sources[0].fact, '12/12 engines flagged');
     assert.ok(b.objects.some((o) => o.type === 'note' && o.content.includes('CVE-2024-3094')));
   });
 
-  await test('MISP export honours the saved defang pref and sets to_ids', () => {
+  await test('MISP export honours the saved defang pref; to_ids is left to the analyst', () => {
     const ev2 = JSON.parse(capture(() => toolkit.exportIOCs('misp', [exportRow('1.2.3.4', 'IPv4', 'ip')]))).Event;
     assert.strictEqual(ev2.Attribute[0].value, '1[.]2[.]3[.]4');
-    assert.strictEqual(ev2.Attribute[0].to_ids, true);
+    assert.strictEqual(ev2.Attribute[0].to_ids, false);
   });
 
   await test('CSV export: enrichment columns, defang toggle persists in socSettings', async () => {
     const rows = [exportRow('1.2.3.4', 'IPv4', 'ip')];
     let out = capture(() => toolkit.exportIOCs('csv', rows));
-    assert.ok(out.startsWith('Value,Type,Verdict,Score,Sources\n"1[.]2[.]3[.]4","IPv4","malicious","92"'), out);
+    assert.ok(out.startsWith('Value,Type,Evidence,Sources\n"1[.]2[.]3[.]4","IPv4","VT 12/12; AbuseIPDB 50%"'), out);
     await toolkit._fexportSetDefang('csv', false);
     out = capture(() => toolkit.exportIOCs('csv', rows));
-    assert.ok(out.includes('"1.2.3.4","IPv4","malicious"'), out);
+    assert.ok(out.includes('"1.2.3.4","IPv4","VT 12/12; AbuseIPDB 50%"'), out);
     const s = await getSettings();
     assert.strictEqual(s.exportOptions.defang.csv, false);
     assert.strictEqual(s.exportOptions.defang.misp, true, 'other prefs kept');

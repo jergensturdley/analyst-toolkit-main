@@ -40,6 +40,7 @@ REQUIRED=(
   popup.html
   triage_prompt.js
   features/allowlist.js
+  features/evidence.js
   features/export_formats.js
   features/redaction.js
   features/osint_templates.js

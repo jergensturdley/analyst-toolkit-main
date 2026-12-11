@@ -747,17 +747,29 @@ class SOCToolkit {
     item.textContent = `Enrich remaining (${total})`;
   }
 
+  // Attributed evidence (features/evidence.js): what each provider reported,
+  // in its own terms. The toolkit adds no verdict or score of its own.
+  _evidenceFacts(result) {
+    const E = globalThis.SocEvidence;
+    return E ? E.factsFor(result) : [];
+  }
+
+  _evidenceLine(result, opts) {
+    const E = globalThis.SocEvidence;
+    return E ? E.factsLine(result, opts) : 'no data';
+  }
+
   _renderRowStatusCellInner(stored) {
-    const verdict = stored.result?.summary?.verdict || 'unknown';
-    const risk = stored.result?.summary?.riskScore;
-    const riskText = risk === undefined || risk === null ? '—' : String(risk);
-    return `<button class="row-status-chip ${this.escapeHtml(verdict)}" title="Toggle enrichment summary">${this.escapeHtml(verdict)}</button>` +
-      `<span class="row-risk" title="Risk score">${this.escapeHtml(riskText)}</span>`;
+    const line = this._evidenceLine(stored.result, { max: 3 });
+    const full = this._evidenceLine(stored.result, { includeFailures: true });
+    return `<button class="row-status-chip evidence" title="${this.escapeHtml(`Reported by source: ${full}. Click for details.`)}">${this.escapeHtml(line)}</button>`;
   }
 
   _renderRowEnrichmentSummary(stored) {
     const sources = Array.isArray(stored.result?.sources) ? stored.result.sources : [];
+    const E = globalThis.SocEvidence;
     const cards = sources.map((s) => {
+      const fact = E && s && typeof s === 'object' ? E.sourceFact(s).fact : '';
       const facts = s.data ? Object.entries(s.data)
         .filter(([, v]) => v !== null && v !== undefined && v !== '')
         .slice(0, 3)
@@ -767,7 +779,7 @@ class SOCToolkit {
         }).join('') : '';
       const name = this.escapeHtml(s.displayName || s.provider || 'Unknown');
       const status = this.escapeHtml(s.status || 'error');
-      return `<div class="summary-source"><span class="summary-source-name">${name} <span class="summary-source-status ${status}">${status}</span></span>${facts}</div>`;
+      return `<div class="summary-source"><span class="summary-source-name">${name} <span class="summary-source-status ${status}">${status}</span></span>${fact ? `<span class="summary-line summary-fact">${this.escapeHtml(fact)}</span>` : ''}${facts}</div>`;
     }).join('');
     return `${cards}<button class="row-details-btn">Details</button>`;
   }
@@ -6192,8 +6204,7 @@ class SOCToolkit {
       }
       this.applyAgentResultToGraph(res, nodeId, ipValue);
       this.showEnrichmentPanel(res);
-      const risk = res.summary?.riskScore !== undefined ? res.summary.riskScore : 'n/a';
-      this.showNotification(`IP enriched (risk: ${risk})`, 'success');
+      this.showNotification(`IP enriched: ${this._evidenceLine(res, { max: 3 })}`, 'success');
     });
   }
 
@@ -6264,8 +6275,7 @@ class SOCToolkit {
       }
       this.applyAgentResultToGraph(res, nodeId, hashValue);
       this.showEnrichmentPanel(res);
-      const risk = res.summary?.riskScore !== undefined ? res.summary.riskScore : 'n/a';
-      this.showNotification(`Hash enriched (risk: ${risk})`, 'success');
+      this.showNotification(`Hash enriched: ${this._evidenceLine(res, { max: 3 })}`, 'success');
     });
   }
 
@@ -6297,9 +6307,7 @@ class SOCToolkit {
       }
       this.applyAgentResultToGraph(res, nodeId, urlValue);
       this.showEnrichmentPanel(res);
-      const verdict = res.summary?.verdict || 'unknown';
-      const risk = res.summary?.riskScore !== undefined ? res.summary.riskScore : 'n/a';
-      this.showNotification(`URL enriched — verdict: ${verdict} (risk: ${risk})`, 'success');
+      this.showNotification(`URL enriched: ${this._evidenceLine(res, { max: 3 })}`, 'success');
     });
   }
 
@@ -6307,8 +6315,7 @@ class SOCToolkit {
     const panel = document.getElementById('enrichmentDetailPanel');
     const iocLabel = document.getElementById('enrichmentPanelIoc');
     const verdictBadge = document.getElementById('enrichmentVerdictBadge');
-    const riskFill = document.getElementById('enrichmentRiskFill');
-    const riskScore = document.getElementById('enrichmentRiskScore');
+    const factsEl = document.getElementById('enrichmentFacts');
     const sourceCards = document.getElementById('enrichmentSourceCards');
     const timestamp = document.getElementById('enrichmentTimestamp');
     const body = document.getElementById('enrichmentPanelBody');
@@ -6316,18 +6323,19 @@ class SOCToolkit {
     if (!panel) return;
 
     if (iocLabel) iocLabel.textContent = `${result.iocType?.toUpperCase() || 'IOC'}: ${result.ioc || ''}`;
-    const verdict = result.summary?.verdict || 'unknown';
+    // No merged verdict: the badge counts sources that answered, and the
+    // facts list says what each one reported, attributed.
+    const facts = this._evidenceFacts(result);
     if (verdictBadge) {
-      verdictBadge.textContent = verdict;
-      verdictBadge.className = `enrichment-verdict-badge ${verdict}`;
+      const answered = facts.filter((f) => f.status === 'success').length;
+      verdictBadge.textContent = `${answered}/${facts.length} sources answered`;
+      verdictBadge.className = 'enrichment-verdict-badge unknown';
     }
-
-    const risk = result.summary?.riskScore ?? 0;
-    if (riskFill) {
-      riskFill.style.width = `${Math.min(100, risk)}%`;
-      riskFill.className = `enrichment-risk-fill ${risk >= 75 ? 'high' : risk >= 40 ? 'medium' : 'low'}`;
+    if (factsEl) {
+      factsEl.innerHTML = facts.length
+        ? facts.map((f) => `<div class="enrichment-fact ${this.escapeHtml(f.status)}"><span class="enrichment-fact-source">${this.escapeHtml(f.name)}</span><span class="enrichment-fact-text">${this.escapeHtml(f.fact)}</span></div>`).join('')
+        : '<div class="settings-hint">No sources returned data.</div>';
     }
-    if (riskScore) riskScore.textContent = risk;
 
     if (timestamp) {
       const t = result.timestamp ? new Date(result.timestamp) : new Date();

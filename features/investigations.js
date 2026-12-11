@@ -8,7 +8,8 @@
 //   input,                                    // raw pasted text or '' (privacy)
 //   inputSaved,                               // true when input was kept
 //   iocs: [{ value, type, category }],
-//   enrichment: { <value>: { type, verdict, riskScore, sources: [{ provider, displayName, status }] } },
+//   enrichment: { <value>: { type, verdict, riskScore, sources: [{ provider, displayName, status, fact? }] } },
+//     (verdict/riskScore are legacy fields kept for old files; nothing shows them)
 //   notes, tags: [string],
 //   events: [{ type, at, detail }]            // append-only timeline
 // }
@@ -99,19 +100,32 @@
     return out;
   }
 
+  // Attributed per-source facts (features/evidence.js); optional so a case
+  // still saves when the module is not loaded.
+  const Evidence = (typeof globalThis !== 'undefined' && globalThis.SocEvidence)
+    || (typeof require === 'function' ? (() => { try { return require('./evidence.js'); } catch (e) { return null; } })() : null);
+
   // Compact an enrichment result ({ summary, sources }) to what a case keeps.
-  function summarizeResult(type, result) {
+  // verdict/riskScore are kept for older case files; the UI shows `fact`.
+  // `live` = a fresh agent result (facts are derived from its data); imported
+  // or already-summarized entries only keep a `fact` string they carry.
+  function summarizeResult(type, result, live) {
     const r = result && typeof result === 'object' ? result : {};
     const summary = r.summary && typeof r.summary === 'object' ? r.summary : r;
     const risk = summary.riskScore;
     const sources = (Array.isArray(r.sources) ? r.sources : [])
       .filter((s) => s && typeof s === 'object')
       .slice(0, LIMITS.maxSources)
-      .map((s) => ({
-        provider: str(s.provider, 60),
-        displayName: str(s.displayName, 80),
-        status: str(s.status, 30),
-      }));
+      .map((s) => {
+        const out = {
+          provider: str(s.provider, 60),
+          displayName: str(s.displayName, 80),
+          status: str(s.status, 30),
+        };
+        const fact = live && Evidence ? Evidence.sourceFact(s).fact : (typeof s.fact === 'string' ? s.fact : '');
+        if (fact) out.fact = str(fact, 120);
+        return out;
+      });
     return {
       type: str(type, 20),
       verdict: str(summary.verdict, 30) || 'unknown',
@@ -130,13 +144,13 @@
     for (const [value, stored] of entries) {
       const v = str(value, LIMITS.maxValueLength);
       if (!v || (keep && !keep.has(v)) || !stored || typeof stored !== 'object') continue;
-      out[v] = 'result' in stored ? summarizeResult(stored.type, stored.result) : summarizeResult(stored.type, stored);
+      out[v] = 'result' in stored ? summarizeResult(stored.type, stored.result, true) : summarizeResult(stored.type, stored, false);
     }
     return out;
   }
 
   // Inverse of summarizeEnrichment, shaped like the popup's enrichmentByIoc
-  // values so restored rows render their verdict chips.
+  // values so restored rows render their evidence line.
   function enrichmentToResults(enrichment) {
     const out = new Map();
     for (const [value, e] of Object.entries(enrichment || {})) {

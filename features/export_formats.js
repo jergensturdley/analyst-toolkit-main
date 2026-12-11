@@ -7,7 +7,8 @@
  * Input rows: { value, type, category, enrichment? } where `value` is the
  * fanged IOC, `type` the display type (IPv4, SHA256, Registry Key ...),
  * `category` the extractor category (ip, hash, registry ...) and
- * `enrichment` the aggregated agent result ({ summary, sources }) or null.
+ * `enrichment` the aggregated agent result ({ summary, sources }) or null,
+ * and `context` the allowlist label ({ label, detail, lowPriority }) or null.
  */
 (function (root) {
   'use strict';
@@ -66,60 +67,50 @@
 
   // ------------------------------------------------------------ enrichment
 
-  const VERDICTS = { malicious: 1, suspicious: 1, clean: 1, unknown: 1 };
+  // Evidence is what each provider reported, attributed (features/evidence.js).
+  // The export never adds a verdict or score of its own.
+  const Evidence = (root && root.SocEvidence)
+    || (typeof require === 'function' ? require('./evidence.js') : null);
 
-  function num(v) {
-    const n = Number(v);
-    return v !== null && v !== undefined && v !== '' && Number.isFinite(n) ? n : null;
-  }
-
-  // Per-source verdict: the provider's own verdict when it reports one,
-  // otherwise derived from the common score/count fields, else unknown.
-  function sourceVerdict(s) {
-    if (!s || s.status !== 'success') return s && s.status === 'no_data' ? 'no_data' : 'error';
-    const d = s.data || {};
-    if (typeof d.verdict === 'string' && VERDICTS[d.verdict.toLowerCase()]) return d.verdict.toLowerCase();
-    const mal = num(d.malicious);
-    const sus = num(d.suspicious);
-    if (mal !== null) {
-      if (mal >= 5) return 'malicious';
-      if (mal >= 1 || (sus !== null && sus >= 3)) return 'suspicious';
-      return 'clean';
-    }
-    const score = num(d.abuseConfidenceScore) ?? num(d.fraudScore) ?? num(d.fraud_score) ?? num(d.score);
-    if (score !== null) return score >= 75 ? 'malicious' : score >= 40 ? 'suspicious' : 'clean';
-    return 'unknown';
+  // Per-source fact in the provider's own terms ("12/70 engines flagged",
+  // "listed (malware_download)", "no data").
+  function sourceFact(s) {
+    return Evidence.sourceFact(s).fact;
   }
 
   function summarizeEnrichment(enrichment) {
     if (!enrichment || typeof enrichment !== 'object') return null;
     const summary = enrichment.summary || {};
-    const verdict = VERDICTS[summary.verdict] ? summary.verdict : 'unknown';
-    const sources = (Array.isArray(enrichment.sources) ? enrichment.sources : []).map((s) => ({
-      provider: String((s && s.provider) || 'unknown'),
-      name: String((s && (s.displayName || s.provider)) || 'Unknown'),
-      status: String((s && s.status) || 'error'),
-      verdict: sourceVerdict(s),
+    const sources = Evidence.factsFor(enrichment).map((f) => ({
+      provider: f.provider, name: f.name, status: f.status, fact: f.fact,
     }));
     return {
-      verdict,
-      score: num(summary.riskScore),
-      confidence: num(summary.confidence),
+      line: Evidence.factsLine(enrichment, { sep: '; ' }),
       tags: Array.isArray(summary.tags) ? summary.tags.map(String) : [],
       sources,
     };
   }
 
+  // Context label from the allowlist matcher ({ label, detail, lowPriority }).
+  function contextOf(ioc) {
+    const c = ioc && ioc.context;
+    if (!c || typeof c !== 'object' || !c.label) return null;
+    return { label: String(c.label), detail: String(c.detail || ''), lowPriority: Boolean(c.lowPriority) };
+  }
+
+  function contextText(c) {
+    return c ? `${c.label}${c.detail ? ` (${c.detail})` : ''}` : '';
+  }
+
   function sourcesText(e) {
-    return e ? e.sources.map((s) => `${s.name}=${s.verdict}`).join('; ') : '';
+    return e ? e.sources.map((s) => `${s.name}: ${s.fact}`).join('; ') : '';
   }
 
   function enrichmentText(e) {
     if (!e) return '';
-    const parts = [`verdict=${e.verdict}`];
-    if (e.score !== null) parts.push(`score=${e.score}`);
+    const parts = [];
+    if (e.sources.length) parts.push(`reported by source: ${sourcesText(e)}`);
     if (e.tags.length) parts.push(`tags=${e.tags.join(',')}`);
-    if (e.sources.length) parts.push(`sources: ${sourcesText(e)}`);
     return parts.join(' ');
   }
 
@@ -129,6 +120,7 @@
       type: String((i && i.type) || ''),
       category: String((i && i.category) || ''),
       enrich: summarizeEnrichment(i && i.enrichment),
+      ctx: contextOf(i),
     }));
   }
 
@@ -238,7 +230,8 @@
     }
   }
 
-  const INDICATOR_TYPE = { malicious: 'malicious-activity', suspicious: 'anomalous-activity', clean: 'benign', unknown: 'unknown' };
+  // indicator_types stays 'unknown': the toolkit does not classify an IOC.
+  // What each provider reported goes in the description and x_soc_enrichment.
 
   function buildStixBundle(iocs, opts = {}) {
     const rows = prepare(iocs);
@@ -263,23 +256,21 @@
         created: now,
         modified: now,
         name: `${ioc.type || iocKind(ioc)}: ${displayValue(ioc, defang)}`,
-        indicator_types: [INDICATOR_TYPE[e ? e.verdict : 'unknown']],
+        indicator_types: ['unknown'],
         pattern,
         pattern_type: 'stix',
         pattern_version: '2.1',
         valid_from: now,
       };
       if (e) {
-        ind.description = `Enrichment: ${enrichmentText(e)}`;
+        ind.description = `Enrichment ${enrichmentText(e)}`;
         if (e.tags.length) ind.labels = e.tags.slice();
-        if (e.confidence !== null) ind.confidence = Math.max(0, Math.min(100, Math.round(e.confidence * 100)));
         ind.x_soc_enrichment = {
-          verdict: e.verdict,
-          risk_score: e.score,
           tags: e.tags.slice(),
-          sources: e.sources.map((s) => ({ provider: s.provider, name: s.name, status: s.status, verdict: s.verdict })),
+          sources: e.sources.map((s) => ({ provider: s.provider, name: s.name, status: s.status, fact: s.fact })),
         };
       }
+      if (ioc.ctx) ind.x_soc_context = { label: ioc.ctx.label, detail: ioc.ctx.detail, low_priority: ioc.ctx.lowPriority };
       indicators.push(ind);
     }
     const objects = [identity, ...indicators];
@@ -312,8 +303,6 @@
     mac: ['mac-address', 'Network activity'], useragent: ['user-agent', 'Network activity'],
     btc: ['btc', 'Financial fraud'], xmr: ['xmr', 'Financial fraud'], cve: ['vulnerability', 'External analysis'],
   };
-  // Types MISP never flags for IDS export, whatever the verdict.
-  const MISP_NON_IDS = { text: 1, vulnerability: 1, AS: 1, 'mac-address': 1 };
 
   function mispAttributeType(ioc) {
     const kind = iocKind(ioc);
@@ -341,20 +330,23 @@
     const id = opts.uuid || uuid4;
     const defang = Boolean(opts.defang);
     const ts = String(Math.floor(nowDate.getTime() / 1000));
-    let worst = 0; // 0 none, 1 suspicious, 2 malicious
+    // No IDS flag and an undefined threat level: the toolkit does not rate
+    // IOCs, so the analyst sets both in MISP. Provider facts go in the comment.
     const Attribute = rows.map((ioc) => {
       const [type, category] = mispAttributeType(ioc);
       const e = ioc.enrich;
-      const hot = Boolean(e && (e.verdict === 'malicious' || e.verdict === 'suspicious'));
-      if (e && e.verdict === 'malicious') worst = 2; else if (hot && worst < 1) worst = 1;
       const value = mispValue(ioc, type);
-      const comment = [type === 'text' && ioc.type ? `[${ioc.type}]` : '', e ? enrichmentText(e) : ''].filter(Boolean).join(' ');
+      const comment = [
+        type === 'text' && ioc.type ? `[${ioc.type}]` : '',
+        ioc.ctx ? `[${contextText(ioc.ctx)}]` : '',
+        e ? `Enrichment ${enrichmentText(e)}` : '',
+      ].filter(Boolean).join(' ');
       return {
         uuid: id(),
         type,
         category,
         value: defang && shouldDefang(ioc) ? defangValue(value) : value,
-        to_ids: hot && !MISP_NON_IDS[type],
+        to_ids: false,
         comment,
         timestamp: ts,
         distribution: '5',
@@ -369,7 +361,7 @@
         published: false,
         distribution: '0',
         analysis: '0',
-        threat_level_id: worst === 2 ? '1' : worst === 1 ? '2' : '4',
+        threat_level_id: '4',
         Orgc: { name: opts.producer || PRODUCER_NAME },
         Tag: [{ name: 'tlp:amber' }],
         Attribute,
@@ -386,17 +378,19 @@
   }
 
   function hasEnrichment(rows) { return rows.some((r) => r.enrich); }
+  function hasContext(rows) { return rows.some((r) => r.ctx); }
 
   function buildCsv(iocs, opts = {}) {
     const rows = prepare(iocs);
     const cell = opts.csvCell || defaultCsvCell;
     const enriched = hasEnrichment(rows);
-    const head = enriched ? 'Value,Type,Verdict,Score,Sources' : 'Value,Type';
+    const labelled = hasContext(rows);
+    const head = ['Value', 'Type'].concat(labelled ? ['Context'] : [], enriched ? ['Evidence', 'Sources'] : []).join(',');
     return head + '\n' + rows.map((r) => {
-      const base = `${cell(displayValue(r, opts.defang))},${cell(r.type)}`;
-      if (!enriched) return base;
-      const e = r.enrich;
-      return `${base},${cell(e ? e.verdict : '')},${cell(e && e.score !== null ? e.score : '')},${cell(sourcesText(e))}`;
+      const cols = [cell(displayValue(r, opts.defang)), cell(r.type)];
+      if (labelled) cols.push(cell(contextText(r.ctx)));
+      if (enriched) cols.push(cell(r.enrich ? r.enrich.line : ''), cell(sourcesText(r.enrich)));
+      return cols.join(',');
     }).join('\n');
   }
 
@@ -404,10 +398,10 @@
     const rows = prepare(iocs);
     return JSON.stringify(rows.map((r) => {
       const out = { value: displayValue(r, opts.defang), type: r.type, category: r.category };
+      if (r.ctx) out.context = { label: r.ctx.label, detail: r.ctx.detail, lowPriority: r.ctx.lowPriority };
       if (r.enrich) {
-        out.verdict = r.enrich.verdict;
-        out.score = r.enrich.score;
-        out.sources = r.enrich.sources.map((s) => ({ provider: s.provider, name: s.name, status: s.status, verdict: s.verdict }));
+        out.evidence = r.enrich.line;
+        out.sources = r.enrich.sources.map((s) => ({ provider: s.provider, name: s.name, status: s.status, fact: s.fact }));
       }
       return out;
     }), null, 2);
@@ -416,12 +410,11 @@
   function buildMarkdown(iocs, opts = {}) {
     const rows = prepare(iocs);
     return rows.map((r) => {
-      const line = `- **${r.type}**: ${displayValue(r, opts.defang)}`;
+      const ctx = r.ctx ? ` [${contextText(r.ctx)}]` : '';
+      const line = `- **${r.type}**: ${displayValue(r, opts.defang)}${ctx}`;
       const e = r.enrich;
       if (!e) return line;
-      const score = e.score !== null ? `, score ${e.score}` : '';
-      const src = e.sources.length ? ` (${sourcesText(e)})` : '';
-      return `${line} | verdict **${e.verdict}**${score}${src}`;
+      return `${line} | ${e.line}`;
     }).join('\n');
   }
 
@@ -439,7 +432,7 @@
   }
 
   const api = {
-    FORMATS, DEFAULT_DEFANG, defangValue, shouldDefang, resolveDefang, iocKind, sourceVerdict,
+    FORMATS, DEFAULT_DEFANG, defangValue, shouldDefang, resolveDefang, iocKind, sourceFact,
     summarizeEnrichment, stixString, stixPattern, buildStixBundle, mispAttributeType, buildMispEvent,
     buildCsv, buildJson, buildMarkdown, build,
   };
