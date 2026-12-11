@@ -1,7 +1,7 @@
 // SOC Analyst Toolkit - Popup JavaScript
 "use strict";
 
-// Note: HTML escaping is provided by SOCToolkit#escapeHtml (popup.js:2010).
+// Note: HTML escaping is provided by SOCToolkit#escapeHtml (in the IOC helpers section).
 // Call sites in this file use `this.escapeHtml(...)` so the class method is
 // resolved; do not introduce a top-level `escapeHtml` that would shadow it.
 
@@ -191,9 +191,14 @@ class SOCToolkit {
   }
 
   async init() {
+    // Each init step is isolated (UI-1): one bad stored record must not abort
+    // the rest of init (OSINT sources, pending analysis, TLDs).
+    const step = (name, fn) => this._initStep(name, fn);
     // Version label reads from the manifest so it cannot drift from the release.
-    const versionLabel = document.getElementById('versionLabel');
-    if (versionLabel) versionLabel.textContent = `v${chrome.runtime.getManifest().version}`;
+    step('version label', () => {
+      const versionLabel = document.getElementById('versionLabel');
+      if (versionLabel) versionLabel.textContent = `v${chrome.runtime.getManifest().version}`;
+    });
 
     // The background opens the floating window at popup.html?float=1 and the
     // side panel at popup.html?panel=1; the toolbar popup loads without a
@@ -206,8 +211,10 @@ class SOCToolkit {
     }
     this.panelMode = new URLSearchParams(location.search).has('panel');
 
-    this.setupEventListeners();
-    this.setupSystemThemeListener(); // Listen for system theme changes
+    // Synchronous steps: _initStep runs fn before its first await, so these
+    // keep their original ordering relative to the pattern setup below.
+    step('event listeners', () => this.setupEventListeners());
+    step('system theme listener', () => this.setupSystemThemeListener());
     
     // Initialize patterns
     this.patterns = {
@@ -382,35 +389,35 @@ class SOCToolkit {
     ];
 
 
-    // Load critical settings first, TLDs lazily
+    // Load settings and the TLD list together. TLDs must be in place before
+    // any pending context-menu analysis runs (UI-2): the 23-entry fallback
+    // drops every IOC on a newer TLD. The import is a local file, so it is fast.
     await Promise.all([
-      this.loadSettings(),
-      this.loadSnippets(),
-      this.loadCustomOsintSources(),
-      this.loadAskAiConfig().then(cfg => this.applyAskAiConfigToUI(cfg))
+      step('load TLDs', () => this.loadTlds()),
+      step('load settings', () => this.loadSettings()),
+      step('load snippets', () => this.loadSnippets()),
+      step('load custom OSINT sources', () => this.loadCustomOsintSources()),
+      step('load Ask AI config', () => this.loadAskAiConfig().then(cfg => this.applyAskAiConfigToUI(cfg)))
     ]);
 
-    this.displaySnippets();
-    this.displayCustomOsintSources();
+    await step('render snippets', () => this.displaySnippets());
+    await step('render custom OSINT sources', () => this.displayCustomOsintSources());
 
     // Check for pending actions from context menu or background
-    await this.checkPendingAnalysis();
+    await step('pending analysis', () => this.checkPendingAnalysis());
 
     // Handle any legacy pending actions
-    chrome.storage.local.get(['pendingAction', 'pendingText'], (result) => {
+    await step('legacy pending action', () => chrome.storage.local.get(['pendingAction', 'pendingText'], (result) => {
       if (result.pendingAction && result.pendingText) {
         this.handlePendingAction(result.pendingAction, result.pendingText);
         chrome.storage.local.remove(['pendingAction', 'pendingText']);
       }
-    });
+    }));
 
     // Notes feature removed; drop orphaned data once.
-    chrome.storage.local.get(['investigationNotes'], (res) => {
+    await step('notes cleanup', () => chrome.storage.local.get(['investigationNotes'], (res) => {
       if (res.investigationNotes !== undefined) chrome.storage.local.remove(['investigationNotes']);
-    });
-
-    // Load TLDs lazily in the background
-    this.loadTlds();
+    }));
   }
 
   async loadTlds() {
@@ -2000,6 +2007,9 @@ class SOCToolkit {
     return new Promise((resolve) => {
       try {
         chrome.storage.local.get(['socSettings', 'savedIOCInput', 'lastAnalysisResults', 'cyberchefUrl', 'virustotalApiKey', 'ipinfoApiKey', 'abuseipdbApiKey', 'urlscanApiKey', 'scamalyticsUsername', 'scamalyticsApiKey', 'scamalyticsNode'], (res) => {
+          // A throw inside this callback would leave the promise pending
+          // forever and stall init (UI-1); always resolve.
+          try {
           const defaults = { autoAnalyze: true, enableGraph: true, theme: 'arc', autoEnrich: false, graphCollapsed: false, linksExpanded: false };
           const s = res.socSettings || defaults;
           this.autoAnalyze = s.autoAnalyze ?? true;
@@ -2087,7 +2097,9 @@ class SOCToolkit {
           const bulkPref = (res.socSettings && res.socSettings.bulkLinkPreference) || 'VirusTotal';
           const bulkSelect = document.getElementById('bulkLinkPreference');
           if (bulkSelect) bulkSelect.value = bulkPref;
-
+          } catch (err) {
+            console.error('Failed to apply settings:', err);
+          }
           resolve();
         });
       } catch (e) {
@@ -2258,7 +2270,9 @@ class SOCToolkit {
     return new Promise((resolve) => {
       try {
         chrome.storage.local.get(['snippets'], (res) => {
-          this.snippets = Array.isArray(res.snippets) ? res.snippets : [];
+          // Stored data may come from an old import: coerce every field to a
+          // string so rendering and search cannot throw (UI-1).
+          this.snippets = Array.isArray(res.snippets) ? res.snippets.map(normalizeSnippet).filter(Boolean) : [];
           resolve();
         });
       } catch (e) {
@@ -2587,6 +2601,9 @@ class SOCToolkit {
   }
 
   escapeHtml(str) {
+    // Coerce first: numbers, objects and null from stored/imported data used
+    // to throw here and take the whole render (and init) down (UI-1).
+    str = String(str ?? '');
     if (!str) return '';
     // Use a single regex with a lookup map for better performance
     const htmlEscapeMap = {
@@ -3530,6 +3547,21 @@ class SOCToolkit {
     this.displayCustomOsintSources();
     this.closeOsintEditor();
   }
+
+  // === popup: audit fixes (init, privacy, overlays, Ask AI, OSINT guard) ===
+
+  // Run one init step; log and continue on failure so a single bad record
+  // cannot abort init (UI-1).
+  async _initStep(name, fn) {
+    try {
+      return await fn();
+    } catch (e) {
+      console.error(`init: ${name} failed:`, e);
+      return undefined;
+    }
+  }
+
+  // === end popup ===
 
   // === IOC Graph Visualization ===
   generateIOCGraph(iocs) {
@@ -4862,6 +4894,25 @@ Type:   ${this.selectedFile.type || 'Unknown'}`;
 // Initialize the toolkit
 const toolkit = new SOCToolkit();
 
+// Coerce a stored or imported snippet to string fields. Returns null for
+// non-object entries. A numeric name or object content used to throw in
+// escapeHtml / search and abort popup init on every open (UI-1).
+function normalizeSnippet(s) {
+  if (!s || typeof s !== 'object' || Array.isArray(s)) return null;
+  const str = (v) => {
+    if (typeof v === 'string') return v;
+    if (v == null) return '';
+    if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+    if (Array.isArray(v) && v.every((x) => typeof x === 'string')) return v.join('\n');
+    try { return JSON.stringify(v); } catch (e) { return ''; }
+  };
+  const out = Object.assign({}, s, { name: str(s.name), content: str(s.content) });
+  for (const k of ['id', 'trigger', 'description']) {
+    if (k in s) out[k] = str(s[k]);
+  }
+  return out;
+}
+
 // --- Snippet preset helpers (module scope) ---
 const SNIPPET_PRESETS = {
   internal: {
@@ -4934,7 +4985,8 @@ function importSnippetsPreset(presetKey = 'internal', options = { merge: true })
         const parsed = JSON.parse(raw);
         const preset = SNIPPET_PRESETS[presetKey] || SNIPPET_PRESETS.internal;
         const imported = preset.import(parsed);
-        const normalized = imported.map(s => ({
+        // Imported JSON is untrusted: drop non-objects, coerce every field.
+        const normalized = imported.map(normalizeSnippet).filter(Boolean).map(s => ({
           id: s.id || `imp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           name: s.name || 'Unnamed',
           trigger: s.trigger || '',
