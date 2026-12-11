@@ -307,7 +307,7 @@ async function main() {
     assert.ok(menu.includes('<!-- f-export -->') && menu.includes('<!-- end f-export -->'));
   });
 
-  const ctx = await loadPopupToolkit(ROOT, { seed: { socSettings: { theme: 'dark', exportOptions: { defang: { misp: true } } } } });
+  const ctx = await loadPopupToolkit(ROOT, { seed: { socSettings: { theme: 'ember', exportOptions: { defang: { misp: true } } } } });
   const { toolkit, globals, storage } = ctx;
   const exportRow = (value, type, category) => ({
     dataset: { type: category },
@@ -362,7 +362,7 @@ async function main() {
     const s = await getSettings();
     assert.strictEqual(s.exportOptions.defang.csv, false);
     assert.strictEqual(s.exportOptions.defang.misp, true, 'other prefs kept');
-    assert.strictEqual(s.theme, 'dark', 'other socSettings keys kept');
+    assert.strictEqual(s.theme, 'ember', 'other socSettings keys kept');
   });
 
   await test('defang checkboxes reflect prefs and save on change', async () => {

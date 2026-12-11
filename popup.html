@@ -11,7 +11,9 @@
        Design tokens. Every theme defines the same semantic set; the
        components below only read these. Calm by design: muted surfaces,
        off-white text, and color reserved for verdicts, severity and the
-       primary action. Themes set data-theme on <body>.
+       primary action. Themes set data-theme on <body>. Every palette is
+       checked by tests/verify_theme_contrast.js (WCAG AA on every surface,
+       verdict colors apart under deuteranopia/protanopia).
        ================================================================ */
     :root {
       --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -40,14 +42,14 @@
       --line-strong: #343c47;
       --fg: #d3d9e0;
       --fg-muted: #9aa3ae;
-      --fg-subtle: #8a939e;
+      --fg-subtle: #9098a3;
       --accent: #82a7d4;
       --accent-fill: #36506d;
       --accent-fill-fg: #e3ebf5;
       --link: #8fb0d8;
-      --danger: #e07b7b;
-      --warn: #d4ab62;
-      --ok: #74b892;
+      --danger: #f28d88;
+      --warn: #e5be7a;
+      --ok: #9dd7b0;
       --t-ip: #7fa9d9;
       --t-domain: #79b79a;
       --t-url: #a99ad1;
@@ -59,179 +61,183 @@
       --t-mac: #73b3bd;
     }
 
-    /* Coffee: warm roast */
-    [data-theme="coffee"] {
-      --bg: #1a1311;
-      --surface: #211915;
-      --surface-2: #29201b;
-      --surface-3: #332822;
-      --line: #362b25;
-      --line-strong: #4a3c34;
-      --fg: #d9cbbf;
-      --fg-muted: #ab9c88;
-      --fg-subtle: #9e907d;
-      --accent: #c9b08a;
-      --accent-fill: #5a4632;
-      --accent-fill-fg: #f0e4d2;
-      --link: #a7c29b;
-      --danger: #e08a7f;
-      --warn: #dc9a62;
-      --ok: #a9b665;
-      --t-ip: #7daea3;
-      --t-domain: #a9b665;
-      --t-url: #d3869b;
-      --t-email: #e78a4e;
-      --t-hash: #ea6962;
-      --t-cve: #e78a4e;
-      --t-mitre: #b4a5d6;
-      --t-crypto: #d8a657;
-      --t-mac: #89b482;
+    /* Ember: warm low-blue dark for night shifts, amber accent */
+    [data-theme="ember"] {
+      --bg: #16120e;
+      --surface: #1c1713;
+      --surface-2: #231d18;
+      --surface-3: #2c251f;
+      --line: #2c251e;
+      --line-strong: #3f362d;
+      --fg: #ddd0bc;
+      --fg-muted: #ac9e8a;
+      --fg-subtle: #a29583;
+      --accent: #d4a868;
+      --accent-fill: #5b4429;
+      --accent-fill-fg: #f2e5cf;
+      --link: #d8b580;
+      --danger: #ed8e7e;
+      --warn: #e6be6a;
+      --ok: #abcfbb;
+      --t-ip: #9fb3c0;
+      --t-domain: #afbd8a;
+      --t-url: #c9a4b8;
+      --t-email: #d9b77a;
+      --t-hash: #e09a8a;
+      --t-cve: #dca274;
+      --t-mitre: #bfa8c4;
+      --t-crypto: #d4b46e;
+      --t-mac: #9dbcae;
     }
 
-    /* Monokai: olive dark, green accent toned down */
-    [data-theme="monokai"] {
-      --bg: #1e1f1c;
-      --surface: #252621;
-      --surface-2: #2c2d27;
-      --surface-3: #36372f;
-      --line: #34352e;
-      --line-strong: #49483e;
-      --fg: #e4e4da;
-      --fg-muted: #aaa792;
-      --fg-subtle: #a29f8a;
-      --accent: #a3c96a;
-      --accent-fill: #4a5a2c;
-      --accent-fill-fg: #eef5dc;
-      --link: #86c9d6;
-      --danger: #ef7f9b;
-      --warn: #e2a55f;
-      --ok: #a6c96a;
-      --t-ip: #66d9ef;
-      --t-domain: #a6e22e;
-      --t-url: #ae81ff;
-      --t-email: #fd971f;
-      --t-hash: #f92672;
-      --t-cve: #fd971f;
-      --t-mitre: #ae81ff;
-      --t-crypto: #e6db74;
-      --t-mac: #a6e22e;
+    /* Graphite: neutral cool grey dark, quiet teal accent */
+    [data-theme="graphite"] {
+      --bg: #19191a;
+      --surface: #1f1f21;
+      --surface-2: #262628;
+      --surface-3: #2f2f32;
+      --line: #2e2e31;
+      --line-strong: #424245;
+      --fg: #dcdcdd;
+      --fg-muted: #a9a9ad;
+      --fg-subtle: #9d9da1;
+      --accent: #7fb8b2;
+      --accent-fill: #2f5450;
+      --accent-fill-fg: #e1efed;
+      --link: #8fbcc8;
+      --danger: #ec9397;
+      --warn: #ebc575;
+      --ok: #94dbc4;
+      --t-ip: #8fb0d2;
+      --t-domain: #8fbf9f;
+      --t-url: #b3a3d3;
+      --t-email: #cfb47c;
+      --t-hash: #d9969d;
+      --t-cve: #d6a07c;
+      --t-mitre: #bea4cf;
+      --t-crypto: #cbae7c;
+      --t-mac: #80b9bf;
     }
 
-    /* Oceanic: deep sea blue-grey */
-    [data-theme="oceanic"] {
-      --bg: #1b2b34;
-      --surface: #213039;
-      --surface-2: #283a45;
-      --surface-3: #31444f;
-      --line: #304350;
-      --line-strong: #4a5864;
-      --fg: #cdd3de;
-      --fg-muted: #a7adba;
-      --fg-subtle: #a1a9b5;
-      --accent: #6fb7b6;
-      --accent-fill: #2f5a5e;
-      --accent-fill-fg: #e2f1f0;
-      --link: #93b5dc;
-      --danger: #f0868c;
-      --warn: #ec9a6a;
-      --ok: #99c794;
-      --t-ip: #6699cc;
-      --t-domain: #99c794;
-      --t-url: #c594c5;
-      --t-email: #f99157;
-      --t-hash: #ec5f67;
-      --t-cve: #f99157;
-      --t-mitre: #c594c5;
-      --t-crypto: #fac863;
-      --t-mac: #5fb3b3;
+    /* Dusk: soft dim mid-dark blue-violet, periwinkle accent */
+    [data-theme="dusk"] {
+      --bg: #22252d;
+      --surface: #272a33;
+      --surface-2: #2d313b;
+      --surface-3: #353944;
+      --line: #343843;
+      --line-strong: #474c59;
+      --fg: #e1e3ea;
+      --fg-muted: #b4b8c4;
+      --fg-subtle: #abb0bc;
+      --accent: #a9b6ee;
+      --accent-fill: #454e78;
+      --accent-fill-fg: #eceffb;
+      --link: #a9c1ec;
+      --danger: #faaca3;
+      --warn: #f4d698;
+      --ok: #b4eadc;
+      --t-ip: #9ebde6;
+      --t-domain: #9fcfaa;
+      --t-url: #c5b2e6;
+      --t-email: #e0c48a;
+      --t-hash: #eda6ac;
+      --t-cve: #e8b08c;
+      --t-mitre: #cdb0e0;
+      --t-crypto: #dcc187;
+      --t-mac: #93cdd0;
     }
 
-    /* Solarized: base03 surfaces, quiet cyan accent */
-    [data-theme="solarized"] {
-      --bg: #002b36;
-      --surface: #04313d;
-      --surface-2: #073642;
-      --surface-3: #0d4350;
-      --line: #0c3f4b;
-      --line-strong: #1f5866;
-      --fg: #c3cdcc;
-      --fg-muted: #9fb0b2;
-      --fg-subtle: #90a5a8;
-      --accent: #4db0a6;
-      --accent-fill: #155f63;
-      --accent-fill-fg: #e3f1ee;
-      --link: #6cb2e2;
-      --danger: #f2837a;
-      --warn: #e3955f;
-      --ok: #a2b23a;
-      --t-ip: #4f9fdc;
-      --t-domain: #9cad2a;
-      --t-url: #e2649e;
-      --t-email: #e07a4a;
-      --t-hash: #ec6461;
-      --t-cve: #e07a4a;
-      --t-mitre: #8f93d8;
-      --t-crypto: #c9a033;
-      --t-mac: #3fb8ad;
+    /* Paper: warm off-white light, ink-teal accent */
+    [data-theme="paper"] {
+      --bg: #ebe5da;
+      --surface: #f3eee5;
+      --surface-2: #e6dfd2;
+      --surface-3: #ddd5c6;
+      --line: #d9d0c0;
+      --line-strong: #bfb4a1;
+      --fg: #2e2923;
+      --fg-muted: #584f44;
+      --fg-subtle: #5f5649;
+      --accent: #265758;
+      --accent-fill: #2e6a6c;
+      --accent-fill-fg: #f4efe6;
+      --link: #2b5f82;
+      --danger: #691813;
+      --warn: #6d4a00;
+      --ok: #255b46;
+      --t-ip: #2f5f8a;
+      --t-domain: #3c6531;
+      --t-url: #6c4a8a;
+      --t-email: #7a5410;
+      --t-hash: #9a3a42;
+      --t-cve: #8c491e;
+      --t-mitre: #74478a;
+      --t-crypto: #715711;
+      --t-mac: #29636c;
     }
 
-    /* Earth: stone neutrals, ochre accent */
-    [data-theme="earth"] {
-      --bg: #1c1917;
-      --surface: #221f1d;
-      --surface-2: #292524;
-      --surface-3: #33302d;
-      --line: #34302d;
-      --line-strong: #4a4541;
-      --fg: #e0dcd8;
-      --fg-muted: #aaa39d;
-      --fg-subtle: #9c948e;
-      --accent: #c9a26b;
-      --accent-fill: #5c4a30;
-      --accent-fill-fg: #f3eadb;
-      --link: #9fb6d2;
-      --danger: #e07a6f;
-      --warn: #d9a54e;
-      --ok: #8cbf7a;
-      --t-ip: #7fa6d6;
-      --t-domain: #7cbf8e;
-      --t-url: #b096d6;
-      --t-email: #d6b46a;
-      --t-hash: #d9837b;
-      --t-cve: #d6935f;
-      --t-mitre: #c492c9;
-      --t-crypto: #d1b05f;
-      --t-mac: #6fbfa8;
+    /* Frost: cool grey-blue light, slate-blue accent */
+    [data-theme="frost"] {
+      --bg: #e4e8ed;
+      --surface: #eef1f4;
+      --surface-2: #e0e5eb;
+      --surface-3: #d5dbe2;
+      --line: #d2d8e0;
+      --line-strong: #b3bcc7;
+      --fg: #1f2731;
+      --fg-muted: #4a5563;
+      --fg-subtle: #515c6a;
+      --accent: #2d5483;
+      --accent-fill: #335f94;
+      --accent-fill-fg: #eef2f7;
+      --link: #2d5b91;
+      --danger: #67171c;
+      --warn: #704c00;
+      --ok: #1c5c58;
+      --t-ip: #2c5c92;
+      --t-domain: #2e6844;
+      --t-url: #5f4a96;
+      --t-email: #775410;
+      --t-hash: #9c3448;
+      --t-cve: #8b4720;
+      --t-mitre: #6c468f;
+      --t-crypto: #6f5a14;
+      --t-mac: #1f6672;
     }
 
-    /* Midnight: near-black, amber accent dimmed */
-    [data-theme="midnight"] {
-      --bg: #0a0e14;
-      --surface: #0f141b;
-      --surface-2: #151a22;
-      --surface-3: #1d2430;
-      --line: #1c222c;
-      --line-strong: #2c3444;
-      --fg: #c4c2bb;
-      --fg-muted: #8f98a7;
-      --fg-subtle: #818a9a;
-      --accent: #e0bd7c;
-      --accent-fill: #574828;
-      --accent-fill-fg: #f6ead0;
-      --link: #74c2d6;
-      --danger: #e98a7e;
-      --warn: #eaa76c;
-      --ok: #aed37f;
-      --t-ip: #5ccfe6;
-      --t-domain: #bae67e;
-      --t-url: #d4bfff;
-      --t-email: #ffd580;
-      --t-hash: #f28779;
-      --t-cve: #ffd580;
-      --t-mitre: #d4bfff;
-      --t-crypto: #ffcc66;
-      --t-mac: #73d0ff;
+    /* Contrast: high-contrast near-black, bright but soft text (AAA) */
+    [data-theme="contrast"] {
+      --bg: #0c0d0f;
+      --surface: #121417;
+      --surface-2: #181b1f;
+      --surface-3: #20242a;
+      --line: #3a4049;
+      --line-strong: #6a727e;
+      --fg: #efede8;
+      --fg-muted: #cdd0d4;
+      --fg-subtle: #c0c4ca;
+      --accent: #9ccaf5;
+      --accent-fill: #bcdcf7;
+      --accent-fill-fg: #0f1720;
+      --link: #a8d0f5;
+      --danger: #f99f95;
+      --warn: #f5cf73;
+      --ok: #9ce8cc;
+      --t-ip: #a8ccf2;
+      --t-domain: #a8deb0;
+      --t-url: #d1bdf5;
+      --t-email: #f0cf8e;
+      --t-hash: #f7aeb2;
+      --t-cve: #f3b98e;
+      --t-mitre: #dbbaf0;
+      --t-crypto: #ecd18e;
+      --t-mac: #9edbe0;
     }
+
+    /* Light palettes: native controls, scrollbars and form widgets follow. */
+    [data-theme="paper"],
+    [data-theme="frost"] { color-scheme: light; }
 
     /* Legacy aliases. popup.js inline styles and the graph read these
        names (the graph from <html>, themes from <body>), so they are
@@ -2816,12 +2822,12 @@
               <select id="themeSelect" class="settings-select">
                 <option value="system">Auto (System)</option>
                 <option value="arc">Arc (Default)</option>
-                <option value="coffee">Coffee</option>
-                <option value="monokai">Monokai</option>
-                <option value="oceanic">Oceanic</option>
-                <option value="solarized">Solarized</option>
-                <option value="earth">Earth</option>
-                <option value="midnight">Midnight</option>
+                <option value="ember">Ember (warm, night shift)</option>
+                <option value="graphite">Graphite</option>
+                <option value="dusk">Dusk</option>
+                <option value="paper">Paper (light)</option>
+                <option value="frost">Frost (light)</option>
+                <option value="contrast">High Contrast</option>
               </select>
             </div>
           </div>

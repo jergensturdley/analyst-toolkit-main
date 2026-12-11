@@ -137,6 +137,25 @@ const AUTO_ENRICH_CAP = 5; // ponytail: fixed cap; expose in settings only if qu
 // Regex tester budget (UI-3): patterns run in regex_worker.js and the worker
 // is terminated after REGEX_TIMEOUT_MS; input text is capped so a huge paste
 // cannot stall the worker hand-off either.
+// Themes the picker offers ('system' follows the OS: Arc dark, Paper light).
+// Keys are stored in socSettings.theme. Retired keys map to the nearest
+// current palette so a saved choice never lands on a missing theme.
+const THEME_KEYS = ['system', 'arc', 'ember', 'graphite', 'dusk', 'paper', 'frost', 'contrast'];
+const LEGACY_THEME_MAP = {
+  coffee: 'ember',      // warm roast -> warm low-blue dark
+  earth: 'ember',       // stone/ochre -> warm low-blue dark
+  monokai: 'graphite',  // olive-neutral dark -> neutral graphite
+  oceanic: 'dusk',      // blue-grey mid-dark -> dusk
+  solarized: 'dusk',    // teal mid-dark -> dusk
+  midnight: 'arc',      // cool near-black -> Arc
+  dark: 'arc',
+  light: 'paper',
+};
+function normalizeThemeKey(key) {
+  if (THEME_KEYS.includes(key)) return key;
+  return Object.prototype.hasOwnProperty.call(LEGACY_THEME_MAP, key) ? LEGACY_THEME_MAP[key] : 'arc';
+}
+
 const REGEX_TIMEOUT_MS = 500;
 const REGEX_TEXT_LIMIT = 200000;
 
@@ -2336,7 +2355,12 @@ class SOCToolkit {
           this.enableGraph = s.enableGraph ?? true;
           this.graphCollapsed = s.graphCollapsed ?? false;
           this.linksExpanded = s.linksExpanded ?? false;
-          this.currentTheme = s.theme ?? 'arc';
+          this.currentTheme = normalizeThemeKey(s.theme ?? 'arc');
+          // Persist a migrated theme key (retired palette or garbage) so the
+          // stored settings match what the picker shows.
+          if (res.socSettings && res.socSettings.theme !== undefined && res.socSettings.theme !== this.currentTheme) {
+            chrome.storage.local.set({ socSettings: Object.assign({}, res.socSettings, { theme: this.currentTheme }) });
+          }
           this.osintLinksBackground = s.osintLinksBackground ?? true;
           this.navLayout = s.navLayout === 'sidebar' ? 'sidebar' : 'tabs';
           this.actionOpensPanel = s.actionOpensPanel ?? false;
@@ -2572,6 +2596,7 @@ class SOCToolkit {
 
   // === Theme Management ===
   applyTheme(themeName) {
+    themeName = normalizeThemeKey(themeName);
     // Remove existing theme data attributes
     document.body.removeAttribute('data-theme');
 
@@ -2581,8 +2606,7 @@ class SOCToolkit {
     let applied = themeName;
     if (themeName === 'system') {
       const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-      // Use arc for dark mode, coffee for light mode
-      applied = prefersDark ? 'arc' : 'coffee';
+      applied = prefersDark ? 'arc' : 'paper';
     }
 
     // Apply new theme (if not arc/default)
@@ -2591,6 +2615,67 @@ class SOCToolkit {
     }
 
     this.currentTheme = themeName;
+    // A graph already on screen picks up the new palette in place.
+    if (this.iocGraph && typeof this.iocGraph.setOptions === 'function') {
+      try { this.iocGraph.setOptions(this._graphThemeOptions()); } catch (e) { /* graph torn down */ }
+    }
+  }
+
+  // Graph colors from the active theme's tokens. Themes set data-theme on
+  // <body>, so read the computed tokens there (not <html>, which only ever
+  // carries Arc's values).
+  _graphThemeOptions() {
+    const css = (typeof getComputedStyle === 'function' && document.body) ? getComputedStyle(document.body) : null;
+    const v = (name, fallback) => (css && css.getPropertyValue(name).trim()) || fallback;
+    const fg = v('--fg', '#d3d9e0');
+    const bg = v('--bg', '#121519');
+    const accent = v('--accent', '#82a7d4');
+    const group = (fill, border) => ({
+      color: {
+        background: fill, border,
+        highlight: { background: fill, border: accent },
+        hover: { background: fill, border: accent },
+      },
+    });
+    // Nodes are grouped by IOC category. Mirror the list's type colors
+    // (.type-* rules in popup.html) so a node matches its row, and cover
+    // every category: an unlisted group would fall back to vis-network's
+    // own saturated palette.
+    const CATEGORY_TOKEN = {
+      ip: '--t-ip', network: '--t-ip',
+      domain: '--t-domain', host: '--t-domain',
+      url: '--t-url', onion: '--t-url', extension: '--t-url',
+      email: '--t-email', identity: '--t-email',
+      hash: '--t-hash', fingerprint: '--t-hash',
+      cve: '--t-cve', cwe: '--t-cve',
+      mitre: '--t-mitre',
+      crypto: '--t-crypto', file: '--t-crypto', registry: '--t-crypto',
+      mac: '--t-mac', cloud: '--t-mac',
+      guid: '--fg-subtle', token: '--fg-subtle', useragent: '--fg-subtle',
+    };
+    const groups = {};
+    for (const [cat, token] of Object.entries(CATEGORY_TOKEN)) {
+      const c = v(token, '#9098a3');
+      groups[cat] = group(c, c);
+    }
+    // Enrichment pivots (ASN, geo, reputation, classification) and fallback.
+    groups.asn = group(v('--t-mac', '#73b3bd'), v('--t-ip', '#7fa9d9'));
+    groups.geo = group(v('--link', '#8fb0d8'), accent);
+    groups.reputation = group(v('--danger', '#f28d88'), v('--danger', '#f28d88'));
+    groups.malware = group(v('--danger', '#f28d88'), v('--danger', '#f28d88'));
+    groups.classification = group(v('--t-mitre', '#b99ccf'), v('--t-mitre', '#b99ccf'));
+    groups.unknown = group(v('--fg-subtle', '#9098a3'), v('--line-strong', '#343c47'));
+    // Any group not listed here (a new enrichment node type) takes the
+    // neutral node color instead of vis-network's built-in palette.
+    groups.useDefaultGroups = false;
+    return {
+      nodes: { font: { color: fg, strokeWidth: 0 }, color: groups.unknown.color },
+      edges: {
+        color: { color: v('--fg-subtle', '#9098a3'), highlight: accent, hover: accent },
+        font: { color: v('--fg-muted', '#9aa3ae'), strokeColor: bg, strokeWidth: 3 },
+      },
+      groups,
+    };
   }
 
   // Setup system theme change listener
@@ -5794,33 +5879,23 @@ class SOCToolkit {
       }
     });
 
-    // Configure visualization options
-    const cssVars = getComputedStyle(document.documentElement);
-    const cssVar = (name, fallback) => cssVars.getPropertyValue(name).trim() || fallback;
+    // Configure visualization options (colors come from the active theme)
+    const themed = this._graphThemeOptions();
     const options = {
       nodes: {
         shape: 'dot',
         size: 16,
-        font: { color: '#ffffff' },
+        font: themed.nodes.font,
+        color: themed.nodes.color,
         borderWidth: 2
       },
       edges: {
-        color: { color: '#9ca3af' },
+        color: themed.edges.color,
+        font: themed.edges.font,
         width: 2,
         arrows: { to: { enabled: true, scaleFactor: 0.5 } }
       },
-      groups: {
-        ip:             { color: { background: cssVar('--type-ip-border',         '#3b82f6'), border: cssVar('--type-ip-border',         '#2563eb') } },
-        domain:         { color: { background: cssVar('--type-domain-border',     '#10b981'), border: cssVar('--type-domain-border',     '#059669') } },
-        url:            { color: { background: cssVar('--type-url-border',        '#8b5cf6'), border: cssVar('--type-url-border',        '#7c3aed') } },
-        email:          { color: { background: cssVar('--type-email-border',      '#f59e0b'), border: cssVar('--type-email-border',      '#d97706') } },
-        hash:           { color: { background: cssVar('--type-hash-border',       '#ef4444'), border: cssVar('--type-hash-border',       '#dc2626') } },
-        asn:            { color: { background: cssVar('--type-ip-text',           '#14b8a6'), border: cssVar('--type-ip-border',         '#0d9488') } },
-        geo:            { color: { background: cssVar('--osint-link-color',       '#38bdf8'), border: cssVar('--button-active',          '#0ea5e9') } },
-        reputation:     { color: { background: cssVar('--type-hash-border',       '#f43f5e'), border: cssVar('--danger-color',           '#be123c') } },
-        classification: { color: { background: cssVar('--type-mitre-border',      '#a855f7'), border: cssVar('--type-mitre-border',      '#7c3aed') } },
-        unknown:        { color: { background: cssVar('--border-primary',         '#6b7280'), border: cssVar('--bg-accent-dark',         '#4b5563') } }
-      },
+      groups: themed.groups,
       physics: {
         enabled: true,
         stabilization: { iterations: 100 }
