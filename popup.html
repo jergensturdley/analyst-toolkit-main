@@ -1725,181 +1725,6 @@
       transform: scale(0.995);
     }
 
-    /* Tool cards (Tools tab): resizable bodies with a bottom drag grip.
-       overflow-y keeps fixed-height bodies from spilling or clipping
-       content taller than the persisted height. */
-    .tool-card-body {
-      position: relative;
-      overflow-y: auto;
-    }
-
-    /* Growing the card grows the working area */
-    .tool-card-body textarea {
-      flex: 1;
-    }
-
-    .tool-card-grip {
-      /* Sticky (not absolute) so the grip stays reachable when the body
-         scrolls; it rides the bottom of the visible body during overflow. */
-      position: sticky;
-      bottom: 0;
-      flex: none;
-      height: 7px;
-      cursor: ns-resize;
-      /* Claim vertical drags for resizing; otherwise touch scrolling
-         fires pointercancel and the drag dies. */
-      touch-action: none;
-      background: var(--border-secondary);
-      opacity: 0.4;
-      transition: opacity 0.15s;
-    }
-
-    .tool-card-grip:hover {
-      opacity: 1;
-      background: var(--button-active);
-    }
-
-    /* Tool card summaries: shared collapse affordance, no inline styles.
-       The chevron rotates when the card is closed. */
-    details.settings-section > summary.tool-card-summary {
-      cursor: pointer;
-      list-style: none;
-      user-select: none;
-    }
-
-    details.settings-section > summary.tool-card-summary .fa-chevron-down {
-      margin-left: auto;
-      font-size: 11px;
-      color: var(--text-secondary);
-      transition: transform 0.15s;
-    }
-
-    details.settings-section:not([open]) > summary.tool-card-summary .fa-chevron-down {
-      transform: rotate(-90deg);
-    }
-
-    /* Command Line Analyzer findings */
-    .cmdline-finding {
-      border: 1px solid var(--border-primary);
-      border-radius: 6px;
-      padding: 8px 10px;
-      margin-bottom: 8px;
-      background: var(--bg-accent);
-    }
-    .cmdline-finding-head {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-      margin-bottom: 4px;
-    }
-    .cmdline-mitre {
-      font-size: 10px;
-      color: var(--osint-link-color);
-      text-decoration: none;
-      margin-left: auto;
-    }
-    .cmdline-mitre:hover { text-decoration: underline; }
-    .cmdline-why { font-size: 12px; color: var(--text-secondary); line-height: 1.45; }
-    .cmdline-ioc {
-      display: flex;
-      align-items: baseline;
-      gap: 8px;
-      flex-wrap: wrap;
-      margin-top: 4px;
-    }
-    .cmdline-ioc-value {
-      font-family: 'Courier New', monospace;
-      font-size: 11px;
-      color: var(--text-primary);
-      background: var(--bg-primary);
-      border: 1px solid var(--border-primary);
-      border-radius: 3px;
-      padding: 2px 6px;
-      word-break: break-all;
-    }
-    .cmdline-ioc-links { display: inline-flex; flex-wrap: wrap; gap: 4px; }
-    .cmdline-iocs-head {
-      font-size: 11px;
-      text-transform: uppercase;
-      letter-spacing: 0.4px;
-      color: var(--text-secondary);
-      margin: 10px 0 4px;
-    }
-    .cmdline-decoded { white-space: pre-wrap; max-height: 200px; overflow-y: auto; }
-    .cmdline-snippet {
-      display: block;
-      margin-top: 6px;
-      font-family: 'Courier New', monospace;
-      font-size: 11px;
-      color: var(--text-primary);
-      background: var(--bg-primary);
-      border: 1px solid var(--border-secondary);
-      border-radius: 4px;
-      padding: 4px 6px;
-      word-break: break-all;
-    }
-    .cmdline-score { font-size: 11px; color: var(--text-secondary); margin-left: 8px; }
-
-    /* Screen-reader summary line for live regex results; the match list
-       itself stays out of the live region so SR users hear one line,
-       not the whole dump, per run. */
-    #regexStatus {
-      color: var(--text-secondary);
-      font-size: 12px;
-    }
-
-    .file-hash-controls {
-      display: flex;
-      gap: 8px;
-      align-items: center;
-      margin-bottom: 8px;
-    }
-
-    .file-hash-controls .btn {
-      padding: 6px 10px;
-      font-size: 11px;
-    }
-
-    .file-hash-filename {
-      color: var(--text-secondary);
-      font-size: 11px;
-      flex: 1;
-      font-family: 'Courier New', monospace;
-    }
-
-    .file-hash-results {
-      display: none;
-      margin-top: 8px;
-      padding: 8px;
-      background: linear-gradient(135deg, var(--bg-accent), var(--bg-accent-dark));
-      border-radius: 4px;
-      border: 1px solid var(--border-primary);
-    }
-
-    .file-hash-results .hash-label {
-      color: var(--text-secondary);
-      font-size: 11px;
-      margin-bottom: 6px;
-      font-family: 'Courier New', monospace;
-    }
-
-    .file-hash-output {
-      color: var(--text-primary);
-      font-size: 10px;
-      font-family: 'Courier New', monospace;
-      white-space: pre-wrap;
-      text-shadow: 0 0 3px var(--text-shadow);
-      max-height: 80px;
-      overflow-y: auto;
-    }
-
-    .file-hash-results .btn {
-      padding: 4px 8px;
-      font-size: 10px;
-      margin-top: 6px;
-    }
-
     /* Rate limit status styles */
     .rate-limit-row {
       display: flex;
@@ -2131,6 +1956,344 @@
       font-size: 11px;
       color: var(--text-primary);
     }
+
+    /* ================================================================
+       Sections (tool cards, Cases, settings groups) and the Tools tab
+       ================================================================ */
+    .settings-section {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--r-lg);
+      margin-bottom: 10px;
+      overflow: hidden;
+      scroll-margin-top: 8px;
+    }
+
+    .settings-section-header {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 36px;
+      padding: 0 12px;
+      background: transparent;
+      border-bottom: 1px solid var(--line);
+      font-size: var(--fs-sm);
+      font-weight: 600;
+      color: var(--fg);
+    }
+    .settings-section-header > i:first-child { color: var(--fg-subtle); font-size: 11px; width: 14px; text-align: center; }
+    .settings-section-header .settings-hint { font-weight: 400; }
+    .settings-section-actions { margin-left: auto; display: flex; gap: 6px; }
+
+    .settings-section-body {
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      background: transparent;
+    }
+
+    /* Collapsible cards: shared summary affordance, no inline styles.
+       The chevron rotates when the card is closed. */
+    details.settings-section > summary.tool-card-summary {
+      cursor: pointer;
+      list-style: none;
+      user-select: none;
+      transition: background var(--dur) var(--ease);
+    }
+    details.settings-section > summary.tool-card-summary::-webkit-details-marker { display: none; }
+    details.settings-section > summary.tool-card-summary:hover { background: var(--surface-2); }
+    details.settings-section:not([open]) > summary.tool-card-summary { border-bottom-color: transparent; }
+    details.settings-section > summary.tool-card-summary .fa-chevron-down {
+      margin-left: auto;
+      font-size: 10px;
+      color: var(--fg-subtle);
+      transition: transform var(--dur) var(--ease);
+    }
+    details.settings-section:not([open]) > summary.tool-card-summary .fa-chevron-down {
+      transform: rotate(-90deg);
+    }
+    .summary-aside { margin-left: auto; font-weight: 400; }
+    .summary-aside + .fa-chevron-down { margin-left: 8px !important; }
+
+    .settings-row-inline {
+      display: flex;
+      align-items: center;
+      gap: 8px 10px;
+      flex-wrap: wrap;
+    }
+    .settings-row-inline.stack { flex-direction: column; align-items: stretch; gap: 4px; }
+
+    .settings-label {
+      font-size: var(--fs-sm);
+      color: var(--fg-muted);
+      min-width: 128px;
+    }
+
+    .settings-check,
+    .settings-radio {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: var(--fs-sm);
+      color: var(--fg);
+      cursor: pointer;
+      line-height: 1.35;
+    }
+
+    .settings-label-block {
+      display: block;
+      font-size: var(--fs-xs);
+      font-weight: 500;
+      color: var(--fg-muted);
+      margin-bottom: 4px;
+    }
+
+    .settings-input {
+      flex: 1;
+      min-width: 150px;
+      height: var(--ctl-h);
+      padding: 0 9px;
+    }
+    .settings-input.wide { width: 100%; }
+    .settings-input-mono { font-family: var(--font-mono); font-size: var(--fs-xs); }
+    textarea.settings-input-mono { font-size: var(--fs-xs); }
+
+    .settings-select {
+      height: var(--ctl-h);
+      padding: 0 6px;
+      max-width: 100%;
+    }
+
+    .settings-hint {
+      font-size: var(--fs-xs);
+      color: var(--fg-muted);
+      line-height: 1.45;
+    }
+    .settings-hint.error, .tool-error { color: var(--danger); }
+    .settings-hint.warn { color: var(--warn); }
+
+    /* Generic key/value list (regex matches, unfurl rows, cases). */
+    .settings-shortcuts-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .settings-shortcut-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding: 4px 8px;
+      background: var(--surface-2);
+      border-radius: var(--r-sm);
+      font-size: var(--fs-xs);
+      min-height: 26px;
+    }
+    .settings-shortcut-row > span:first-child { color: var(--fg-muted); }
+    .settings-shortcut-row > span:last-child { color: var(--fg); overflow-wrap: anywhere; text-align: right; }
+    .settings-shortcut-row.error, .settings-shortcut-row.error > span { color: var(--danger); }
+
+    /* Tool cards: resizable bodies with a bottom drag grip. overflow-y
+       keeps fixed-height bodies from spilling or clipping content taller
+       than the persisted height. */
+    .tool-card-body {
+      position: relative;
+      overflow-y: auto;
+      padding-bottom: 0;
+    }
+    /* Growing the card grows the working area */
+    .tool-card-body textarea { flex: 1; }
+    .tool-textarea { min-height: 70px; }
+    .tool-textarea.short { min-height: 56px; }
+    .tool-output { max-height: 160px; }
+    .regex-flags { max-width: 70px; flex: 0 0 70px; min-width: 0; }
+
+    .tool-card-grip {
+      /* Sticky (not absolute) so the grip stays reachable when the body
+         scrolls; it rides the bottom of the visible body during overflow. */
+      position: sticky;
+      bottom: 0;
+      flex: none;
+      height: 10px;
+      margin: 0 -12px;
+      cursor: ns-resize;
+      /* Claim vertical drags for resizing; otherwise touch scrolling
+         fires pointercancel and the drag dies. */
+      touch-action: none;
+      background: var(--surface);
+    }
+    .tool-card-grip::after {
+      content: "";
+      position: absolute;
+      left: 50%;
+      top: 3px;
+      width: 32px;
+      height: 3px;
+      margin-left: -16px;
+      border-radius: 2px;
+      background: var(--line-strong);
+      transition: background var(--dur) var(--ease);
+    }
+    .tool-card-grip:hover::after { background: var(--fg-subtle); }
+
+    /* Shared output well (transform, file hashes, case compare). */
+    .file-hash-output {
+      color: var(--fg);
+      font-size: var(--fs-xs);
+      font-family: var(--font-mono);
+      line-height: 1.5;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      max-height: 80px;
+      overflow-y: auto;
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: var(--r-md);
+      padding: 6px 8px;
+    }
+    .file-hash-output:empty { display: none; }
+
+    /* Command Line Analyzer */
+    #cmdLineVerdict { display: inline-flex; align-items: center; gap: 8px; }
+    .cmdline-score { font-size: var(--fs-xs); color: var(--fg-muted); }
+
+    .cmdline-finding {
+      border: 1px solid var(--line);
+      border-radius: var(--r-md);
+      padding: 8px 10px 9px;
+      background: var(--surface-2);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .cmdline-finding-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: var(--fs-sm);
+      color: var(--fg);
+    }
+    .cmdline-finding-head b { font-weight: 600; }
+    .cmdline-sev {
+      --vc: var(--fg-muted);
+      flex: none;
+      min-width: 58px;
+      height: 18px;
+      padding: 0 6px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: var(--r-sm);
+      font-size: var(--fs-2xs);
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--vc);
+      background: color-mix(in srgb, var(--vc) 12%, transparent);
+      border: 1px solid color-mix(in srgb, var(--vc) 28%, transparent);
+    }
+    .sev-critical .cmdline-sev { --vc: var(--danger); border-color: color-mix(in srgb, var(--danger) 60%, transparent); font-weight: 700; }
+    .sev-high .cmdline-sev { --vc: var(--danger); }
+    .sev-medium .cmdline-sev { --vc: var(--warn); }
+    .sev-low .cmdline-sev,
+    .sev-info .cmdline-sev,
+    .sev-none .cmdline-sev { --vc: var(--fg-muted); background: var(--surface-3); border-color: transparent; }
+    .cmdline-mitre {
+      font-family: var(--font-mono);
+      font-size: var(--fs-2xs);
+      color: var(--link);
+      text-decoration: none;
+      margin-left: auto;
+    }
+    .cmdline-mitre:hover { text-decoration: underline; }
+    .cmdline-why { font-size: var(--fs-sm); color: var(--fg-muted); line-height: 1.45; }
+    .cmdline-snippet {
+      display: block;
+      margin-top: 2px;
+      font-family: var(--font-mono);
+      font-size: var(--fs-xs);
+      line-height: 1.5;
+      color: var(--fg);
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: var(--r-sm);
+      padding: 4px 7px;
+      word-break: break-all;
+    }
+    .cmdline-decoded { white-space: pre-wrap; max-height: 200px; overflow-y: auto; }
+    .cmdline-hit-iocs, .cmdline-global-iocs { flex-direction: column; gap: 4px; margin: 2px 0 0; }
+    .cmdline-ioc {
+      display: flex;
+      align-items: center;
+      gap: 6px 8px;
+      flex-wrap: wrap;
+    }
+    .cmdline-ioc-value {
+      font-family: var(--font-mono);
+      font-size: var(--fs-xs);
+      color: var(--fg);
+      padding: 1px 0;
+      word-break: break-all;
+    }
+    .cmdline-ioc-value::before {
+      content: "";
+      display: inline-block;
+      width: 5px;
+      height: 5px;
+      margin: 0 7px 1px 1px;
+      border-radius: 1px;
+      background: var(--fg-subtle);
+    }
+    .cmdline-ioc-links { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+    .cmdline-ioc-links .osint-link { height: 20px; font-size: var(--fs-2xs); padding: 0 6px; }
+    .cmdline-iocs-head {
+      font-size: var(--fs-xs);
+      font-weight: 600;
+      color: var(--fg-muted);
+      margin: 8px 0 2px;
+    }
+
+    /* Screen-reader summary line for live regex results; the match list
+       itself stays out of the live region so SR users hear one line,
+       not the whole dump, per run. */
+    #regexStatus {
+      color: var(--fg-muted);
+      font-size: var(--fs-xs);
+    }
+    #regexStatus:empty { display: none; }
+
+    /* File hash */
+    .file-hash-controls {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .file-hash-filename {
+      color: var(--fg-muted);
+      font-size: var(--fs-xs);
+      flex: 1;
+      min-width: 0;
+      font-family: var(--font-mono);
+      overflow-wrap: anywhere;
+    }
+    .file-hash-results {
+      display: none;
+      padding: 8px 10px;
+      background: var(--surface-2);
+      border-radius: var(--r-md);
+      border: 1px solid var(--line);
+    }
+    .file-hash-results .hash-label {
+      color: var(--fg-muted);
+      font-size: var(--fs-xs);
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+    .file-hash-results .file-hash-output { max-height: 120px; }
+    .file-hash-results .btn { margin-top: 8px; }
   </style>
 </head>
 <body>
@@ -2530,7 +2693,7 @@
         <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
       </summary>
       <div class="settings-section-body tool-card-body" id="toolCardBody_transform">
-        <textarea id="transformInput" class="snippet-content-input" style="min-height:70px;" placeholder="Input text…" aria-label="Transform input"></textarea>
+        <textarea id="transformInput" class="snippet-content-input tool-textarea" placeholder="Input text…" aria-label="Transform input"></textarea>
         <div class="settings-row-inline">
           <label class="settings-label" for="transformOp">Operation</label>
           <select id="transformOp" class="settings-select"></select>
@@ -2538,8 +2701,8 @@
             <i class="fa-solid fa-play" aria-hidden="true"></i> Run
           </button>
         </div>
-        <div id="transformError" class="settings-hint" role="alert" style="display:none; color:var(--danger-color);"></div>
-        <pre id="transformOutput" class="file-hash-output" style="max-height:160px;"></pre>
+        <div id="transformError" class="settings-hint tool-error" role="alert" style="display:none;"></div>
+        <pre id="transformOutput" class="file-hash-output tool-output"></pre>
         <div class="settings-row-inline">
           <button id="transformCopyBtn" class="btn btn-secondary btn-small">
             <i class="fa-regular fa-copy" aria-hidden="true"></i> Copy output
@@ -2559,7 +2722,7 @@
         <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
       </summary>
       <div class="settings-section-body tool-card-body" id="toolCardBody_cmdline">
-        <textarea id="cmdLineInput" class="snippet-content-input" style="min-height:70px;" placeholder="powershell -nop -w hidden -enc SQBFAFgA…  or  curl -s http://… | bash" aria-label="Command line to analyze"></textarea>
+        <textarea id="cmdLineInput" class="snippet-content-input tool-textarea" placeholder="powershell -nop -w hidden -enc SQBFAFgA…  or  curl -s http://… | bash" aria-label="Command line to analyze"></textarea>
         <div class="settings-row-inline">
           <button id="cmdLineAnalyzeBtn" class="btn btn-primary btn-small">
             <i class="fa-solid fa-play" aria-hidden="true"></i> Analyze
@@ -2584,9 +2747,9 @@
         </div>
         <div class="settings-row-inline">
           <input id="regexPatternInput" class="settings-input settings-input-mono" placeholder="Pattern — e.g. (\d+\.){3}\d+" aria-label="Regex pattern">
-          <input id="regexFlagsInput" class="settings-input settings-input-mono" style="max-width:70px;" value="g" aria-label="Regex flags">
+          <input id="regexFlagsInput" class="settings-input settings-input-mono regex-flags" value="g" aria-label="Regex flags">
         </div>
-        <textarea id="regexTextInput" class="snippet-content-input" style="min-height:70px;" placeholder="Test text…" aria-label="Regex test text"></textarea>
+        <textarea id="regexTextInput" class="snippet-content-input tool-textarea" placeholder="Test text…" aria-label="Regex test text"></textarea>
         <div id="regexStatus" role="status" aria-live="polite"></div>
         <div id="regexResults" class="settings-shortcuts-list"></div>
         <div class="tool-card-grip" id="toolGrip_regex" role="separator" aria-orientation="horizontal" aria-label="Resize card" title="Drag to resize"></div>
@@ -2600,7 +2763,7 @@
         <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
       </summary>
       <div class="settings-section-body tool-card-body" id="toolCardBody_unfurl">
-        <textarea id="urlUnfurlInput" class="snippet-content-input" style="min-height:60px;" placeholder="https://example.com/path?q=encoded%20value#frag" aria-label="URL to unfurl"></textarea>
+        <textarea id="urlUnfurlInput" class="snippet-content-input tool-textarea short" placeholder="https://example.com/path?q=encoded%20value#frag" aria-label="URL to unfurl"></textarea>
         <div class="settings-row-inline">
           <button id="urlUnfurlBtn" class="btn btn-primary btn-small">
             <i class="fa-solid fa-sitemap" aria-hidden="true"></i> Unfurl
@@ -2623,19 +2786,19 @@
       <div class="settings-section-body tool-card-body" id="toolCardBody_filehash">
         <div class="file-hash-controls">
           <input type="file" id="fileHashInput" style="display: none;" aria-label="File to hash">
-          <button id="selectFileBtn" class="btn">
-            <i class="fa-solid fa-file-arrow-up"></i> Select File
+          <button id="selectFileBtn" class="btn btn-secondary btn-small">
+            <i class="fa-solid fa-file-arrow-up" aria-hidden="true"></i> Select file
           </button>
           <span id="selectedFileName" class="file-hash-filename"></span>
-          <button id="hashFileBtn" class="btn" style="display: none;">
-            <i class="fa-solid fa-calculator"></i> Calculate Hashes
+          <button id="hashFileBtn" class="btn btn-primary btn-small" style="display: none;">
+            <i class="fa-solid fa-calculator" aria-hidden="true"></i> Calculate hashes
           </button>
         </div>
         <div id="fileHashResults" class="file-hash-results">
-          <div class="hash-label">File Hashes:</div>
+          <div class="hash-label">File hashes</div>
           <div id="fileHashOutput" class="file-hash-output"></div>
-          <button id="copyFileHashBtn" class="btn">
-            <i class="fa-solid fa-copy"></i> Copy Hashes
+          <button id="copyFileHashBtn" class="btn btn-secondary btn-small">
+            <i class="fa-solid fa-copy" aria-hidden="true"></i> Copy hashes
           </button>
         </div>
         <div class="tool-card-grip" id="toolGrip_filehash" role="separator" aria-orientation="horizontal" aria-label="Resize card" title="Drag to resize"></div>

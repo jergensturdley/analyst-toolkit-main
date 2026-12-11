@@ -6712,12 +6712,12 @@ class SOCToolkit {
       const { matches, truncated, error, timedOut } = result;
       if (timedOut) {
         const msg = `Pattern timed out after ${REGEX_TIMEOUT_MS} ms; simplify it (nested quantifiers) or shorten the text`;
-        out.innerHTML = `<div class="settings-shortcut-row" style="color:var(--danger-color);"><span>Timeout</span><span>${this.escapeHtml(msg)}</span></div>`;
+        out.innerHTML = `<div class="settings-shortcut-row error"><span>Timeout</span><span>${this.escapeHtml(msg)}</span></div>`;
         announce(`Pattern timed out${capNote}`);
         return;
       }
       if (error) {
-        out.innerHTML = `<div class="settings-shortcut-row" style="color:var(--danger-color);"><span>Error</span><span>${this.escapeHtml(error)}</span></div>`;
+        out.innerHTML = `<div class="settings-shortcut-row error"><span>Error</span><span>${this.escapeHtml(error)}</span></div>`;
         announce(`Error: ${error}`);
         return;
       }
@@ -6766,7 +6766,7 @@ class SOCToolkit {
     const firstLine = inputEl.value.split('\n').map(l => l.trim()).find(Boolean) || '';
     const { parts, params, error } = this.unfurlUrl(this.fangText(firstLine));
     if (error) {
-      out.innerHTML = `<div class="settings-shortcut-row" style="color:var(--danger-color);"><span>Error</span><span>${this.escapeHtml(error)}</span></div>`;
+      out.innerHTML = `<div class="settings-shortcut-row error"><span>Error</span><span>${this.escapeHtml(error)}</span></div>`;
       return;
     }
     const row = (label, value) => `<div class="settings-shortcut-row"><span>${this.escapeHtml(label)}</span><span>${this.escapeHtml(value)}</span></div>`;
@@ -7045,8 +7045,9 @@ class SOCToolkit {
       const decoded = hit.decodedText ? `<pre class="cmdline-snippet cmdline-decoded">${this.escapeHtml(hit.decodedText)}</pre>` : '';
       const freshIocs = (hit.iocs || []).filter((i) => { const k = i.value.toLowerCase(); if (shownValues.has(k)) return false; shownValues.add(k); return true; });
       const iocs = freshIocs.length ? `<div class="osint-links cmdline-hit-iocs">${iocRows(freshIocs)}</div>` : '';
-      return `<div class="cmdline-finding">
-        <div class="cmdline-finding-head"><b>${this.escapeHtml(hit.title)}</b>${mitre}${hit.via ? ` <span class="cmdline-score">via ${this.escapeHtml(hit.via)}</span>` : ''}</div>
+      const sev = this.escapeHtml(hit.sev || 'none');
+      return `<div class="cmdline-finding sev-${sev}">
+        <div class="cmdline-finding-head">${hit.sev ? `<span class="cmdline-sev">${sev}</span>` : ''}<b>${this.escapeHtml(hit.title)}</b>${mitre}${hit.via ? ` <span class="cmdline-score">via ${this.escapeHtml(hit.via)}</span>` : ''}</div>
         <div class="cmdline-why">${this.escapeHtml(hit.why)}</div>
         ${snippet}
         ${decoded}
