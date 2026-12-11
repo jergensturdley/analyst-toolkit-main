@@ -2642,7 +2642,7 @@ class SOCToolkit {
         <div class="empty-state">
           <i class="fa-solid fa-code"></i>
           <div>No snippets found</div>
-          <div style="font-size: 11px; margin-top: 4px;">Create your first snippet to get started</div>
+          <div class="empty-state-sub">Create your first snippet to get started</div>
         </div>`;
       list.innerHTML = emptyStateHTML;
       return;

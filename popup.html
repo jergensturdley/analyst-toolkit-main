@@ -7,426 +7,276 @@
   <link rel="stylesheet" href="css/all.min.css">
   <script src="vis-network.js"></script>
   <style>
+    /* ================================================================
+       Design tokens. Every theme defines the same semantic set; the
+       components below only read these. Calm by design: muted surfaces,
+       off-white text, and color reserved for verdicts, severity and the
+       primary action. Themes set data-theme on <body>.
+       ================================================================ */
     :root {
-      /* Default Arc Theme (Bearded-inspired) */
-      --bg-primary: #0d1117;
-      --bg-secondary: #161b22;
-      --bg-accent: #21262d;
-      --bg-accent-dark: #2d333b;
-      --text-primary: #c9d1d9;
-      --text-secondary: #8b949e;
-      --border-primary: #30363d;
-      --border-secondary: #21262d;
-      --accent-glow: rgba(88, 166, 255, 0.15);
-      --accent-glow-light: rgba(88, 166, 255, 0.08);
-      --accent-glow-lighter: rgba(88, 166, 255, 0.05);
-      --accent-glow-subtle: rgba(88, 166, 255, 0.02);
-      --text-shadow: rgba(88, 166, 255, 0.3);
-      --button-hover: #30363d;
-      --button-hover-dark: #3d444d;
-      --button-active: #58a6ff;
-      --danger-color: #f85149;
-      --warning-color: #d29922;
-      --text-white: #ffffff;
-      --osint-link-color: #58a6ff;
-      --type-ip-bg: #1f2937;
-      --type-ip-bg-dark: #374151;
-      --type-ip-text: #60a5fa;
-      --type-ip-border: #3b82f6;
-      --type-domain-bg: #1f2937;
-      --type-domain-bg-dark: #374151;
-      --type-domain-text: #34d399;
-      --type-domain-border: #10b981;
-      --type-url-bg: #1f2937;
-      --type-url-bg-dark: #374151;
-      --type-url-text: #a78bfa;
-      --type-url-border: #8b5cf6;
-      --type-email-bg: #1f2937;
-      --type-email-bg-dark: #374151;
-      --type-email-text: #fbbf24;
-      --type-email-border: #f59e0b;
-      --type-hash-bg: #1f2937;
-      --type-hash-bg-dark: #374151;
-      --type-hash-text: #fb7185;
-      --type-hash-border: #f43f5e;
-      --type-mitre-bg: #1f2937;
-      --type-mitre-bg-dark: #374151;
-      --type-mitre-text: #c084fc;
-      --type-mitre-border: #a855f7;
-      --type-crypto-bg: #1f2937;
-      --type-crypto-bg-dark: #374151;
-      --type-crypto-text: #fdba74;
-      --type-crypto-border: #fb923c;
-      --type-mac-bg: #1f2937;
-      --type-mac-bg-dark: #374151;
-      --type-mac-text: #22d3ee;
-      --type-mac-border: #06b6d4;
-      --type-cve-bg: #1f2937;
-      --type-cve-bg-dark: #374151;
-      --type-cve-text: #fb923c;
-      --type-cve-border: #ea580c;
+      --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-mono: ui-monospace, "SF Mono", SFMono-Regular, "Cascadia Mono", "Segoe UI Mono", Menlo, Consolas, "Liberation Mono", monospace;
+      --fs-2xs: 10px;
+      --fs-xs: 11px;
+      --fs-sm: 12px;
+      --fs-md: 13px;
+      --fs-lg: 14px;
+      --r-sm: 3px;
+      --r-md: 5px;
+      --r-lg: 7px;
+      --ctl-h: 28px;
+      --ctl-h-sm: 24px;
+      --row-h: 34px;
+      --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+      --dur: 140ms;
+      --shadow-pop: 0 6px 18px rgba(0, 0, 0, 0.32);
+
+      /* Arc (default): ink slate */
+      --bg: #121519;
+      --surface: #171b21;
+      --surface-2: #1d2229;
+      --surface-3: #252b33;
+      --line: #262c35;
+      --line-strong: #343c47;
+      --fg: #d3d9e0;
+      --fg-muted: #9aa3ae;
+      --fg-subtle: #858e99;
+      --accent: #82a7d4;
+      --accent-fill: #36506d;
+      --accent-fill-fg: #e3ebf5;
+      --link: #8fb0d8;
+      --danger: #e07b7b;
+      --warn: #d4ab62;
+      --ok: #74b892;
+      --t-ip: #7fa9d9;
+      --t-domain: #79b79a;
+      --t-url: #a99ad1;
+      --t-email: #cdb173;
+      --t-hash: #d08f9b;
+      --t-cve: #d49a72;
+      --t-mitre: #b99ccf;
+      --t-crypto: #cfa77a;
+      --t-mac: #73b3bd;
     }
 
-    /* Coffee Theme (Bearded Coffee - Warm & Cozy) */
+    /* Coffee: warm roast */
     [data-theme="coffee"] {
-      --bg-primary: #1a1311;
-      --bg-secondary: #241b18;
-      --bg-accent: #2e2420;
-      --bg-accent-dark: #3d2f28;
-      --text-primary: #d4c5b9;
-      --text-secondary: #a89984;
-      --border-primary: #5a4a42;
-      --border-secondary: #3d2f28;
-      --accent-glow: rgba(221, 199, 161, 0.15);
-      --accent-glow-light: rgba(221, 199, 161, 0.08);
-      --accent-glow-lighter: rgba(221, 199, 161, 0.05);
-      --accent-glow-subtle: rgba(221, 199, 161, 0.02);
-      --text-shadow: rgba(212, 197, 185, 0.3);
-      --button-hover: #3d2f28;
-      --button-hover-dark: #4a3a32;
-      --button-active: #ddc7a1;
-      --danger-color: #ea6962;
-      --warning-color: #e78a4e;
-      --text-white: #ffffff;
-      --osint-link-color: #89b482;
-      --type-ip-bg: #1f2937;
-      --type-ip-bg-dark: #374151;
-      --type-ip-text: #7daea3;
-      --type-ip-border: #5a8487;
-      --type-domain-bg: #1f2937;
-      --type-domain-bg-dark: #374151;
-      --type-domain-text: #a9b665;
-      --type-domain-border: #89b482;
-      --type-url-bg: #1f2937;
-      --type-url-bg-dark: #374151;
-      --type-url-text: #d3869b;
-      --type-url-border: #b75078;
-      --type-email-bg: #1f2937;
-      --type-email-bg-dark: #374151;
-      --type-email-text: #e78a4e;
-      --type-email-border: #d65d0e;
-      --type-hash-bg: #1f2937;
-      --type-hash-bg-dark: #374151;
-      --type-hash-text: #ea6962;
-      --type-hash-border: #c84a40;
-      --type-mitre-bg: #1f2937;
-      --type-mitre-bg-dark: #374151;
-      --type-mitre-text: #b4a5d6;
-      --type-mitre-border: #9485b9;
-      --type-crypto-bg: #1f2937;
-      --type-crypto-bg-dark: #374151;
-      --type-crypto-text: #d8a657;
-      --type-crypto-border: #b78628;
-      --type-mac-bg: #1f2937;
-      --type-mac-bg-dark: #374151;
-      --type-mac-text: #89b482;
-      --type-mac-border: #6b9d77;
-      --type-cve-bg: #1f2937;
-      --type-cve-bg-dark: #374151;
-      --type-cve-text: #e78a4e;
-      --type-cve-border: #d65d0e;
+      --bg: #1a1311;
+      --surface: #211915;
+      --surface-2: #29201b;
+      --surface-3: #332822;
+      --line: #362b25;
+      --line-strong: #4a3c34;
+      --fg: #d9cbbf;
+      --fg-muted: #ab9c88;
+      --fg-subtle: #988a78;
+      --accent: #c9b08a;
+      --accent-fill: #5a4632;
+      --accent-fill-fg: #f0e4d2;
+      --link: #a7c29b;
+      --danger: #e08a7f;
+      --warn: #dc9a62;
+      --ok: #a9b665;
+      --t-ip: #7daea3;
+      --t-domain: #a9b665;
+      --t-url: #d3869b;
+      --t-email: #e78a4e;
+      --t-hash: #ea6962;
+      --t-cve: #e78a4e;
+      --t-mitre: #b4a5d6;
+      --t-crypto: #d8a657;
+      --t-mac: #89b482;
     }
 
-    /* Monokai Theme (Bearded Monokai - Classic & Vibrant) */
+    /* Monokai: olive dark, green accent toned down */
     [data-theme="monokai"] {
-      --bg-primary: #1e1f1c;
-      --bg-secondary: #272822;
-      --bg-accent: #2e2f2b;
-      --bg-accent-dark: #3e3d32;
-      --text-primary: #f8f8f2;
-      --text-secondary: #75715e;
-      --border-primary: #49483e;
-      --border-secondary: #3e3d32;
-      --accent-glow: rgba(166, 226, 46, 0.15);
-      --accent-glow-light: rgba(166, 226, 46, 0.08);
-      --accent-glow-lighter: rgba(166, 226, 46, 0.05);
-      --accent-glow-subtle: rgba(166, 226, 46, 0.02);
-      --text-shadow: rgba(166, 226, 46, 0.3);
-      --button-hover: #3e3d32;
-      --button-hover-dark: #49483e;
-      --button-active: #a6e22e;
-      --danger-color: #f92672;
-      --warning-color: #fd971f;
-      --text-white: #ffffff;
-      --osint-link-color: #66d9ef;
-      --type-ip-bg: #1f2937;
-      --type-ip-bg-dark: #374151;
-      --type-ip-text: #66d9ef;
-      --type-ip-border: #4ebbce;
-      --type-domain-bg: #1f2937;
-      --type-domain-bg-dark: #374151;
-      --type-domain-text: #a6e22e;
-      --type-domain-border: #88c525;
-      --type-url-bg: #1f2937;
-      --type-url-bg-dark: #374151;
-      --type-url-text: #ae81ff;
-      --type-url-border: #9062d7;
-      --type-email-bg: #1f2937;
-      --type-email-bg-dark: #374151;
-      --type-email-text: #fd971f;
-      --type-email-border: #e57b00;
-      --type-hash-bg: #1f2937;
-      --type-hash-bg-dark: #374151;
-      --type-hash-text: #f92672;
-      --type-hash-border: #d60057;
-      --type-mitre-bg: #1f2937;
-      --type-mitre-bg-dark: #374151;
-      --type-mitre-text: #ae81ff;
-      --type-mitre-border: #9062d7;
-      --type-crypto-bg: #1f2937;
-      --type-crypto-bg-dark: #374151;
-      --type-crypto-text: #e6db74;
-      --type-crypto-border: #d3c34e;
-      --type-mac-bg: #1f2937;
-      --type-mac-bg-dark: #374151;
-      --type-mac-text: #a6e22e;
-      --type-mac-border: #88c525;
-      --type-cve-bg: #1f2937;
-      --type-cve-bg-dark: #374151;
-      --type-cve-text: #fd971f;
-      --type-cve-border: #e57b00;
+      --bg: #1e1f1c;
+      --surface: #252621;
+      --surface-2: #2c2d27;
+      --surface-3: #36372f;
+      --line: #34352e;
+      --line-strong: #49483e;
+      --fg: #e4e4da;
+      --fg-muted: #aaa792;
+      --fg-subtle: #97947f;
+      --accent: #a3c96a;
+      --accent-fill: #4a5a2c;
+      --accent-fill-fg: #eef5dc;
+      --link: #86c9d6;
+      --danger: #e8728f;
+      --warn: #e2a55f;
+      --ok: #a6c96a;
+      --t-ip: #66d9ef;
+      --t-domain: #a6e22e;
+      --t-url: #ae81ff;
+      --t-email: #fd971f;
+      --t-hash: #f92672;
+      --t-cve: #fd971f;
+      --t-mitre: #ae81ff;
+      --t-crypto: #e6db74;
+      --t-mac: #a6e22e;
     }
 
-    /* Oceanic Theme (Bearded Oceanic - Cool & Calming) */
+    /* Oceanic: deep sea blue-grey */
     [data-theme="oceanic"] {
-      --bg-primary: #1b2b34;
-      --bg-secondary: #253440;
-      --bg-accent: #2e3e4b;
-      --bg-accent-dark: #3a4d5c;
-      --text-primary: #cdd3de;
-      --text-secondary: #65737e;
-      --border-primary: #4f5b66;
-      --border-secondary: #3a4d5c;
-      --accent-glow: rgba(99, 192, 191, 0.15);
-      --accent-glow-light: rgba(99, 192, 191, 0.08);
-      --accent-glow-lighter: rgba(99, 192, 191, 0.05);
-      --accent-glow-subtle: rgba(99, 192, 191, 0.02);
-      --text-shadow: rgba(99, 192, 191, 0.3);
-      --button-hover: #3a4d5c;
-      --button-hover-dark: #4f5b66;
-      --button-active: #63c0bf;
-      --danger-color: #ec5f67;
-      --warning-color: #f99157;
-      --text-white: #ffffff;
-      --osint-link-color: #6699cc;
-      --type-ip-bg: #1f2937;
-      --type-ip-bg-dark: #374151;
-      --type-ip-text: #6699cc;
-      --type-ip-border: #5580b3;
-      --type-domain-bg: #1f2937;
-      --type-domain-bg-dark: #374151;
-      --type-domain-text: #99c794;
-      --type-domain-border: #7cad78;
-      --type-url-bg: #1f2937;
-      --type-url-bg-dark: #374151;
-      --type-url-text: #c594c5;
-      --type-url-border: #a478a6;
-      --type-email-bg: #1f2937;
-      --type-email-bg-dark: #374151;
-      --type-email-text: #f99157;
-      --type-email-border: #e07640;
-      --type-hash-bg: #1f2937;
-      --type-hash-bg-dark: #374151;
-      --type-hash-text: #ec5f67;
-      --type-hash-border: #d34751;
-      --type-mitre-bg: #1f2937;
-      --type-mitre-bg-dark: #374151;
-      --type-mitre-text: #c594c5;
-      --type-mitre-border: #a478a6;
-      --type-crypto-bg: #1f2937;
-      --type-crypto-bg-dark: #374151;
-      --type-crypto-text: #fac863;
-      --type-crypto-border: #e3b04e;
-      --type-mac-bg: #1f2937;
-      --type-mac-bg-dark: #374151;
-      --type-mac-text: #63c0bf;
-      --type-mac-border: #4fa6a5;
-      --type-cve-bg: #1f2937;
-      --type-cve-bg-dark: #374151;
-      --type-cve-text: #f99157;
-      --type-cve-border: #e07640;
+      --bg: #1b2b34;
+      --surface: #213039;
+      --surface-2: #283a45;
+      --surface-3: #31444f;
+      --line: #304350;
+      --line-strong: #4a5864;
+      --fg: #cdd3de;
+      --fg-muted: #a7adba;
+      --fg-subtle: #939ba8;
+      --accent: #6fb7b6;
+      --accent-fill: #2f5a5e;
+      --accent-fill-fg: #e2f1f0;
+      --link: #86abd4;
+      --danger: #e5737a;
+      --warn: #ec9a6a;
+      --ok: #99c794;
+      --t-ip: #6699cc;
+      --t-domain: #99c794;
+      --t-url: #c594c5;
+      --t-email: #f99157;
+      --t-hash: #ec5f67;
+      --t-cve: #f99157;
+      --t-mitre: #c594c5;
+      --t-crypto: #fac863;
+      --t-mac: #5fb3b3;
     }
 
-    /* Solarized Theme (Bearded Solarized - Precise & Refined) */
+    /* Solarized: base03 surfaces, quiet cyan accent */
     [data-theme="solarized"] {
-      --bg-primary: #002b36;
-      --bg-secondary: #073642;
-      --bg-accent: #0e4a57;
-      --bg-accent-dark: #155a67;
-      --text-primary: #93a1a1;
-      --text-secondary: #586e75;
-      --border-primary: #2aa198;
-      --border-secondary: #155a67;
-      --accent-glow: rgba(42, 161, 152, 0.15);
-      --accent-glow-light: rgba(42, 161, 152, 0.08);
-      --accent-glow-lighter: rgba(42, 161, 152, 0.05);
-      --accent-glow-subtle: rgba(42, 161, 152, 0.02);
-      --text-shadow: rgba(42, 161, 152, 0.3);
-      --button-hover: #155a67;
-      --button-hover-dark: #1c6978;
-      --button-active: #2aa198;
-      --danger-color: #dc322f;
-      --warning-color: #cb4b16;
-      --text-white: #ffffff;
-      --osint-link-color: #268bd2;
-      --type-ip-bg: #1f2937;
-      --type-ip-bg-dark: #374151;
-      --type-ip-text: #268bd2;
-      --type-ip-border: #1e73ba;
-      --type-domain-bg: #1f2937;
-      --type-domain-bg-dark: #374151;
-      --type-domain-text: #859900;
-      --type-domain-border: #6d8000;
-      --type-url-bg: #1f2937;
-      --type-url-bg-dark: #374151;
-      --type-url-text: #d33682;
-      --type-url-border: #b92a70;
-      --type-email-bg: #1f2937;
-      --type-email-bg-dark: #374151;
-      --type-email-text: #cb4b16;
-      --type-email-border: #b13e12;
-      --type-hash-bg: #1f2937;
-      --type-hash-bg-dark: #374151;
-      --type-hash-text: #dc322f;
-      --type-hash-border: #c22826;
-      --type-mitre-bg: #1f2937;
-      --type-mitre-bg-dark: #374151;
-      --type-mitre-text: #6c71c4;
-      --type-mitre-border: #545aa7;
-      --type-crypto-bg: #1f2937;
-      --type-crypto-bg-dark: #374151;
-      --type-crypto-text: #b58900;
-      --type-crypto-border: #987200;
-      --type-mac-bg: #1f2937;
-      --type-mac-bg-dark: #374151;
-      --type-mac-text: #2aa198;
-      --type-mac-border: #218680;
-      --type-cve-bg: #1f2937;
-      --type-cve-bg-dark: #374151;
-      --type-cve-text: #cb4b16;
-      --type-cve-border: #b13e12;
+      --bg: #002b36;
+      --surface: #04313d;
+      --surface-2: #073642;
+      --surface-3: #0d4350;
+      --line: #0c3f4b;
+      --line-strong: #1f5866;
+      --fg: #b5c1c1;
+      --fg-muted: #93a3a5;
+      --fg-subtle: #82979a;
+      --accent: #4db0a6;
+      --accent-fill: #155f63;
+      --accent-fill-fg: #e3f1ee;
+      --link: #5aa7dc;
+      --danger: #e8695f;
+      --warn: #d9824e;
+      --ok: #a2b23a;
+      --t-ip: #268bd2;
+      --t-domain: #859900;
+      --t-url: #d33682;
+      --t-email: #cb4b16;
+      --t-hash: #dc322f;
+      --t-cve: #cb4b16;
+      --t-mitre: #6c71c4;
+      --t-crypto: #b58900;
+      --t-mac: #2aa198;
     }
 
-    /* Earth Theme (Bearded Earth - Natural & Grounded) */
+    /* Earth: stone neutrals, ochre accent */
     [data-theme="earth"] {
-      --bg-primary: #1c1917;
-      --bg-secondary: #292524;
-      --bg-accent: #322f2d;
-      --bg-accent-dark: #44403c;
-      --text-primary: #e7e5e4;
-      --text-secondary: #a8a29e;
-      --border-primary: #78716c;
-      --border-secondary: #44403c;
-      --accent-glow: rgba(168, 162, 158, 0.15);
-      --accent-glow-light: rgba(168, 162, 158, 0.08);
-      --accent-glow-lighter: rgba(168, 162, 158, 0.05);
-      --accent-glow-subtle: rgba(168, 162, 158, 0.02);
-      --text-shadow: rgba(231, 229, 228, 0.3);
-      --button-hover: #44403c;
-      --button-hover-dark: #57534e;
-      --button-active: #a8a29e;
-      --danger-color: #ef4444;
-      --warning-color: #f59e0b;
-      --text-white: #ffffff;
-      --osint-link-color: #60a5fa;
-      --type-ip-bg: #1f2937;
-      --type-ip-bg-dark: #374151;
-      --type-ip-text: #60a5fa;
-      --type-ip-border: #3b82f6;
-      --type-domain-bg: #1f2937;
-      --type-domain-bg-dark: #374151;
-      --type-domain-text: #4ade80;
-      --type-domain-border: #22c55e;
-      --type-url-bg: #1f2937;
-      --type-url-bg-dark: #374151;
-      --type-url-text: #c084fc;
-      --type-url-border: #a855f7;
-      --type-email-bg: #1f2937;
-      --type-email-bg-dark: #374151;
-      --type-email-text: #fbbf24;
-      --type-email-border: #f59e0b;
-      --type-hash-bg: #1f2937;
-      --type-hash-bg-dark: #374151;
-      --type-hash-text: #f87171;
-      --type-hash-border: #ef4444;
-      --type-mitre-bg: #1f2937;
-      --type-mitre-bg-dark: #374151;
-      --type-mitre-text: #e879f9;
-      --type-mitre-border: #d946ef;
-      --type-crypto-bg: #1f2937;
-      --type-crypto-bg-dark: #374151;
-      --type-crypto-text: #fcd34d;
-      --type-crypto-border: #fbbf24;
-      --type-mac-bg: #1f2937;
-      --type-mac-bg-dark: #374151;
-      --type-mac-text: #34d399;
-      --type-mac-border: #10b981;
-      --type-cve-bg: #1f2937;
-      --type-cve-bg-dark: #374151;
-      --type-cve-text: #fb923c;
-      --type-cve-border: #f97316;
+      --bg: #1c1917;
+      --surface: #221f1d;
+      --surface-2: #292524;
+      --surface-3: #33302d;
+      --line: #34302d;
+      --line-strong: #4a4541;
+      --fg: #e0dcd8;
+      --fg-muted: #aaa39d;
+      --fg-subtle: #978f89;
+      --accent: #c9a26b;
+      --accent-fill: #5c4a30;
+      --accent-fill-fg: #f3eadb;
+      --link: #9fb6d2;
+      --danger: #e07a6f;
+      --warn: #d9a54e;
+      --ok: #8cbf7a;
+      --t-ip: #60a5fa;
+      --t-domain: #4ade80;
+      --t-url: #c084fc;
+      --t-email: #fbbf24;
+      --t-hash: #f87171;
+      --t-cve: #fb923c;
+      --t-mitre: #e879f9;
+      --t-crypto: #fcd34d;
+      --t-mac: #34d399;
     }
 
-    /* Midnight Theme (Bearded Midnight - Deep & Mysterious) */
+    /* Midnight: near-black, amber accent dimmed */
     [data-theme="midnight"] {
-      --bg-primary: #0a0e14;
-      --bg-secondary: #151a22;
-      --bg-accent: #1f2430;
-      --bg-accent-dark: #2a3142;
-      --text-primary: #b3b1ad;
-      --text-secondary: #707a8c;
-      --border-primary: #39425e;
-      --border-secondary: #2a3142;
-      --accent-glow: rgba(255, 204, 102, 0.15);
-      --accent-glow-light: rgba(255, 204, 102, 0.08);
-      --accent-glow-lighter: rgba(255, 204, 102, 0.05);
-      --accent-glow-subtle: rgba(255, 204, 102, 0.02);
-      --text-shadow: rgba(255, 204, 102, 0.3);
-      --button-hover: #2a3142;
-      --button-hover-dark: #39425e;
-      --button-active: #ffcc66;
-      --danger-color: #f28779;
-      --warning-color: #ffa759;
-      --text-white: #ffffff;
-      --osint-link-color: #5ccfe6;
-      --type-ip-bg: #1f2937;
-      --type-ip-bg-dark: #374151;
-      --type-ip-text: #5ccfe6;
-      --type-ip-border: #3db9cf;
-      --type-domain-bg: #1f2937;
-      --type-domain-bg-dark: #374151;
-      --type-domain-text: #bae67e;
-      --type-domain-border: #a3d062;
-      --type-url-bg: #1f2937;
-      --type-url-bg-dark: #374151;
-      --type-url-text: #d4bfff;
-      --type-url-border: #b8a3e6;
-      --type-email-bg: #1f2937;
-      --type-email-bg-dark: #374151;
-      --type-email-text: #ffd580;
-      --type-email-border: #ffc266;
-      --type-hash-bg: #1f2937;
-      --type-hash-bg-dark: #374151;
-      --type-hash-text: #f28779;
-      --type-hash-border: #eb6f5e;
-      --type-mitre-bg: #1f2937;
-      --type-mitre-bg-dark: #374151;
-      --type-mitre-text: #d4bfff;
-      --type-mitre-border: #b8a3e6;
-      --type-crypto-bg: #1f2937;
-      --type-crypto-bg-dark: #374151;
-      --type-crypto-text: #ffcc66;
-      --type-crypto-border: #ffb84d;
-      --type-mac-bg: #1f2937;
-      --type-mac-bg-dark: #374151;
-      --type-mac-text: #73d0ff;
-      --type-mac-border: #57bfec;
-      --type-cve-bg: #1f2937;
-      --type-cve-bg-dark: #374151;
-      --type-cve-text: #ffd580;
-      --type-cve-border: #ffc266;
+      --bg: #0a0e14;
+      --surface: #0f141b;
+      --surface-2: #151a22;
+      --surface-3: #1d2430;
+      --line: #1c222c;
+      --line-strong: #2c3444;
+      --fg: #c4c2bb;
+      --fg-muted: #8f98a7;
+      --fg-subtle: #7c8595;
+      --accent: #e0bd7c;
+      --accent-fill: #574828;
+      --accent-fill-fg: #f6ead0;
+      --link: #74c2d6;
+      --danger: #e98a7e;
+      --warn: #eaa76c;
+      --ok: #aed37f;
+      --t-ip: #5ccfe6;
+      --t-domain: #bae67e;
+      --t-url: #d4bfff;
+      --t-email: #ffd580;
+      --t-hash: #f28779;
+      --t-cve: #ffd580;
+      --t-mitre: #d4bfff;
+      --t-crypto: #ffcc66;
+      --t-mac: #73d0ff;
     }
 
+    /* Legacy aliases. popup.js inline styles and the graph read these
+       names (the graph from <html>, themes from <body>), so they are
+       declared on both and always resolve to the active theme tokens. */
+    :root, body {
+      --bg-primary: var(--bg);
+      --bg-secondary: var(--surface);
+      --bg-accent: var(--surface-2);
+      --bg-accent-dark: var(--surface-3);
+      --text-primary: var(--fg);
+      --text-secondary: var(--fg-muted);
+      --text-white: var(--fg);
+      --border-primary: var(--line-strong);
+      --border-secondary: var(--line);
+      --button-hover: var(--surface-3);
+      --button-hover-dark: var(--surface-3);
+      --button-active: var(--accent);
+      --danger-color: var(--danger);
+      --warning-color: var(--warn);
+      --success-color: var(--ok);
+      --accent-primary: var(--link);
+      --osint-link-color: var(--link);
+      --accent-glow: transparent;
+      --text-shadow: transparent;
+      --type-ip-text: var(--t-ip);       --type-ip-border: var(--t-ip);
+      --type-domain-text: var(--t-domain); --type-domain-border: var(--t-domain);
+      --type-url-text: var(--t-url);     --type-url-border: var(--t-url);
+      --type-email-text: var(--t-email); --type-email-border: var(--t-email);
+      --type-hash-text: var(--t-hash);   --type-hash-border: var(--t-hash);
+      --type-cve-text: var(--t-cve);     --type-cve-border: var(--t-cve);
+      --type-mitre-text: var(--t-mitre); --type-mitre-border: var(--t-mitre);
+      --type-crypto-text: var(--t-crypto); --type-crypto-border: var(--t-crypto);
+      --type-mac-text: var(--t-mac);     --type-mac-border: var(--t-mac);
+
+      /* Derived roles: soft fills for status, all muted. */
+      --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+      --danger-soft: color-mix(in srgb, var(--danger) 16%, transparent);
+      --warn-soft: color-mix(in srgb, var(--warn) 15%, transparent);
+      --ok-soft: color-mix(in srgb, var(--ok) 13%, transparent);
+      --focus-ring: color-mix(in srgb, var(--accent) 70%, transparent);
+    }
+
+    /* ================================================================
+       Foundation: reset, app frame, navigation, controls
+       ================================================================ */
     * {
       margin: 0;
       padding: 0;
@@ -437,166 +287,172 @@
        UA's [hidden] rule and render elements the JS asked to hide. */
     [hidden] { display: none !important; }
 
-    
     body {
       width: 800px;
       height: 600px;
-      font-family: 'Inter', system-ui, -apple-system, sans-serif;
-      background: var(--bg-primary);
-      color: var(--text-primary);
-      font-size: 13px;
+      font-family: var(--font-ui);
+      font-size: var(--fs-sm);
+      line-height: 1.4;
+      background: var(--bg);
+      color: var(--fg);
+      color-scheme: dark;
+      accent-color: var(--accent);
       overflow: hidden;
-      border: 1px solid var(--border-primary);
+      border: 1px solid var(--line);
       display: flex;
       flex-direction: column;
+      -webkit-font-smoothing: antialiased;
     }
-    
+
+    ::selection { background: color-mix(in srgb, var(--accent) 32%, transparent); color: var(--fg); }
+
+    code, kbd, pre { font-family: var(--font-mono); }
+    code {
+      font-size: var(--fs-xs);
+      padding: 0 3px;
+      border-radius: var(--r-sm);
+      background: var(--surface-3);
+      color: var(--fg);
+    }
+
+    a { color: var(--link); text-underline-offset: 2px; }
+
     .header {
-      background: var(--bg-secondary);
-      border-bottom: 1px solid var(--border-primary);
-      padding: 12px 16px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--line);
+      padding: 0 8px 0 14px;
+      min-height: 40px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-    }
-
-    .header h1 {
-      font-size: 15px;
-      font-weight: 600;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      color: var(--text-primary);
-      letter-spacing: 0.5px;
+      gap: 12px;
     }
 
     .header-content {
       display: flex;
       align-items: baseline;
-      gap: 8px;
-      color: var(--text-primary);
+      gap: 6px;
+      color: var(--fg);
+      white-space: nowrap;
     }
 
+    .header h1,
     .header-content h1 {
-      font-size: 16px;
-      margin: 0;
+      font-size: var(--fs-md);
       font-weight: 600;
+      margin: 0;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      color: var(--fg);
+      letter-spacing: 0;
     }
+
+    .header h1 i { color: var(--fg-muted); font-size: 12px; }
 
     .header-content .version {
-      font-size: 12px;
-      color: var(--text-secondary);
+      font-size: var(--fs-xs);
+      color: var(--fg-subtle);
+      font-variant-numeric: tabular-nums;
     }
 
     .header-controls {
       display: flex;
-      gap: 8px;
+      gap: 2px;
       align-items: center;
     }
 
     .control-btn {
       background: transparent;
-      border: none;
-      color: var(--text-secondary);
-      padding: 6px;
+      border: 1px solid transparent;
+      color: var(--fg-muted);
       width: 28px;
       height: 28px;
-      border-radius: 4px;
+      border-radius: var(--r-md);
       cursor: pointer;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      transition: background 0.15s, color 0.15s;
+      transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
     }
+    .control-btn:hover { background: var(--surface-3); color: var(--fg); }
+    .control-btn:active { background: var(--line-strong); }
+    .control-btn i { font-size: 12px; pointer-events: none; }
 
-    .control-btn:hover {
-      background: var(--button-hover);
-      color: var(--text-primary);
-    }
-
-    .control-btn:active {
-      background: var(--button-hover-dark);
-    }
-
-    .control-btn:focus-visible {
-      outline: 2px solid var(--button-active);
-      outline-offset: 2px;
-    }
-
-    .control-btn i {
-      font-size: 12px;
-      pointer-events: none;
-    }
-
+    /* Tabs: quiet text tabs with a 2px underline for the current one. */
     .tab-nav {
       display: flex;
-      background: var(--bg-secondary);
-      border-bottom: 1px solid var(--border-primary);
+      background: var(--surface);
+      border-bottom: 1px solid var(--line);
+      padding: 0 8px;
+      gap: 2px;
     }
 
     .tab-btn {
-      flex: 1;
-      padding: 10px 12px;
+      flex: 0 0 auto;
+      height: 38px;
+      padding: 0 12px;
       background: transparent;
       border: none;
       border-bottom: 2px solid transparent;
-      color: var(--text-secondary);
+      color: var(--fg-muted);
       cursor: pointer;
-      transition: color 0.15s, border-color 0.15s, background 0.15s;
-      font-size: 12px;
+      transition: color var(--dur) var(--ease), border-color var(--dur) var(--ease), background var(--dur) var(--ease);
+      font-size: var(--fs-sm);
+      font-weight: 500;
       font-family: inherit;
       display: flex;
       align-items: center;
       justify-content: center;
-      gap: 6px;
+      gap: 7px;
       margin-bottom: -1px;
+      white-space: nowrap;
     }
-
+    .tab-btn i { font-size: 11px; color: var(--fg-subtle); transition: color var(--dur) var(--ease); }
+    .tab-btn:hover:not(.active) { color: var(--fg); }
     .tab-btn.active {
-      color: var(--button-active);
-      border-bottom-color: var(--button-active);
+      color: var(--fg);
+      border-bottom-color: var(--accent);
       background: transparent;
     }
-
-    .tab-btn:hover:not(.active) {
-      color: var(--text-primary);
-      background: var(--button-hover);
-    }
-
-    .tab-btn:focus-visible {
-      outline: 2px solid var(--button-active);
-      outline-offset: -2px;
-    }
+    .tab-btn.active i { color: var(--accent); }
 
     .tab-content {
       display: none;
       padding: 12px;
       flex: 1;
+      min-height: 0;
       overflow-y: auto;
       scrollbar-width: thin;
-      scrollbar-color: var(--text-primary) var(--bg-accent);
+      scrollbar-color: var(--line-strong) transparent;
     }
+    .tab-content.active { display: block; }
 
-    .tab-content::-webkit-scrollbar {
-      width: 6px;
-    }
-
-    .tab-content::-webkit-scrollbar-track {
-      background: var(--bg-accent);
-      border-radius: 3px;
-    }
-
-    .tab-content::-webkit-scrollbar-thumb {
-      background: linear-gradient(135deg, var(--text-primary), var(--text-secondary));
-      border-radius: 3px;
-    }
-
-    .tab-content::-webkit-scrollbar-thumb:hover {
-      background: linear-gradient(135deg, var(--text-secondary), var(--button-active));
-    }
-
-    .tab-content.active {
-      display: block;
+    /* One top bar on the wide popup: title, tabs and window controls share
+       a single 40px row so the results get the vertical space. The header
+       box dissolves (display: contents) into body's grid. Narrow, panel
+       and sidebar layouts keep the stacked header below. */
+    @media (min-width: 641px) {
+      body:not(.nav-sidebar):not(.panel) {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        grid-template-rows: auto minmax(0, 1fr);
+      }
+      body:not(.nav-sidebar):not(.panel) > .header { display: contents; }
+      body:not(.nav-sidebar):not(.panel) .header-content,
+      body:not(.nav-sidebar):not(.panel) .tab-nav,
+      body:not(.nav-sidebar):not(.panel) .header-controls {
+        grid-row: 1;
+        background: var(--surface);
+        border-bottom: 1px solid var(--line);
+        min-height: 40px;
+        align-items: center;
+      }
+      body:not(.nav-sidebar):not(.panel) .header-content { grid-column: 1; padding: 0 10px 0 14px; align-self: stretch; }
+      body:not(.nav-sidebar):not(.panel) .tab-nav { grid-column: 2; padding: 0 4px; align-items: stretch; }
+      body:not(.nav-sidebar):not(.panel) .tab-btn { height: auto; }
+      body:not(.nav-sidebar):not(.panel) .header-controls { grid-column: 3; padding: 0 8px 0 4px; align-self: stretch; }
+      body:not(.nav-sidebar):not(.panel) .tab-content { grid-column: 1 / -1; grid-row: 2; }
     }
 
     /* Optional sidebar navigation (Settings → Window & Layout). Fixed-position
@@ -604,147 +460,477 @@
        only lays out header, nav and the visible tab. */
     body.nav-sidebar {
       display: grid;
-      grid-template-columns: 150px 1fr;
+      grid-template-columns: 148px 1fr;
       grid-template-rows: auto 1fr;
     }
-
-    body.nav-sidebar .header {
-      grid-column: 1 / -1;
-    }
-
+    body.nav-sidebar .header { grid-column: 1 / -1; }
     body.nav-sidebar .tab-nav {
       flex-direction: column;
       border-bottom: none;
-      border-right: 1px solid var(--border-primary);
+      border-right: 1px solid var(--line);
+      padding: 8px 6px;
+      gap: 2px;
     }
-
     body.nav-sidebar .tab-btn {
       flex: none;
+      height: 30px;
       justify-content: flex-start;
       text-align: left;
       margin-bottom: 0;
+      padding: 0 10px;
       border-bottom: none;
-      border-left: 2px solid transparent;
+      border-radius: var(--r-md);
     }
+    body.nav-sidebar .tab-btn.active { background: var(--surface-3); }
+    body.nav-sidebar .tab-content { grid-column: 2; grid-row: 2; min-height: 0; }
 
-    body.nav-sidebar .tab-btn.active {
-      border-left-color: var(--button-active);
-    }
-
-    body.nav-sidebar .tab-content {
-      grid-column: 2;
-      grid-row: 2;
-    }
-
-    /* IOC Analysis Styles */
-
-    .ioc-input {
-      width: 100%;
-      min-height: 70px;
-      padding: 10px;
-      background: var(--bg-accent);
-      border: 1px solid var(--border-primary);
-      border-radius: 6px;
-      color: var(--text-primary);
-      font-family: 'Courier New', monospace;
-      font-size: 13px;
-      resize: vertical;
-      margin-bottom: 12px;
-    }
-
-    .ioc-input:focus {
-      outline: none;
-      border-color: var(--button-active);
-      background: var(--bg-accent);
-    }
-    
-    .ioc-input::placeholder {
-      color: var(--text-secondary);
-      opacity: 0.7;
-    }
-    
+    /* Buttons: one shape, three weights (primary, default, ghost). */
     .btn-group {
       display: flex;
-      gap: 4px;
+      gap: 6px;
       flex-wrap: nowrap;
       align-items: center;
       margin-bottom: 8px;
     }
 
     .btn {
-      padding: 6px 10px;
-      border: 1px solid var(--border-primary);
-      border-radius: 4px;
+      height: var(--ctl-h);
+      padding: 0 10px;
+      border: 1px solid var(--line-strong);
+      border-radius: var(--r-md);
       cursor: pointer;
-      font-size: 12px;
+      font-size: var(--fs-sm);
       font-weight: 500;
-      transition: background 0.15s, color 0.15s;
+      font-family: inherit;
+      line-height: 1;
       display: inline-flex;
       align-items: center;
-      gap: 5px;
+      justify-content: center;
+      gap: 6px;
       white-space: nowrap;
-      background: var(--bg-accent-dark);
-      color: var(--text-secondary);
-      font-family: inherit;
+      background: var(--surface-2);
+      color: var(--fg);
+      transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease), color var(--dur) var(--ease);
     }
+    .btn i { font-size: 11px; color: var(--fg-muted); }
+    .btn:hover { background: var(--surface-3); }
+    .btn:active { background: var(--line-strong); }
+    .btn:disabled, .btn[aria-disabled="true"] { opacity: 0.5; cursor: default; }
 
-    .btn:hover {
-      background: var(--button-hover-dark);
-      color: var(--text-primary);
+    .btn-primary {
+      background: var(--accent-fill);
+      border-color: var(--accent-fill);
+      color: var(--accent-fill-fg);
     }
+    .btn-primary i { color: inherit; opacity: 0.85; }
+    .btn-primary:hover { background: color-mix(in srgb, var(--accent-fill) 86%, var(--fg)); border-color: transparent; }
+
+    .btn-secondary,
+    .btn-success {
+      background: var(--surface-2);
+      color: var(--fg);
+      border-color: var(--line-strong);
+    }
+    .btn-secondary:hover,
+    .btn-success:hover { background: var(--surface-3); color: var(--fg); }
+
+    .btn-danger {
+      background: transparent;
+      border-color: color-mix(in srgb, var(--danger) 45%, var(--line-strong));
+      color: var(--danger);
+    }
+    .btn-danger:hover { background: var(--danger-soft); }
+
+    .btn-small {
+      height: var(--ctl-h-sm);
+      padding: 0 8px;
+      font-size: var(--fs-xs);
+      gap: 5px;
+    }
+    .btn-small i { font-size: 10px; }
+
+    .btn-icon {
+      width: var(--ctl-h);
+      padding: 0;
+      gap: 0;
+    }
+    .btn-icon.btn-small { width: var(--ctl-h-sm); }
+
+    select.btn { padding: 0 6px; font-weight: 400; }
 
     .btn-separator {
       width: 1px;
-      height: 20px;
-      background: var(--border-primary);
+      height: 18px;
+      background: var(--line-strong);
       flex-shrink: 0;
-      margin: 0 2px;
+      margin: 0 3px;
     }
 
-    .btn:focus-visible {
-      outline: 2px solid var(--button-active);
-      outline-offset: 2px;
+    /* Text fields share one well style: darker than the surface they sit on. */
+    .ioc-input,
+    .snippet-search,
+    .settings-input,
+    .settings-select,
+    .snippet-name-input,
+    .snippet-content-input {
+      background: var(--bg);
+      border: 1px solid var(--line-strong);
+      border-radius: var(--r-md);
+      color: var(--fg);
+      font-family: inherit;
+      font-size: var(--fs-sm);
+      transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
     }
-
-    .btn-primary {
-      background: #2c5282;
-      color: #d6e4f7;
-      border-color: #3a68a8;
+    .ioc-input:focus,
+    .snippet-search:focus,
+    .settings-input:focus,
+    .settings-select:focus,
+    .snippet-name-input:focus,
+    .snippet-content-input:focus {
+      outline: none;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px var(--accent-soft);
     }
-
-    .btn-primary:hover {
-      background: #3a68a8;
-      color: #e8f0fb;
+    .ioc-input::placeholder,
+    .snippet-search::placeholder,
+    .settings-input::placeholder,
+    .snippet-name-input::placeholder,
+    .snippet-content-input::placeholder {
+      color: var(--fg-subtle);
       opacity: 1;
     }
 
-    .btn-secondary {
-      background: var(--bg-accent);
-      color: var(--text-secondary);
-      border-color: var(--border-primary);
+    .ioc-input {
+      display: block;
+      width: 100%;
+      min-height: 72px;
+      padding: 8px 10px;
+      font-family: var(--font-mono);
+      font-size: var(--fs-sm);
+      line-height: 1.5;
+      resize: vertical;
+      margin-bottom: 8px;
     }
 
-    .btn-secondary:hover {
-      background: var(--button-hover-dark);
-      color: var(--text-primary);
+    .snippet-search {
+      width: 100%;
+      height: var(--ctl-h);
+      padding: 0 10px;
+      margin-bottom: 10px;
     }
 
-    .btn-success {
-      background: var(--bg-accent);
-      color: var(--text-secondary);
-      border-color: var(--border-primary);
+    .snippet-content-input {
+      display: block;
+      width: 100%;
+      min-height: 120px;
+      padding: 7px 9px;
+      font-family: var(--font-mono);
+      line-height: 1.5;
+      resize: vertical;
     }
 
-    .btn-success:hover {
-      background: var(--button-hover-dark);
-      color: var(--text-primary);
+    .snippet-name-input {
+      flex: 1;
+      height: var(--ctl-h);
+      padding: 0 9px;
     }
 
-    .btn-icon {
+    /* Keyboard focus: one ring everywhere. */
+    .btn:focus-visible,
+    .control-btn:focus-visible,
+    .dropdown-item:focus-visible,
+    button:focus-visible,
+    a:focus-visible,
+    summary:focus-visible {
+      outline: 2px solid var(--focus-ring);
+      outline-offset: 1px;
+    }
+    .tab-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+    input:focus-visible,
+    textarea:focus-visible,
+    select:focus-visible {
+      outline: 2px solid var(--focus-ring);
+      outline-offset: 0;
+    }
+    input[type="checkbox"], input[type="radio"] {
+      width: 14px;
+      height: 14px;
+      margin: 0;
+      flex: none;
+      cursor: pointer;
+      accent-color: var(--accent);
+    }
+
+    /* Dropdown menu (Actions) */
+    .dropdown {
+      position: relative;
+      display: inline-block;
+    }
+    .dropdown > .btn { white-space: nowrap; }
+    .dropdown > .btn .fa-chevron-down { font-size: 9px; margin-left: 2px; }
+    .dropdown-menu {
+      position: absolute;
+      left: auto;
+      right: 0;
+      top: calc(100% + 4px);
+      background: var(--surface-2);
+      border: 1px solid var(--line-strong);
+      border-radius: var(--r-lg);
+      min-width: 160px;
+      max-width: 200px;
+      box-shadow: var(--shadow-pop);
+      padding: 4px;
+      display: none;
+      z-index: 1000;
+    }
+    #actionsMenu {
+      min-width: 196px;
+      max-width: 240px;
+      max-height: 420px;
+      overflow-y: auto;
+    }
+    /* For dropdowns that would overflow right edge, position from left */
+    .dropdown:nth-last-child(-n+2) .dropdown-menu {
+      right: auto;
+      left: 0;
+    }
+    .dropdown.open .dropdown-menu { display: block; }
+    .dropdown-item {
+      width: 100%;
+      min-height: 26px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: transparent;
+      border: none;
+      color: var(--fg);
+      text-align: left;
+      padding: 4px 8px;
+      border-radius: var(--r-sm);
+      cursor: pointer;
+      font-size: var(--fs-sm);
+      font-family: inherit;
+      transition: background var(--dur) var(--ease);
+    }
+    .dropdown-item i { width: 14px; text-align: center; font-size: 11px; color: var(--fg-subtle); }
+    .dropdown-item:hover { background: var(--surface-3); color: var(--fg); }
+    .menu-group-label {
+      display: block;
+      padding: 8px 8px 3px;
+      font-size: var(--fs-2xs);
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--fg-subtle);
+    }
+    .menu-group-label:first-child { padding-top: 4px; }
+    .menu-defang-options {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 10px;
+      padding: 2px 8px 6px;
+      font-size: var(--fs-xs);
+      color: var(--fg-muted);
+    }
+    .menu-defang-options .menu-group-label { width: 100%; padding: 4px 0 0; }
+    .menu-defang-options label { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; cursor: pointer; }
+
+    .help-text {
+      font-size: var(--fs-xs);
+      color: var(--fg-subtle);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      cursor: help;
+    }
+    .help-text:hover { color: var(--fg-muted); }
+
+    .empty-state {
+      text-align: center;
+      padding: 32px 20px;
+      color: var(--fg-muted);
+    }
+    .empty-state i {
+      display: block;
+      font-size: 20px;
+      margin: 0 auto 10px;
+      color: var(--fg-subtle);
+    }
+    .empty-state-sub { font-size: var(--fs-xs); margin-top: 4px; color: var(--fg-subtle); }
+
+    kbd {
+      display: inline-block;
+      min-width: 18px;
+      padding: 1px 5px;
+      border-radius: var(--r-sm);
+      border: 1px solid var(--line-strong);
+      border-bottom-width: 2px;
+      background: var(--surface-2);
+      font-size: var(--fs-2xs);
+      line-height: 1.5;
+      text-align: center;
+      color: var(--fg);
+    }
+
+    /* Scrollbars: thin, neutral. */
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb {
+      background: var(--line-strong);
+      border-radius: 4px;
+      border: 2px solid transparent;
+      background-clip: padding-box;
+    }
+    ::-webkit-scrollbar-thumb:hover { background: var(--fg-subtle); background-clip: padding-box; }
+
+    /* Float mode styles */
+    body.float-mode {
+      min-width: 400px;
+      min-height: 500px;
+      border-radius: 10px;
+    }
+    body.float-mode .header { cursor: move; user-select: none; }
+
+    /* Floating window (opened at popup.html?float=1): the page fills
+       whatever size the window is resized to */
+    body.floating {
+      width: 100vw;
+      height: 100vh;
+    }
+
+    .resize-grip {
+      display: none;
+      position: fixed;
+      right: 0;
+      bottom: 0;
+      width: 14px;
+      height: 14px;
+      cursor: nwse-resize;
+      z-index: 9000; /* below the modals (9999+) */
+      background: linear-gradient(135deg, transparent 50%, var(--line-strong) 50%);
+    }
+    body.floating .resize-grip { display: block; }
+    .resize-grip:hover { background: linear-gradient(135deg, transparent 50%, var(--fg-subtle) 50%); }
+
+    /* Chrome side panel (opened at popup.html?panel=1): fill the panel
+       viewport; the floating-window controls make no sense there. */
+    body.panel {
+      width: 100vw;
+      height: 100vh;
+    }
+    body.panel #floatBtn,
+    body.panel #closeBtn {
+      display: none;
+    }
+
+    /* Narrow layout, shared by the side panel and small floating windows
+       (≤430px): a segmented control along the top, full-width content
+       below. The .nav-sidebar variants neutralize the optional left rail
+       at this width (equal specificity, later in source). */
+    body.panel,
+    body.panel.nav-sidebar {
+      display: flex;
+      flex-direction: column;
+    }
+
+    body.panel .tab-nav,
+    body.panel.nav-sidebar .tab-nav {
+      flex-direction: row;
+      gap: 2px;
       padding: 6px 8px;
-      gap: 0;
-    }    /* Full-height results: the tab content is the scroll container, so the
-       list is not squeezed into a fixed inner box. */
+      border-right: none;
+      border-bottom: 1px solid var(--line);
+    }
+
+    body.panel .tab-btn,
+    body.panel.nav-sidebar .tab-btn {
+      flex: 1;
+      height: 28px;
+      justify-content: center;
+      text-align: center;
+      margin-bottom: 0;
+      padding: 0 4px;
+      font-size: var(--fs-xs);
+      border-left: none;
+      border-bottom: none;
+      border-radius: var(--r-md);
+      white-space: nowrap;
+    }
+
+    body.panel .tab-btn i,
+    body.panel.nav-sidebar .tab-btn i {
+      display: none; /* labels-only segments keep the nav to one row */
+    }
+
+    body.panel .tab-btn.active,
+    body.panel.nav-sidebar .tab-btn.active {
+      background: var(--surface-3);
+      color: var(--fg);
+    }
+
+    body.panel.nav-sidebar .tab-content {
+      grid-column: auto;
+      grid-row: auto;
+    }
+
+    /* Roomier but never overflowing: wrapping button groups, the 400px
+       float-mode floor relaxed. */
+    body.panel .tab-content { padding: 10px; }
+    body.panel .btn-group { flex-wrap: wrap; }
+    body.panel .ioc-item { padding: 8px 10px; }
+    body.panel.float-mode { min-width: 0; }
+
+    /* Same narrow rules for small floating windows (~430px and below). */
+    @media (max-width: 430px) {
+      body.nav-sidebar {
+        display: flex;
+        flex-direction: column;
+      }
+
+      .tab-nav {
+        gap: 2px;
+        padding: 6px 8px;
+      }
+      body.nav-sidebar .tab-nav {
+        flex-direction: row;
+        border-right: none;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .tab-btn {
+        flex: 1;
+        height: 28px;
+        padding: 0 4px;
+        font-size: var(--fs-xs);
+        border-bottom: none;
+        border-radius: var(--r-md);
+        white-space: nowrap;
+      }
+      .tab-btn i { display: none; }
+      body.nav-sidebar .tab-btn {
+        flex: 1;
+        justify-content: center;
+        text-align: center;
+        margin-bottom: 0;
+        border-left: none;
+        border-bottom: none;
+      }
+      .tab-btn.active { background: var(--surface-3); }
+      body.nav-sidebar .tab-btn.active { border-left-color: transparent; }
+      body.nav-sidebar .tab-content {
+        grid-column: auto;
+        grid-row: auto;
+      }
+
+      .tab-content { padding: 10px; }
+      .btn-group { flex-wrap: wrap; }
+      .ioc-item { padding: 8px 10px; }
+      body.float-mode { min-width: 0; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+    }
     .ioc-results {
       background: var(--bg-secondary);
       border: 1px solid var(--border-primary);
@@ -898,60 +1084,6 @@
       color: var(--button-active);
     }
     .defang-item-btn i, .refang-item-btn i { pointer-events: none; }
-
-    /* Dropdown Styles */
-    .dropdown {
-      position: relative;
-      display: inline-block;
-    }
-    .dropdown > .btn {
-      white-space: nowrap;
-    }
-    .dropdown-menu {
-      position: absolute;
-      left: auto;
-      right: 0;
-      top: calc(100% + 4px);
-      background: var(--bg-accent);
-      border: 1px solid var(--border-primary);
-      border-radius: 6px;
-      min-width: 160px;
-      box-shadow: 0 8px 24px rgba(0,0,0,0.3);
-      padding: 6px;
-      display: none;
-      z-index: 1000;
-      /* Prevent overflow */
-      max-width: 200px;
-    }
-    #actionsMenu {
-      min-width: 190px;
-      max-width: 240px;
-      max-height: 420px;
-      overflow-y: auto;
-    }
-    /* For dropdowns that would overflow right edge, position from left */
-    .dropdown:nth-last-child(-n+2) .dropdown-menu {
-      right: auto;
-      left: 0;
-    }
-    .dropdown.open .dropdown-menu { display: block; }
-    .dropdown-item {
-      width: 100%;
-      background: transparent;
-      border: none;
-      color: var(--text-primary);
-      text-align: left;
-      padding: 8px 10px;
-      border-radius: 4px;
-      cursor: pointer;
-      font-size: 12px;
-      transition: all 0.2s ease;
-    }
-    .dropdown-item:hover {
-      background: var(--button-hover);
-      color: var(--text-white);
-    }
-
     /* Settings row with help text */
     .settings-row {
       display: flex;
@@ -1099,24 +1231,6 @@
       color: var(--text-secondary);
     }
     
-    /* Scrollbar Styles */
-    ::-webkit-scrollbar {
-      width: 6px;
-    }
-    
-    ::-webkit-scrollbar-track {
-      background: var(--bg-secondary);
-    }
-    
-    ::-webkit-scrollbar-thumb {
-      background: var(--border-primary);
-      border-radius: 3px;
-    }
-    
-    ::-webkit-scrollbar-thumb:hover {
-      background: var(--text-secondary);
-    }
-    
     .notification {
       position: fixed;
       top: 10px;
@@ -1209,160 +1323,6 @@
 
     .setting-item:hover input[type="checkbox"] {
       border-color: var(--button-active);
-    }
-
-    /* Float mode styles */
-    body.float-mode {
-      min-width: 400px;
-      min-height: 500px;
-      border-radius: 12px;
-      box-shadow: 0 20px 40px rgba(0, 0, 0, 0.5);
-    }
-
-    body.float-mode .header {
-      cursor: move;
-      user-select: none;
-    }
-
-    /* Floating window (opened at popup.html?float=1): the page fills
-       whatever size the window is resized to */
-    body.floating {
-      width: 100vw;
-      height: 100vh;
-    }
-
-    .resize-grip {
-      display: none;
-      position: fixed;
-      right: 0;
-      bottom: 0;
-      width: 16px;
-      height: 16px;
-      cursor: nwse-resize;
-      z-index: 9000; /* below the modals (9999+) */
-      background: linear-gradient(135deg, transparent 50%, var(--border-primary) 50%);
-    }
-
-    body.floating .resize-grip {
-      display: block;
-    }
-
-    .resize-grip:hover {
-      background: linear-gradient(135deg, transparent 50%, var(--button-active) 50%);
-    }
-
-    /* Chrome side panel (opened at popup.html?panel=1): fill the panel
-       viewport; the floating-window controls make no sense there. */
-    body.panel {
-      width: 100vw;
-      height: 100vh;
-    }
-
-    body.panel #floatBtn,
-    body.panel #closeBtn {
-      display: none;
-    }
-
-    /* Narrow layout, shared by the side panel and small floating windows
-       (≤430px): segmented pill nav along the top, full-width content below.
-       The .nav-sidebar variants neutralize the optional left rail at this
-       width (equal specificity, later in source). */
-    body.panel,
-    body.panel.nav-sidebar {
-      display: flex;
-      flex-direction: column;
-    }
-
-    body.panel .tab-nav,
-    body.panel.nav-sidebar .tab-nav {
-      flex-direction: row;
-      gap: 4px;
-      padding: 6px 8px;
-      border-right: none;
-      border-bottom: 1px solid var(--border-primary);
-    }
-
-    body.panel .tab-btn,
-    body.panel.nav-sidebar .tab-btn {
-      flex: 1;
-      justify-content: center;
-      text-align: center;
-      margin-bottom: 0;
-      padding: 8px 4px;
-      font-size: 11px;
-      border-left: none;
-      border-bottom: none;
-      border-radius: 999px;
-      white-space: nowrap;
-    }
-
-    body.panel .tab-btn i,
-    body.panel.nav-sidebar .tab-btn i {
-      display: none; /* labels-only pills keep the nav to one ~40px row */
-    }
-
-    body.panel .tab-btn.active,
-    body.panel.nav-sidebar .tab-btn.active {
-      background: var(--bg-accent-dark);
-      color: var(--button-active);
-    }
-
-    body.panel.nav-sidebar .tab-content {
-      grid-column: auto;
-      grid-row: auto;
-    }
-
-    /* Spacious but never overflowing: padding up, wrapping button groups,
-       2-up stats, and the 400px float-mode floor relaxed. */
-    body.panel .tab-content { padding: 14px 12px; }
-    body.panel .btn-group { flex-wrap: wrap; }
-    body.panel .ioc-item { padding: 12px 10px; }
-    body.panel.float-mode { min-width: 0; }
-
-    /* Same narrow rules for small floating windows (~430px and below). */
-    @media (max-width: 430px) {
-      body.nav-sidebar {
-        display: flex;
-        flex-direction: column;
-      }
-
-      .tab-nav {
-        gap: 4px;
-        padding: 6px 8px;
-      }
-      body.nav-sidebar .tab-nav {
-        flex-direction: row;
-        border-right: none;
-        border-bottom: 1px solid var(--border-primary);
-      }
-
-      .tab-btn {
-        padding: 8px 4px;
-        font-size: 11px;
-        border-bottom: none;
-        border-radius: 999px;
-        white-space: nowrap;
-      }
-      .tab-btn i { display: none; }
-      body.nav-sidebar .tab-btn {
-        flex: 1;
-        justify-content: center;
-        text-align: center;
-        margin-bottom: 0;
-        border-left: none;
-        border-bottom: none;
-      }
-      .tab-btn.active { background: var(--bg-accent-dark); }
-      body.nav-sidebar .tab-btn.active { border-left-color: transparent; }
-      body.nav-sidebar .tab-content {
-        grid-column: auto;
-        grid-row: auto;
-      }
-
-      .tab-content { padding: 14px 12px; }
-      .btn-group { flex-wrap: wrap; }
-      .ioc-item { padding: 12px 10px; }
-      body.float-mode { min-width: 0; }
     }
 
 /* Snippet Tab Buttons */
@@ -2067,13 +2027,6 @@
       opacity: 0.7;
     }
 
-    input:focus-visible,
-    textarea:focus-visible,
-    select:focus-visible {
-      outline: 2px solid var(--button-active);
-      outline-offset: 0;
-    }
-
     /* Settings Tab */
     .settings-section {
       border: 1px solid var(--border-primary);
@@ -2357,7 +2310,7 @@
       <!-- Actions dropdown: copy, enrich, export, filter, graph -->
       <div class="dropdown">
         <button class="btn btn-secondary" id="actionsMenuBtn" title="Copy, enrich, export, filter, and graph actions" aria-haspopup="true" aria-label="Actions menu">
-          <i class="fa-solid fa-ellipsis" aria-hidden="true"></i> Actions ▼
+          <i class="fa-solid fa-ellipsis" aria-hidden="true"></i> Actions <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
         </button>
         <div class="dropdown-menu" id="actionsMenu">
           <span class="menu-group-label">Copy</span>
@@ -2385,13 +2338,13 @@
             <!-- f-export -->
             <button class="dropdown-item" data-export="stix" title="STIX 2.1 bundle with enrichment verdicts">STIX 2.1 bundle</button>
             <button class="dropdown-item" data-export="misp" title="MISP event JSON with enrichment comments">MISP event</button>
-            <div id="exportDefangOptions" role="group" aria-label="Defang values per export format" style="padding: 2px 10px 6px; font-size: 11px; color: var(--text-secondary);">
-              <span class="menu-group-label" style="padding-left: 0;">Defang values</span>
-              <label style="margin-right: 6px; white-space: nowrap;"><input type="checkbox" data-defang-format="csv"> CSV</label>
-              <label style="margin-right: 6px; white-space: nowrap;"><input type="checkbox" data-defang-format="md"> MD</label>
-              <label style="margin-right: 6px; white-space: nowrap;"><input type="checkbox" data-defang-format="json"> JSON</label>
-              <label style="margin-right: 6px; white-space: nowrap;"><input type="checkbox" data-defang-format="stix"> STIX</label>
-              <label style="white-space: nowrap;"><input type="checkbox" data-defang-format="misp"> MISP</label>
+            <div id="exportDefangOptions" class="menu-defang-options" role="group" aria-label="Defang values per export format">
+              <span class="menu-group-label">Defang values</span>
+              <label><input type="checkbox" data-defang-format="csv"> CSV</label>
+              <label><input type="checkbox" data-defang-format="md"> MD</label>
+              <label><input type="checkbox" data-defang-format="json"> JSON</label>
+              <label><input type="checkbox" data-defang-format="stix"> STIX</label>
+              <label><input type="checkbox" data-defang-format="misp"> MISP</label>
             </div>
             <!-- end f-export -->
           </div>
@@ -2588,7 +2541,7 @@
       <div class="empty-state">
         <i class="fa-solid fa-code"></i>
         <div>No snippets found</div>
-        <div style="font-size: 11px; margin-top: 4px;">Create your first snippet to get started</div>
+        <div class="empty-state-sub">Create your first snippet to get started</div>
       </div>
     </div>
 
