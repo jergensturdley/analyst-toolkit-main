@@ -5078,10 +5078,20 @@ class SOCToolkit {
       else if (ioc.category === 'email') emailIOCs.push(ioc);
     }
 
+    // Exact host match (or a parent domain), never a substring: since EX-2
+    // keeps evil.com next to https://notevil.com/x, a substring test drew a
+    // false edge between them in the graph and the Obsidian export.
+    const hostMatches = (host, domain) => {
+      const h = String(host || '').toLowerCase();
+      const d = String(domain || '').toLowerCase();
+      return !!h && !!d && (h === d || h.endsWith('.' + d));
+    };
+
     // URL to domain relationships
     for (const url of urlIOCs) {
+      const parsed = this._parseUrl(String(url.value));
       for (const domain of domainIOCs) {
-        if (url.value.includes(domain.value)) {
+        if (parsed && hostMatches(parsed.host, domain.value)) {
           relationships.push({
             source: url.value,
             target: domain.value,
@@ -5093,8 +5103,9 @@ class SOCToolkit {
 
     // Email to domain relationships
     for (const email of emailIOCs) {
+      const emailHost = String(email.value).slice(String(email.value).lastIndexOf('@') + 1);
       for (const domain of domainIOCs) {
-        if (email.value.includes(domain.value)) {
+        if (hostMatches(emailHost, domain.value)) {
           relationships.push({
             source: email.value,
             target: domain.value,

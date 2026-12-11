@@ -221,7 +221,30 @@ function test(name, fn) {
     assert.ok(html.includes('<span>URLs found</span><span>4</span>'), html);
   });
 
-  // __MORE_TESTS__
+  // ---------------------------------------------------------------- graph x extract (EX-2)
+  console.log('\n--- graph / Obsidian relationships vs exact-host suppression ---');
+
+  await test('graph relationships match exact hosts, not substrings', () => {
+    // Extraction keeps evil.com next to https://notevil.com/x (EX-2); the
+    // graph must not then link them.
+    const extracted = toolkit.extractIOCs('https://notevil.com/x evil.com admin@corp-evil.com');
+    const falseEdges = toolkit.detectIOCRelationships(extracted).map((r) => `${r.source} -> ${r.target}`);
+    assert.strictEqual(falseEdges.length, 0, 'no substring edges from extraction: ' + falseEdges.join(' ; '));
+    const iocs = [
+      { category: 'url', value: 'https://notevil.com/x' }, { category: 'url', value: 'https://a.evil.com/p' },
+      { category: 'domain', value: 'evil.com' }, { category: 'domain', value: 'notevil.com' },
+      { category: 'email', value: 'admin@corp-evil.com' }, { category: 'domain', value: 'corp-evil.com' },
+    ];
+    const rels = toolkit.detectIOCRelationships(iocs).map((r) => `${r.source} -> ${r.target}`);
+    const want = [
+      'https://notevil.com/x -> notevil.com',
+      'https://a.evil.com/p -> evil.com',
+      'admin@corp-evil.com -> corp-evil.com',
+    ];
+    for (const w of want) assert.ok(rels.includes(w), `missing ${w}: ${rels.join(' ; ')}`);
+    assert.strictEqual(rels.length, want.length, 'no substring edges: ' + rels.join(' ; '));
+  });
+
 
   console.log('\nTest Summary:');
   console.log(`  Passed: ${passed}`);
