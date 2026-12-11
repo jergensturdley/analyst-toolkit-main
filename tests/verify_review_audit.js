@@ -104,6 +104,54 @@ function test(name, fn) {
     assert.strictEqual(copied[2], '8.8.8.8');
   });
 
+  // ---------------------------------------------------------------- Ask AI x extract
+  console.log('\n--- Ask-AI prompt vs new IOC categories ---');
+
+  await test('Ask-AI table files paths, keys and tokens under Other Indicators, not Hostnames, undefanged', () => {
+    const { buildTriagePromptInfo } = require('../triage_prompt.js');
+    const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl';
+    const iocs = [
+      { category: 'file', type: 'Windows Path', value: String.raw`C:\Users\bob\svch0st.exe` },
+      { category: 'cloud', type: 'AWS Access Key', value: 'AKIAIOSFODNN7EXAMPLE' },
+      { category: 'token', type: 'JWT', value: jwt },
+      { category: 'registry', type: 'Registry Key', value: String.raw`HKLM\Software\Run\upd` },
+      { category: 'network', type: 'IP:Port', value: '1.2.3.4:4444' },
+      { category: 'host', type: 'Hostname', value: 'WS-FIN-022.corp.local' },
+      { category: 'onion', type: 'Onion', value: 'duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion' },
+    ];
+    const { prompt } = buildTriagePromptInfo(iocs, `token ${jwt} from 1.2.3.4:4444`, '');
+    const section = (label) => {
+      const at = prompt.indexOf(`**${label}**`);
+      if (at < 0) return '';
+      const next = prompt.indexOf('\n**', at + 4);
+      return prompt.slice(at, next < 0 ? prompt.indexOf('\n---', at) : next);
+    };
+    const hosts = section('Hostnames');
+    assert.ok(!/svch0st|AKIA|eyJ|HKLM|4444|onion/.test(hosts), 'Hostnames must only hold hostnames: ' + hosts);
+    assert.ok(hosts.includes('WS-FIN-022[.]corp[.]local'), 'host category is a defanged hostname: ' + hosts);
+    const other = section('Other Indicators');
+    for (const v of [String.raw`C:\Users\bob\svch0st.exe`, 'AKIAIOSFODNN7EXAMPLE', jwt, String.raw`HKLM\Software\Run\upd`]) {
+      assert.ok(other.includes('`' + v + '`'), `${v} must appear verbatim under Other Indicators: ${other}`);
+    }
+    assert.ok(section('IP:Port and CIDR').includes('1[.]2[.]3[.]4:4444'), 'IP:Port is defanged');
+    assert.ok(section('Onion Services').includes('[.]onion'), 'onion is defanged');
+    assert.ok(prompt.includes(`token ${jwt} from 1[.]2[.]3[.]4:4444`), 'context: JWT intact, socket defanged');
+  });
+
+  await test('Ask-AI ATT&CK links route tactics, software and groups', () => {
+    const { buildTriagePromptInfo } = require('../triage_prompt.js');
+    const { prompt } = buildTriagePromptInfo([
+      { category: 'mitre', type: 'MITRE Tactic', value: 'TA0001' },
+      { category: 'mitre', type: 'MITRE Software', value: 'S0154' },
+      { category: 'mitre', type: 'MITRE Group', value: 'G0016' },
+      { category: 'mitre', type: 'MITRE', value: 'T1055.001' },
+    ], '', '');
+    for (const link of ['https://attack.mitre.org/tactics/TA0001', 'https://attack.mitre.org/software/S0154',
+      'https://attack.mitre.org/groups/G0016', 'https://attack.mitre.org/techniques/T1055/001']) {
+      assert.ok(prompt.includes(link), 'missing ' + link);
+    }
+  });
+
   // __MORE_TESTS__
 
   console.log('\nTest Summary:');
