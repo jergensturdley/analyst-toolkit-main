@@ -86,6 +86,12 @@ for f in "${REQUIRED_FILES[@]}"; do
   cp -p "$f" "$STAGING_DIR/"
 done
 
+# Optional feature modules (features/*.js, loaded by popup.html).
+if [ -d features ]; then
+  mkdir -p "$STAGING_DIR/features"
+  cp -p features/*.js "$STAGING_DIR/features/" 2>/dev/null || true
+fi
+
 for d in "${REQUIRED_DIRS[@]}"; do
   if [ ! -d "$d" ]; then
     echo "ERROR: required directory missing: $d" >&2

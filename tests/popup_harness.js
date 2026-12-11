@@ -164,6 +164,13 @@ async function loadPopupToolkit(root, opts = {}) {
   };
   vm.createContext(sandbox);
 
+  // Feature modules (features/*.js) are loaded by popup.html before popup.js;
+  // load them in the same order so tests see the same globals.
+  const html = fs.readFileSync(path.join(root, 'popup.html'), 'utf8');
+  for (const m of html.matchAll(/<script src="(features\/[\w.-]+\.js)"><\/script>/g)) {
+    vm.runInContext(fs.readFileSync(path.join(root, m[1]), 'utf8'), sandbox, { filename: m[1] });
+  }
+
   vm.runInContext(src, sandbox, { filename: 'popup.js' });
 
   // Top-level const/let live in the context's lexical scope, not on the sandbox object.
