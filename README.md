@@ -52,7 +52,7 @@ This extension provides a suite of tools to accelerate the investigation of secu
   - Support for custom/self-hosted CyberChef instances
   - Configurable URL in settings
 - **Export Options**: Export IOCs in multiple formats (CSV, JSON, Markdown, Obsidian-compatible)
-- **Ask AI**: Copies a triage prompt — formatted from your current IOCs and the original raw input — to your clipboard and opens your chosen AI chat in a new tab. Configure the target URL and prompt template from the Ask AI section of Settings (preset dropdown covers Claude, ChatGPT, Gemini, Copilot, Perplexity, and Mistral; pick "Custom…" for any other URL). Custom templates support `{{iocs}}` and `{{rawInput}}` placeholders.
+- **Ask AI**: Copies a triage prompt — formatted from your current IOCs and the original raw input — to your clipboard and opens your chosen AI chat in a new tab. Configure the target URL and prompt template from the Ask AI section of Settings (preset dropdown covers Claude, ChatGPT, Gemini, Copilot, Perplexity, and Mistral; pick "Custom…" for any other URL). Custom templates support `{{iocs}}` and `{{rawInput}}` placeholders. Indicators are defanged in the prompt by default (Settings can send live values), and the pasted alert text is fenced as untrusted data with a random per-prompt marker; text over 2000 characters is truncated with a visible `[truncated N chars]` marker.
 - **Keyboard Shortcuts**: Efficient workflow with customizable hotkeys
 - **Modern Themes**: 7 Bearded-inspired themes optimized for extended use:
   - Arc (Default - GitHub-inspired)
@@ -64,8 +64,9 @@ This extension provides a suite of tools to accelerate the investigation of secu
   - Midnight (Deep and mysterious)
 
 ### Privacy & Security
-- **Privacy-Focused**: All data processing and storage happens locally in your browser
-- **No Tracking**: No analytics or telemetry, and no data transmission beyond the OSINT lookups you initiate
+- **Privacy-Focused**: IOC extraction and storage happen locally in your browser
+- **No Tracking**: No analytics or telemetry. Network traffic is limited to OSINT links you open, enrichment you trigger (or opt in to with auto-enrich), and the AI chat tab Ask AI opens; enrichment and Ask AI ask for consent on first use
+- **Pasted input**: Remembered between opens by default and forgotten after 24 hours; Settings → Privacy & Consent turns it off, changes the retention, or clears it now
 - **Open Source**: Fully transparent codebase for security review
 
 ## Installation

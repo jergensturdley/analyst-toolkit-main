@@ -812,6 +812,61 @@ async function main() {
     assert.ok(/Could not establish connection/.test(out.innerHTML), 'lastError surfaced: ' + out.innerHTML);
   });
 
+  // ---------------------------------------------------------------- UI-13 / UI-15 markup
+  console.log('\n--- UI-13 / UI-15: markup and docs ---');
+  const html = fs.readFileSync(path.join(ROOT, 'popup.html'), 'utf8');
+
+  await test('UI-13 every form control and icon button in popup.html has an accessible name', () => {
+    const body = html.slice(html.indexOf('<body'));
+    const labelled = new Set([...body.matchAll(/<label[^>]*\bfor="([^"]+)"/g)].map((m) => m[1]));
+    const missing = [];
+    const re = /<(input|select|textarea|button)\b([^>]*)>/g;
+    let m;
+    while ((m = re.exec(body)) !== null) {
+      const [, tag, attrs] = m;
+      if (/aria-label(?:ledby)?=/.test(attrs) || /type="hidden"/.test(attrs)) continue;
+      const id = (/\bid="([^"]+)"/.exec(attrs) || [])[1];
+      if (id && labelled.has(id)) continue;
+      const before = body.slice(0, m.index);
+      if (before.lastIndexOf('<label') > before.lastIndexOf('</label>')) continue; // wrapped in a label
+      if (tag === 'button') {
+        const inner = body.slice(re.lastIndex, body.indexOf('</button>', re.lastIndex)).replace(/<[^>]+>/g, '').trim();
+        if (inner && inner !== '&times;' && inner !== '×') continue;
+      }
+      missing.push(`${tag}#${id || '?'}`);
+    }
+    assert.strictEqual(missing.length, 0, 'unlabeled controls: ' + missing.join(', '));
+  });
+
+  await test('UI-13 tab buttons start with a roving tabindex', () => {
+    assert.ok(/data-tab="ioc" role="tab" aria-selected="true" tabindex="0"/.test(html));
+    for (const tab of ['tools', 'snippets', 'settings']) {
+      assert.ok(new RegExp(`data-tab="${tab}" role="tab" aria-selected="false" tabindex="-1"`).test(html), tab);
+    }
+  });
+
+  await test('UI-15 Settings shortcut list matches the code (Alt+2 Tools, Alt+3 Snippets)', () => {
+    const start = html.indexOf('<span>Open SOC Toolkit</span><span><kbd>');
+    assert.ok(start > 0, 'settings shortcut list not found');
+    const list = html.slice(start, html.indexOf('</div>\n      </div>', start));
+    const row = (label) => (new RegExp(`<span>${label}</span><span>([^\\n]*?)</span></div>`).exec(list) || [])[1] || '';
+    assert.ok(/<kbd>2<\/kbd>/.test(row('Tools tab')), 'Tools tab row: ' + row('Tools tab'));
+    assert.ok(/<kbd>3<\/kbd>/.test(row('Snippets tab')), 'Snippets tab row: ' + row('Snippets tab'));
+    assert.ok(/<kbd>Cmd<\/kbd>\+<kbd>Enter<\/kbd>/.test(list), 'Cmd+Enter documented');
+  });
+
+  await test('UI-15 docs drift fixed (FEATURES.md, CLAUDE.md, popup.js header)', () => {
+    const features = fs.readFileSync(path.join(ROOT, 'FEATURES.md'), 'utf8');
+    for (const stale of ['Investigation notes', 'investigation notes', 'Tag-based organization', 'Template variables',
+      'No automatic external connections', 'Context menu adapts', '(when in input field)']) {
+      assert.ok(!features.includes(stale), 'FEATURES.md still says: ' + stale);
+    }
+    const claude = fs.readFileSync(path.join(ROOT, 'CLAUDE.md'), 'utf8');
+    assert.ok(!/\(v0\.5\)/.test(claude), 'CLAUDE.md still says v0.5');
+    const head = fs.readFileSync(path.join(ROOT, 'popup.js'), 'utf8').split('\n').slice(0, 8).join('\n');
+    assert.ok(!/popup\.js:\d+/.test(head), 'popup.js header must not point at a line number');
+  });
+
   console.log('\nTest Summary:');
   console.log('  Passed:', passed);
   console.log('  Failed:', failed);

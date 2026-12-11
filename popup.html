@@ -2236,13 +2236,13 @@
     <div style="background:var(--bg-secondary); border:2px solid var(--border-primary); border-radius:12px; padding:20px; max-width:400px; width:90%; max-height:80vh; overflow-y:auto;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; border-bottom:1px solid var(--border-primary); padding-bottom:12px;">
         <h3 style="margin:0; color:var(--text-primary);"><i class="fa-solid fa-keyboard"></i> Keyboard Shortcuts</h3>
-        <button id="closeKeyboardShortcuts" class="btn btn-small" style="background:transparent; border:none; color:var(--text-secondary); font-size:18px; cursor:pointer;">&times;</button>
+        <button id="closeKeyboardShortcuts" class="btn btn-small" aria-label="Close keyboard shortcuts" style="background:transparent; border:none; color:var(--text-secondary); font-size:18px; cursor:pointer;">&times;</button>
       </div>
       <div style="color:var(--text-secondary); font-size:12px;">
         <div style="margin-bottom:16px;">
           <h4 style="color:var(--text-primary); margin:0 0 8px 0; font-size:13px;">Global</h4>
           <div style="display:flex; justify-content:space-between; margin:4px 0;"><span>Show this help</span><kbd style="background:var(--bg-accent); padding:2px 8px; border-radius:4px; font-family:monospace;">?</kbd></div>
-          <div style="display:flex; justify-content:space-between; margin:4px 0;"><span>Close / Clear (closes the window when floating)</span><kbd style="background:var(--bg-accent); padding:2px 8px; border-radius:4px; font-family:monospace;">Esc</kbd></div>
+          <div style="display:flex; justify-content:space-between; margin:4px 0;"><span>Close the open menu or dialog; otherwise clear (with Undo) or close the floating window</span><kbd style="background:var(--bg-accent); padding:2px 8px; border-radius:4px; font-family:monospace;">Esc</kbd></div>
         </div>
         <div style="margin-bottom:16px;">
           <h4 style="color:var(--text-primary); margin:0 0 8px 0; font-size:13px;">Navigation</h4>
@@ -2253,7 +2253,7 @@
         </div>
         <div style="margin-bottom:16px;">
           <h4 style="color:var(--text-primary); margin:0 0 8px 0; font-size:13px;">IOC Analysis</h4>
-          <div style="display:flex; justify-content:space-between; margin:4px 0;"><span>Analyze IOCs</span><kbd style="background:var(--bg-accent); padding:2px 8px; border-radius:4px; font-family:monospace;">Ctrl+Enter</kbd></div>
+          <div style="display:flex; justify-content:space-between; margin:4px 0;"><span>Analyze IOCs (in the IOC input)</span><kbd style="background:var(--bg-accent); padding:2px 8px; border-radius:4px; font-family:monospace;">Ctrl/Cmd+Enter</kbd></div>
         </div>
         <div style="margin-bottom:16px;">
           <h4 style="color:var(--text-primary); margin:0 0 8px 0; font-size:13px;">On Web Pages</h4>
@@ -2450,7 +2450,7 @@
       </div>
       <div style="display:flex;align-items:center;gap:8px;">
         <span id="enrichmentTimestamp" style="font-size:10px;color:var(--text-secondary);"></span>
-        <button type="button" id="refreshEnrichmentBtn" class="btn btn-small" style="padding:3px 7px;font-size:10px;" title="Refresh enrichment">
+        <button type="button" id="refreshEnrichmentBtn" class="btn btn-small" style="padding:3px 7px;font-size:10px;" title="Refresh enrichment" aria-label="Refresh enrichment">
           <i class="fa-solid fa-rotate-right"></i>
         </button>
         <button type="button" id="enrichmentPanelCloseBtn" class="btn btn-small" style="padding:3px 7px;font-size:10px;" title="Close panel" aria-label="Close enrichment panel">
@@ -2491,7 +2491,8 @@
     <input 
       class="snippet-search" 
       placeholder="🔍 Search snippets..."
-      id="snippetSearch">
+      id="snippetSearch"
+      aria-label="Search snippets">
     
     <div class="btn-group">
       <button class="btn btn-primary btn-small" id="addSnippetBtn">
@@ -2510,11 +2511,11 @@
 
     <!-- Preset controls for snippet import/export -->
     <div class="preset-controls" style="display:inline-flex; gap:6px; align-items:center; margin-left:8px;">
-      <select id="snippetPresetSelect" class="btn btn-small" title="Choose import/export preset">
+      <select id="snippetPresetSelect" class="btn btn-small" title="Choose import/export preset" aria-label="Snippet import/export format">
         <option value="internal">Internal (JSON)</option>
         <option value="vscode">VSCode (code snippets)</option>
       </select>
-      <select id="importModeSelect" class="btn btn-small" title="Import mode">
+      <select id="importModeSelect" class="btn btn-small" title="Import mode" aria-label="Snippet import mode">
         <option value="merge">Merge</option>
         <option value="replace">Replace</option>
       </select>
@@ -2541,9 +2542,9 @@
         </div>
       </div>
       <div class="snippet-editor-inputs">
-        <input id="snippetNameInput" class="snippet-name-input" placeholder="Name (e.g., 'Incident Summary Template')">
+        <input id="snippetNameInput" class="snippet-name-input" aria-label="Snippet name" placeholder="Name (e.g., 'Incident Summary Template')">
       </div>
-      <textarea id="snippetContentInput" class="snippet-content-input" placeholder="Content"></textarea>
+      <textarea id="snippetContentInput" class="snippet-content-input" placeholder="Content" aria-label="Snippet content"></textarea>
     </div>
   </div>
   
@@ -2649,7 +2650,7 @@
       </summary>
       <div class="settings-section-body tool-card-body" id="toolCardBody_filehash">
         <div class="file-hash-controls">
-          <input type="file" id="fileHashInput" style="display: none;">
+          <input type="file" id="fileHashInput" style="display: none;" aria-label="File to hash">
           <button id="selectFileBtn" class="btn">
             <i class="fa-solid fa-file-arrow-up"></i> Select File
           </button>
@@ -2701,8 +2702,8 @@
         <i class="fa-solid fa-window-restore" aria-hidden="true"></i> Window &amp; Layout
       </div>
       <div class="settings-section-body">
-        <div class="settings-row-inline">
-          <label class="settings-label">Navigation</label>
+        <div class="settings-row-inline" role="radiogroup" aria-labelledby="navLayoutLabel">
+          <span class="settings-label" id="navLayoutLabel">Navigation</span>
           <label class="settings-radio"><input type="radio" name="navLayout" id="navLayoutTabs" value="tabs" checked> Tabs across the top</label>
           <label class="settings-radio"><input type="radio" name="navLayout" id="navLayoutSidebar" value="sidebar"> Sidebar on the left</label>
         </div>
@@ -2795,7 +2796,7 @@
       </div>
       <div class="settings-section-body">
         <p class="settings-hint">Choose which services are queried when you trigger enrichment. All lookups are local and on-demand only.</p>
-        <div class="settings-provider-grid" id="enrichmentProviderToggles">
+        <div class="settings-provider-grid" id="enrichmentProviderToggles" role="group" aria-label="Enrichment providers">
           <label><input type="checkbox" id="providerToggle_virustotal" checked> VirusTotal</label>
           <label><input type="checkbox" id="providerToggle_ipinfo" checked> ipinfo.io</label>
           <label><input type="checkbox" id="providerToggle_abuseipdb" checked> AbuseIPDB</label>
@@ -2874,8 +2875,8 @@
       </div>
       <div class="settings-section-body">
         <div class="settings-row-inline">
-          <input id="osintNameInput" class="settings-input" placeholder="Source name (e.g. My Internal Tool)" style="flex:1;" />
-          <select id="osintTypesInput" class="settings-select">
+          <input id="osintNameInput" class="settings-input" aria-label="OSINT source name" placeholder="Source name (e.g. My Internal Tool)" style="flex:1;" />
+          <select id="osintTypesInput" class="settings-select" aria-label="IOC types this source applies to">
             <option value="all">All IOCs</option>
             <option value="ip">IPs Only</option>
             <option value="domain">Domains Only</option>
@@ -2884,7 +2885,7 @@
             <option value="hash">Hashes Only</option>
           </select>
         </div>
-        <input id="osintUrlInput" class="settings-input settings-input-mono" placeholder="URL template — e.g. https://tool.company.com/search?q={{IOC}}" style="width:100%;" />
+        <input id="osintUrlInput" class="settings-input settings-input-mono" aria-label="OSINT URL template (https only, use {{IOC}})" placeholder="URL template — e.g. https://tool.company.com/search?q={{IOC}}" style="width:100%;" />
       </div>
     </div>
 
@@ -2904,8 +2905,8 @@
           </div>
         </div>
         <div class="settings-row-inline">
-          <span class="settings-hint">Clear cached data older than</span>
-          <select id="clearOldDataDays" class="settings-select">
+          <span class="settings-hint" id="clearOldDataDaysLabel">Clear cached data older than</span>
+          <select id="clearOldDataDays" class="settings-select" aria-labelledby="clearOldDataDaysLabel">
             <option value="7">7 days</option>
             <option value="14">14 days</option>
             <option value="30" selected>30 days</option>
@@ -2937,12 +2938,12 @@
       <div class="settings-section-body">
         <div class="settings-shortcuts-list">
           <div class="settings-shortcut-row"><span>Open SOC Toolkit</span><span><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd></span></div>
-          <div class="settings-shortcut-row"><span>Analyze IOCs</span><span><kbd>Ctrl</kbd>+<kbd>Enter</kbd></span></div>
+          <div class="settings-shortcut-row"><span>Analyze IOCs (in the IOC input)</span><span><kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>Enter</kbd></span></div>
           <div class="settings-shortcut-row"><span>Toggle snippet expansion</span><span><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd></span></div>
           <div class="settings-shortcut-row"><span>Show snippets on page</span><span><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>L</kbd></span></div>
           <div class="settings-shortcut-row"><span>IOC Analysis tab</span><span><kbd>Alt</kbd>+<kbd>1</kbd></span></div>
-          <div class="settings-shortcut-row"><span>Snippets tab</span><span><kbd>Alt</kbd>+<kbd>2</kbd></span></div>
-          <div class="settings-shortcut-row"><span>Tools tab</span><span><kbd>Alt</kbd>+<kbd>3</kbd></span></div>
+          <div class="settings-shortcut-row"><span>Tools tab</span><span><kbd>Alt</kbd>+<kbd>2</kbd></span></div>
+          <div class="settings-shortcut-row"><span>Snippets tab</span><span><kbd>Alt</kbd>+<kbd>3</kbd></span></div>
           <div class="settings-shortcut-row"><span>Settings tab</span><span><kbd>Alt</kbd>+<kbd>4</kbd></span></div>
         </div>
       </div>

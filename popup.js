@@ -569,7 +569,7 @@ class SOCToolkit {
         .slice(0, 3)
         .map(([k, v]) => {
           const display = typeof v === 'object' ? JSON.stringify(v) : String(v);
-          return `<span class="summary-line"><b>${this.escapeHtml(k)}:</b> ${this.escapeHtml(display.slice(0, 60))}<button class="summary-copy-btn" data-copy="${this.escapeHtml(display)}" title="Copy value"><i class="fa-solid fa-copy"></i></button></span>`;
+          return `<span class="summary-line"><b>${this.escapeHtml(k)}:</b> ${this.escapeHtml(display.slice(0, 60))}<button class="summary-copy-btn" data-copy="${this.escapeHtml(display)}" title="Copy value" aria-label="Copy ${this.escapeHtml(k)}"><i class="fa-solid fa-copy" aria-hidden="true"></i></button></span>`;
         }).join('') : '';
       const name = this.escapeHtml(s.displayName || s.provider || 'Unknown');
       const status = this.escapeHtml(s.status || 'error');
@@ -1478,7 +1478,7 @@ class SOCToolkit {
 
       htmlParts.push(`
         <div class="ioc-item" data-value="${escapedValue}" data-type="${this.escapeHtml(categoryKey)}">
-          <input type="checkbox" class="ioc-select" />
+          <input type="checkbox" class="ioc-select" aria-label="Select ${escapedValue}" />
           <div style="flex: 1;">
             <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 4px;">
               <div class="ioc-value" data-copy="${escapedValue}" title="Click to copy">
@@ -1488,8 +1488,8 @@ class SOCToolkit {
               <span class="row-status-cell">${statusCell}</span>
               <div class="ioc-actions" style="margin-left: auto; display: flex; gap: 4px;">
                 ${osintLinks.length ? '<button class="row-links-btn" title="Show OSINT links"><i class="fa-solid fa-link"></i> Links</button>' : ''}
-                <button class="defang-item-btn" title="Defang this IOC"><i class="fa-solid fa-shield-halved"></i></button>
-                <button class="refang-item-btn" title="Refang this IOC"><i class="fa-solid fa-link"></i></button>
+                <button class="defang-item-btn" title="Defang this IOC" aria-label="Defang this IOC"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i></button>
+                <button class="refang-item-btn" title="Refang this IOC" aria-label="Refang this IOC"><i class="fa-solid fa-link" aria-hidden="true"></i></button>
               </div>
             </div>
             <div class="row-enrichment-summary" hidden></div>
@@ -1497,7 +1497,7 @@ class SOCToolkit {
               ${osintLinks.map(link => `
                 <div class="osint-link-container">
                   <a href="${this.escapeHtml(link.url)}" target="_blank" rel="noopener noreferrer" class="osint-link" title="${this.escapeHtml(link.name)}">${this.escapeHtml(link.name)}</a>
-                  <button class="copy-link-btn" data-copy="${this.escapeHtml(link.url)}" title="Copy Link"><i class="fa-regular fa-copy"></i></button>
+                  <button class="copy-link-btn" data-copy="${this.escapeHtml(link.url)}" title="Copy Link" aria-label="Copy ${this.escapeHtml(link.name)} link"><i class="fa-regular fa-copy" aria-hidden="true"></i></button>
                   <button class="copy-md-btn" title="Copy Markdown"><i class="fa-brands fa-markdown"></i>&nbsp;MD</button>
                 </div>
               `).join('')}
@@ -4613,7 +4613,7 @@ class SOCToolkit {
           .slice(0, 6)
           .map(([k, v]) => {
             const display = typeof v === 'object' ? JSON.stringify(v) : String(v);
-            return `<span class="source-data-line"><b>${this.escapeHtml(k)}:</b> ${this.escapeHtml(display.slice(0, 80))}<button class="source-copy-btn" data-copy="${this.escapeHtml(display)}" title="Copy value"><i class="fa-solid fa-copy"></i></button></span>`;
+            return `<span class="source-data-line"><b>${this.escapeHtml(k)}:</b> ${this.escapeHtml(display.slice(0, 80))}<button class="source-copy-btn" data-copy="${this.escapeHtml(display)}" title="Copy value" aria-label="Copy ${this.escapeHtml(k)}"><i class="fa-solid fa-copy" aria-hidden="true"></i></button></span>`;
           })
           .join('') : '';
         // Defense-in-depth: only render apiUrl if it is an https:// deep link, so a

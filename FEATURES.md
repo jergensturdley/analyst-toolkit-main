@@ -83,6 +83,7 @@
 - Add your own internal tools and platforms
 - Use {{IOC}} placeholder for dynamic URLs
 - Filter by IOC type or apply to all types
+- URL templates must be `https://`; stored sources with any other scheme are disabled (flagged in Settings) until edited
 
 ## ⚡ Auto-Enrichment
 
@@ -148,19 +149,18 @@ Individual buttons for:
 - **Ctrl+Alt+L**: Show snippets for copying
 - **Ctrl+Alt+S**: Toggle snippet system on/off
 
-### Input Actions
-- **Ctrl+Enter**: Analyze IOCs (when in input field)
+### Popup Shortcuts
+- **Ctrl/Cmd+Enter**: Analyze IOCs while the IOC input has focus; in the Transform, Command Line, URL Unfurl, snippet and OSINT editor fields it runs that field's own primary action instead
+- **Alt+1 / 2 / 3 / 4** (Option on Mac): IOC Analysis / Tools / Snippets / Settings tab
+- **Arrow keys** on a focused tab move between tabs
+- **Esc**: closes the open menu, dropdown, dialog or editor first; otherwise clears the analysis (an "Undo" toast restores it for about 8 seconds) or, in the floating window, closes the window
+- **?**: Show the shortcut reference
 
 ## 🎨 Themes
 
 ### Available Themes
-- **Matrix (Green)**: Classic terminal green on black
-- **Cyber Blue**: Modern cybersecurity blue
-- **Alert Red**: High-contrast security red
-- **Royal Purple**: Professional purple theme
-- **Security Orange**: Warm security orange
-- **Neon Cyan**: Bright cyan theme
-- **Auto (System)**: Follows system theme preference
+- **Arc** (default), **Coffee**, **Monokai**, **Oceanic**, **Solarized**, **Earth**, **Midnight**
+- **Auto (System)**: Arc in dark mode, Coffee in light mode
 
 ### Theme Features
 - Consistent color schemes across all IOC types
@@ -180,7 +180,7 @@ Individual buttons for:
 - Open the toolkit in a persistent window from the header button or Settings → Window & Layout
 - Fluid sizing: the UI fills whatever size you resize the window to
 - Drag the bottom-right grip to resize the window
-- Esc closes the floating window (in the toolbar popup, Esc clears the analysis); an open dialog takes precedence
+- Esc closes the floating window (in the toolbar popup, Esc clears the analysis with an Undo toast); an open dialog, menu or editor takes precedence
 - Position and size are remembered between sessions on Chrome (Firefox reopens at the default geometry)
 
 ### Navigation Layout
@@ -195,27 +195,25 @@ Individual buttons for:
 ### Local Processing
 - All IOC extraction happens locally in your browser
 - No data sent to external servers for processing
-- Chrome local storage only for user preferences
 
-### User-Initiated Actions
-- OSINT lookups only when you click links
+### Network Activity
+- OSINT links open only when you click them
+- Enrichment calls third-party provider APIs when you click Enrich, use the graph menu, or turn on "Auto-enrich found IOCs" (off by default; asks for consent on first use)
+- urlscan.io never scans a URL live unless you press "Submit live urlscan scan" (urlscan.io then visits the URL)
+- Ask AI copies a prompt to the clipboard and opens your chosen AI chat; it asks for consent on first use. Indicators are defanged by default and the pasted alert text is fenced as untrusted data (context over 2000 characters is truncated with a visible marker)
 - Clipboard operations require user action
-- No automatic external connections
 
 ### Data Storage
-- Snippets stored locally
-- Investigation notes stored locally
-- Settings stored locally
+- Snippets, settings, API keys and enrichment caches live in the browser's extension storage (`chrome.storage.local`, not encrypted)
+- Pasted input and the last results are remembered between opens by default; Settings → Privacy & Consent can turn this off, set how long they are kept (24 hours by default) and clear them now
 - No cloud sync or external storage
 
 ## 📝 Snippet Management
 
 ### Features
-- Create reusable text snippets
-- Tag-based organization
-- Search and filter
-- Template variables (date, time, etc.)
-- Export/import as JSON
+- Create reusable text snippets (name + content)
+- Search by name or content
+- Export/import as JSON (internal format or VS Code snippets), merge or replace on import
 
 ### Usage
 - Quick access via popup
@@ -236,6 +234,7 @@ Every card collapses to its header and drag-resizes via its bottom grip; both st
 
 ### Regex Tester
 - Matching runs live as you type (150ms debounce); shows the match count and each match's index and capture groups
+- Patterns run in a background worker with a 500 ms budget, so a catastrophic pattern reports "timed out" instead of freezing the popup; test text is capped at 200,000 characters
 - Presets for IPv4, domain, URL, email, MD5, SHA256 and JWT reuse the same patterns as IOC extraction
 
 ### URL Unfurl
@@ -255,15 +254,10 @@ All tools run locally in the popup, no network calls.
 
 ## 🎯 Context Menu Integration
 
-### Right-Click Actions
+### Right-Click Actions (on selected text)
 - Analyze with SOC Toolkit
-- Quick OSINT lookups
-- Text processing (defang, decode)
-- Add to investigation notes
-- Generate hashes
+- Lookups: VirusTotal, OTX (AlienVault), AbuseIPDB, ipinfo.io, IPAddress.to, MITRE ATT&CK, crypto addresses
+- Text Processing: defang IOCs (copy to clipboard), extract IOCs only, URL decode, generate hash (SHA1/SHA256)
+- CyberChef recipes (decode/encode, malware analysis, EXIF, data formatting)
 
-### Smart Detection
-Context menu adapts based on selected text:
-- Detects IOC type automatically
-- Suggests relevant OSINT sources
-- Provides appropriate processing options
+The menu is the same for every selection; pick the lookup that fits the selected value.
