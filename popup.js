@@ -210,29 +210,82 @@ class SOCToolkit {
     this.setupSystemThemeListener(); // Listen for system theme changes
     
     // Initialize patterns
+    // Unicode letter ranges accepted in IDN hostnames (EX-6). Explicit \u
+    // ranges instead of \p{L} so every source below stays valid without the
+    // u flag (REGEX_PRESETS recompiles some of them with plain 'gi').
+    const IDN = '\\u00c0-\\u00d6\\u00d8-\\u00f6\\u00f8-\\u024f\\u0300-\\u036f\\u0370-\\u03ff\\u0400-\\u04ff\\u0530-\\u058f\\u0590-\\u05ff\\u0600-\\u06ff\\u0900-\\u0dff\\u0e00-\\u0eff\\u10a0-\\u10ff\\u1100-\\u11ff\\u3040-\\u30ff\\u3400-\\u4dbf\\u4e00-\\u9fff\\uac00-\\ud7af';
+    const LBL = 'a-z0-9' + IDN;
+    // Windows path / registry segments that legitimately contain spaces;
+    // any other segment ends at whitespace (quote the path to keep spaces).
+    const SPACED = 'Program Files \\(x86\\)|Program Files|Common Files|Windows NT|Windows Defender|Windows Mail|Windows Media Player|Windows PowerShell|Internet Explorer|Microsoft Office|Application Data|Local Settings|Documents and Settings|Start Menu|All Users|Default User|Image File Execution Options|Windows Error Reporting|Terminal Server Client|Group Policy|Application Support';
+    const WSEG = String.raw`(?:(?:${SPACED})(?![^\\/:*?"<>|\s])|[^\\/:*?"<>|\s]+)`;
+    const RSEG = String.raw`(?:(?:${SPACED})(?![^\\\s"'<>|])|[^\\\s"'<>|]+)`;
+    const RISKY_EXT = 'exe|dll|psm1|ps1|bat|cmd|vbs|vbe|jse|js|hta|lnk|scr|msi|iso|img|vhdx|vhd|docm|xlsm|pptm|one|jar|sh|elf|apk|dmg|pkg|app';
+    const UNIX_ROOTS = 'tmp|var|etc|home|usr|opt|dev/shm|Library|Users|root|bin|sbin|lib|lib32|lib64|proc|private|Applications|System|srv|mnt|run|boot|Volumes|snap|media';
     this.patterns = {
-      url: /\bhttps?:\/\/[\w.-]+(?::\d+)?(?:\/[\w\-._~:/?#[\]@!$&'()*+,;=%]*)?/gi,
+      // Candidate only: _cutUrl/_parseUrl trim trailing punctuation,
+      // unbalanced closers and quote-delimited ends (EX-1, EX-5, EX-7).
+      url: /\b(?:https?|ftps?|sftp|tcp|udp|smb|wss?|ldaps?|rdp|stratum\+tcp|s3|gs|file):\/\/[^\s"<>`\\^{}|]+/gi,
       ipv4: /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g,
-      // IPv6 pattern - permissive candidate match; isValidIPv6 gates out
-      // MACs, ports and timestamps. An ordered alternation truncated
-      // addresses like 2001:db8::1 to 2001:db8::, so match anything
-      // colon-shaped (plus IPv4 tail / zone id) and validate instead.
-      ipv6: /[0-9A-Fa-f]*(?::[0-9A-Fa-f]*)+(?:\.\d{1,3}){0,3}(?:%[0-9A-Za-z]+)?/g,
-      cve: /\bCVE-\d{4}-\d{4,}\b/gi,
-      mitre: /\bT\d{4}(?:\.\d{3})?\b/gi,
+      // IPv6 candidate, bounded (EX-3): may not start inside a hex/colon run,
+      // at most 8 groups of 1-4 hex digits, and may not stop mid-run.
+      // isValidIPv6 gates out MACs, ports, timestamps and trivial "::".
+      ipv6: /(?<![0-9A-Fa-f:.])(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{0,4}){1,7}|::(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,6})?)(?:\.\d{1,3}){0,3}(?:%[0-9A-Za-z]+)?(?![0-9A-Fa-f:])/g,
+      cve: /\bCVE-\d{4}-\d{4,7}\b/gi,
+      cwe: /\bCWE-\d{1,4}\b/gi,
+      // ATT&CK techniques are T1xxx (EX-9); tactics/software/groups are
+      // uppercase-only so prose like "s1234" never matches.
+      mitre: /\bT1\d{3}(?:\.\d{3})?\b/gi,
+      mitreTactic: /\bTA00\d{2}\b/g,
+      mitreSoftware: /\bS\d{4}\b/g,
+      mitreGroup: /\bG\d{4}\b/g,
       btc: /\b(?:[13][a-km-zA-HJ-NP-Z1-9]{25,34}|bc1[a-z0-9]{39,59})\b/g,
+      ltc: /\b(?:[LM][a-km-zA-HJ-NP-Z1-9]{26,33}|ltc1[a-z0-9]{39,59})\b/g,
+      bch: /\bbitcoincash:[qp][02-9ac-hj-np-z]{41}\b/gi,
+      trx: /\bT[1-9A-HJ-NP-Za-km-z]{33}\b/g,
+      xmr: /\b[48][0-9AB][1-9A-HJ-NP-Za-km-z]{93}(?:[1-9A-HJ-NP-Za-km-z]{11})?\b/g,
       eth: /\b0x[a-fA-F0-9]{40}\b/g,
       mac: /\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b/g,
       // Chrome/Edge store extension IDs: exactly 32 chars, [a-p] only. The
       // lookahead requires a g-p char inside the first 32 so all-a-f strings
       // (valid MD5 shapes) never masquerade as extension IDs.
       extensionId: /\b(?=[a-p]{0,31}[g-p])[a-p]{32}\b/g,
-      email: /\b[\w.+-]+@([\w-]+\.)+[\w-]{2,}\b/gi,
-      domain: /\b(?!https?:\/\/)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}\b/gi,
+      // Lookbehind + bounded repeats keep this linear on long dot runs (EX-3).
+      email: /(?<![\w.+-])[\w.+-]{1,64}@(?:[\w-]{1,63}\.){1,126}[\w-]{2,63}\b/gi,
+      // Domain candidate (EX-3/EX-6/EX-9): starts only at a label boundary,
+      // bounded label count, Unicode labels allowed, and never stops in the
+      // middle of a longer dotted token (libssl.so.1.1) or an email local part.
+      domain: new RegExp(String.raw`(?<![${LBL}.-])(?:[${LBL}](?:[${LBL}-]{0,61}[${LBL}])?\.){1,126}(?:[a-z${IDN}]{2,24}|xn--[a-z0-9-]{1,59})(?![${LBL}@-]|\.[${LBL}])`, 'gi'),
       md5: /\b[a-f0-9]{32}\b/gi,
       sha1: /\b[a-f0-9]{40}\b/gi,
       sha256: /\b[a-f0-9]{64}\b/gi,
-      sha512: /\b[a-f0-9]{128}\b/gi
+      sha384: /\b[a-f0-9]{96}\b/gi,
+      sha512: /\b[a-f0-9]{128}\b/gi,
+      tlsh: /\bT1[0-9A-F]{70}\b/gi,
+      ssdeep: /\b(\d{1,10}):([A-Za-z0-9/+]{3,64}):([A-Za-z0-9/+]{3,64})(?![A-Za-z0-9/+:])/g,
+      ja3: /\b(ja3s?)(?:[\s_-]*(?:hash|fingerprint|digest|md5))?["']?[ \t]*[:=]?[ \t]*["']?([0-9a-f]{32})\b/gi,
+      ja4: /\b[tqd][0-9a-z]{2}[di]\d{4}[0-9a-z]{2}_[0-9a-f]{12}_[0-9a-f]{12}\b/gi,
+      certThumbprint: /\b(?:thumbprint|cert(?:ificate)?[\s_-]*(?:sha-?1|sha-?256|hash|fingerprint|thumbprint)|sha-?(?:1|256)[\s_-]*fingerprint)["']?[ \t]*[:=]?[ \t]*["']?((?:[0-9a-f]{2}:){31}[0-9a-f]{2}|(?:[0-9a-f]{2}:){19}[0-9a-f]{2}|[0-9a-f]{64}|[0-9a-f]{40})\b/gi,
+      jwt: /\beyJ[A-Za-z0-9_-]{5,}\.eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/g,
+      awsAccessKey: /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g,
+      awsArn: /\barn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:(?:\d{12})?:[^\s"'<>,;]+/g,
+      awsInstanceId: /\bi-[0-9a-f]{17}\b/g,
+      sid: /\bS-1-5-21-\d{1,10}-\d{1,10}-\d{1,10}(?:-\d{1,10})?\b/g,
+      guid: /(?:\{[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b)/gi,
+      onion: /(?<![\w.-])[a-z2-7]{56}\.onion\b/gi,
+      // Bare AS numbers only in the AS<digits> form (not AS400); otherwise labelled.
+      asn: /\b(?:AS(?!400\b)(\d{1,10})|[Aa][Ss][Nn]["']?[\s:#=]*(?:AS)?(\d{1,10}))\b/g,
+      userAgent: /\b(?:user[-_ ]?agent|cs\(user-agent\)|http_user_agent)["']?[ \t]*[:=][ \t]*(?:"([^"\r\n]{3,512})"|([^\r\n]{3,512}))/gi,
+      kvField: /\b(SubjectUserName|TargetUserName|UserName|User|AccountName|ComputerName|Computer|HostName|DeviceName|WorkstationName|ParentImage|Image|NewProcessName|ParentProcessName|TargetFilename)["']?[ \t]*(?:=|:(?=[ \t]*["']))[ \t]*(?:"([^"\r\n]{1,260})"|'([^'\r\n]{1,260})'|([^\s,;"'<>|]{1,260}))/gi,
+      labelledIntIp: /\b(?:ip|ip[_-]?addr(?:ess)?|addr(?:ess)?|host|src|dst|dest|source|destination|remote|client)["']?[ \t]*[:=][ \t]*["']?(0x[0-9a-f]{8}|\d{8,10})\b/gi,
+      registry: new RegExp(String.raw`\b(?:HKLM|HKCU|HKCR|HKCC|HKU|HKEY_(?:LOCAL_MACHINE|CURRENT_USER|CLASSES_ROOT|USERS|CURRENT_CONFIG|PERFORMANCE_DATA)):?(?:\\${RSEG})+\\?`, 'gi'),
+      namedPipe: /\\\\\.\\pipe\\[^\s"'<>|\\]+/gi,
+      winPath: new RegExp(String.raw`(?:\b[A-Za-z]:\\|\\\\[\w$-][\w.$@-]*\\|%[A-Za-z_][\w()]*%\\)(?:${WSEG}\\)*(?:${WSEG})?`, 'g'),
+      quotedPath: /(["'])((?:[A-Za-z]:\\|\\\\[\w$.-]|%[A-Za-z_][\w()]*%\\|(?:HKLM|HKCU|HKCR|HKCC|HKU|HKEY_[A-Z_]+):?\\|\/(?:Users|Library|home|opt|tmp|var|Applications|Volumes|private|usr|etc)\/)[^"'\r\n<>|]{1,259}?)\1/g,
+      unixPath: new RegExp(String.raw`(?<![\w.~/\\:-])/(?:${UNIX_ROOTS})/[^\s"'<>|;&:\x60*?]+`, 'g'),
+      filename: new RegExp(String.raw`(?<![\w.\\/%$@:-])\w[\w-]*(?:\.[\w-]+)*\.(?:${RISKY_EXT})(?![\w-]|\.[\w-])`, 'gi'),
+      // Scheme-less webhook / exfil endpoints (emitted as https:// URLs, tag exfil).
+      exfilBare: /(?<![\w.\/@:-])(?:discord(?:app)?\.com\/api\/webhooks\/|api\.telegram\.org\/bot|t\.me\/|telegram\.me\/|pastebin\.com\/|transfer\.sh\/|[a-z0-9-]+\.ngrok(?:-free)?\.(?:io|app|dev)\/)[^\s"<>`\\^{}|]*/gi
     };
 
     // Regex tester presets reuse the extraction patterns above (plus a JWT
@@ -483,6 +536,8 @@ class SOCToolkit {
     for (const ioc of iocs || []) {
       const type = this.normalizeEnrichType(ioc.category);
       if (!type) continue;
+      // Providers only take web URLs; tcp://, smb://, s3:// ... stay manual.
+      if (type === 'url' && !/^https?:\/\//i.test(String(ioc.value || ''))) continue;
       (groups[type] = groups[type] || []).push(ioc.value);
     }
     return groups;
@@ -1464,7 +1519,8 @@ class SOCToolkit {
 
     // Build stats HTML
     const statItems = [];
-    const categoryOrder = ['ip', 'domain', 'url', 'email', 'hash', 'cve', 'mitre', 'crypto', 'mac', 'extension'];
+    const categoryOrder = ['ip', 'domain', 'url', 'email', 'hash', 'cve', 'mitre', 'crypto', 'mac', 'extension',
+      'network', 'file', 'registry', 'host', 'identity', 'cloud', 'fingerprint', 'onion', 'asn', 'cwe', 'guid', 'token', 'useragent'];
     const categoryLabels = {
       'ip': 'IPs',
       'domain': 'Domains',
@@ -1475,7 +1531,20 @@ class SOCToolkit {
       'mitre': 'MITRE',
       'crypto': 'Crypto',
       'mac': 'MACs',
-      'extension': 'Extensions'
+      'extension': 'Extensions',
+      'network': 'Network',
+      'file': 'Files',
+      'registry': 'Registry',
+      'host': 'Hosts',
+      'identity': 'Identities',
+      'cloud': 'Cloud',
+      'fingerprint': 'Fingerprints',
+      'onion': 'Onion',
+      'asn': 'ASNs',
+      'cwe': 'CWEs',
+      'guid': 'GUIDs',
+      'token': 'Tokens',
+      'useragent': 'User-Agents'
     };
 
     for (const cat of categoryOrder) {
@@ -2110,6 +2179,20 @@ class SOCToolkit {
   inferCategoryFromType(typeText) {
     if (!typeText) return 'domain';
     const t = typeText.toLowerCase();
+    // Exact labels first: 'Named Pipe' / 'IP:Port' / 'CIDR' must not fall
+    // into the substring checks below ('pipe' contains 'ip').
+    const exact = {
+      'cidr': 'network', 'ip:port': 'network', 'asn': 'asn',
+      'windows path': 'file', 'unix path': 'file', 'filename': 'file', 'filepath': 'file', 'named pipe': 'file',
+      'registry key': 'registry', 'hostname': 'host', 'username': 'identity', 'sid': 'identity',
+      'guid': 'guid', 'jwt': 'token', 'user-agent': 'useragent', 'onion': 'onion', 'cwe': 'cwe',
+      'aws access key': 'cloud', 'aws arn': 'cloud', 'aws instance id': 'cloud',
+      'ja3': 'fingerprint', 'ja3s': 'fingerprint', 'ja4': 'fingerprint', 'tlsh': 'fingerprint',
+      'ssdeep': 'fingerprint', 'sha384': 'fingerprint', 'cert thumbprint': 'fingerprint',
+      'mitre tactic': 'mitre', 'mitre software': 'mitre', 'mitre group': 'mitre',
+      'litecoin': 'crypto', 'monero': 'crypto', 'tron': 'crypto', 'bitcoin cash': 'crypto'
+    };
+    if (exact[t]) return exact[t];
     if (t.includes('ipv4') || t.includes('ipv6') || t.includes('ip')) return 'ip';
     if (t.includes('url')) return 'url';
     if (t.includes('domain')) return 'domain';
@@ -2617,9 +2700,12 @@ class SOCToolkit {
     // VirusTotal — URLs must use the /gui/url/<base64url-id> report route; the
     // generic /gui/search/<encoded-url> 404s on the encoded slashes. IPs, domains
     // and hashes have no slashes, so search resolves them fine.
+    // Host artifacts, identities and secrets (JWT, AWS keys) get no
+    // VirusTotal search: it has nothing to match and would leak the value.
+    const noVtCategories = ['network', 'file', 'registry', 'host', 'identity', 'cloud', 'fingerprint', 'asn', 'cwe', 'guid', 'token', 'useragent'];
     if (category === 'url') {
       links.push({ name: 'VirusTotal', url: `https://www.virustotal.com/gui/url/${vtUrlId(value)}` });
-    } else {
+    } else if (!noVtCategories.includes(category)) {
       links.push({ name: 'VirusTotal', url: `https://www.virustotal.com/gui/search/${enc}` });
     }
     // urlscan
@@ -2666,15 +2752,24 @@ class SOCToolkit {
 
     // MITRE ATT&CK Technique lookups
     if (category === 'mitre') {
-      // Sub-techniques live at /techniques/T1055/001/, not /techniques/T1055.001/
-      links.push({ name: 'MITRE ATT&CK', url: `https://attack.mitre.org/techniques/${enc.replace('.', '/')}/` });
-      links.push({ name: 'D3FEND', url: `https://d3fend.mitre.org/offensive-technique/attack/${enc}/` });
+      const mitreId = value.toUpperCase();
+      if (/^TA\d{4}$/.test(mitreId)) {
+        links.push({ name: 'MITRE ATT&CK', url: `https://attack.mitre.org/tactics/${enc}/` });
+      } else if (/^S\d{4}$/.test(mitreId)) {
+        links.push({ name: 'MITRE ATT&CK', url: `https://attack.mitre.org/software/${enc}/` });
+      } else if (/^G\d{4}$/.test(mitreId)) {
+        links.push({ name: 'MITRE ATT&CK', url: `https://attack.mitre.org/groups/${enc}/` });
+      } else {
+        // Sub-techniques live at /techniques/T1055/001/, not /techniques/T1055.001/
+        links.push({ name: 'MITRE ATT&CK', url: `https://attack.mitre.org/techniques/${enc.replace('.', '/')}/` });
+        links.push({ name: 'D3FEND', url: `https://d3fend.mitre.org/offensive-technique/attack/${enc}/` });
+      }
     }
 
     // Cryptocurrency address lookups
     if (category === 'crypto') {
-      // Bitcoin
-      if (value.match(/^[13]/)) {
+      // Bitcoin (legacy and bech32)
+      if (/^(?:[13]|bc1)/.test(value)) {
         links.push({ name: 'Blockchain.com', url: `https://www.blockchain.com/explorer/addresses/btc/${enc}` });
         links.push({ name: 'BlockCypher', url: `https://live.blockcypher.com/btc/address/${enc}/` });
       }
@@ -2682,6 +2777,51 @@ class SOCToolkit {
       if (value.toLowerCase().startsWith('0x')) {
         links.push({ name: 'Etherscan', url: `https://etherscan.io/address/${enc}` });
         links.push({ name: 'Ethplorer', url: `https://ethplorer.io/address/${enc}` });
+      }
+      if (/^(?:[LM]|ltc1)/.test(value)) {
+        links.push({ name: 'Blockchair', url: `https://blockchair.com/litecoin/address/${enc}` });
+      }
+      if (/^bitcoincash:/i.test(value)) {
+        links.push({ name: 'Blockchair', url: `https://blockchair.com/bitcoin-cash/address/${encodeURIComponent(value.replace(/^bitcoincash:/i, ''))}` });
+      }
+      if (/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(value)) {
+        links.push({ name: 'Tronscan', url: `https://tronscan.org/#/address/${enc}` });
+      }
+    }
+
+    // CIDR ranges and IP:port sockets
+    if (category === 'network') {
+      if (/^[0-9a-f.:]+\/\d{1,3}$/i.test(value)) {
+        links.push({ name: 'Hurricane Electric BGP', url: `https://bgp.he.net/net/${value}` });
+        links.push({ name: 'Shodan', url: `https://www.shodan.io/search?query=net%3A${enc}` });
+      } else {
+        const ipPart = value.replace(/:\d{1,5}$/, '');
+        links.push({ name: 'Shodan', url: `https://www.shodan.io/host/${encodeURIComponent(ipPart)}` });
+      }
+    }
+
+    if (category === 'asn') {
+      links.push({ name: 'Hurricane Electric BGP', url: `https://bgp.he.net/${enc}` });
+      links.push({ name: 'ipinfo', url: `https://ipinfo.io/${enc}` });
+    }
+
+    if (category === 'cwe') {
+      links.push({ name: 'MITRE CWE', url: `https://cwe.mitre.org/data/definitions/${encodeURIComponent(value.replace(/^CWE-/i, ''))}.html` });
+    }
+
+    if (category === 'onion') {
+      links.push({ name: 'Ahmia', url: `https://ahmia.fi/search/?q=${enc}` });
+    }
+
+    if (category === 'fingerprint') {
+      if (/^[0-9a-f]{32}$/i.test(value)) {
+        links.push({ name: 'SSLBL JA3', url: `https://sslbl.abuse.ch/ja3-fingerprints/${enc}/` });
+      } else if (/^[0-9a-f]{40}$/i.test(value)) {
+        links.push({ name: 'crt.sh', url: `https://crt.sh/?sha1=${enc}` });
+      } else if (/^[0-9a-f]{64}$/i.test(value)) {
+        links.push({ name: 'crt.sh', url: `https://crt.sh/?sha256=${enc}` });
+      } else if (/^T1[0-9A-F]{70}$/i.test(value)) {
+        links.push({ name: 'MalwareBazaar', url: `https://bazaar.abuse.ch/browse.php?search=tlsh%3A${enc}` });
       }
     }
 
@@ -2805,10 +2945,11 @@ class SOCToolkit {
   defangText(text) {
     if (!text) return text;
     let t = text;
-    // Protocols - use explicit replacements for accuracy
-    t = t.replace(/https:\/\//gi, 'hxxps://');
-    t = t.replace(/http:\/\//gi, 'hxxp://');
-    t = t.replace(/ftp:\/\//gi, 'fxp://');
+    // Protocols - word-bounded so sftp:// is not half-rewritten to sfxp://
+    // (fangText reverses each of these, keeping round trips lossless).
+    t = t.replace(/\bhttps:\/\//gi, 'hxxps://');
+    t = t.replace(/\bhttp:\/\//gi, 'hxxp://');
+    t = t.replace(/\bftp(s?):\/\//gi, 'fxp$1://');
     // Dots in hostnames/emails
     t = t.replace(/\./g, '[.]');
     // @ in emails
@@ -2831,29 +2972,42 @@ class SOCToolkit {
   fangText(text) {
     if (!text) return text;
     let t = text;
-    // reverse of defang variants
-    t = t.replace(/hxxps?:\/\//gi, s => s.replace('xx', 'tt'));
-    t = t.replace(/\[(?:dot|\.)\]|\(dot\)|\{dot\}/gi, '.');
-    t = t.replace(/\[(?:at)\]|\(at\)|\{at\}/gi, '@');
-    // Also handle generic [.]
-    t = t.replace(/\[\.\]/g, '.');
+    // Bracketed separators first so the scheme rules below see "://" (EX-4).
+    t = t.replace(/\[:\/\/\]|\(:\/\/\)|\{:\/\/\}/g, '://');
+    t = t.replace(/\[:\]|\(:\)|\{:\}/g, ':');
+    t = t.replace(/\[\/\]|\(\/\)|\{\/\}/g, '/');
+    // [.] (.) {.} [dot] (dot) {dot}; a spelled-out " dot " only when bracketed.
+    t = t.replace(/\[\s*(?:\.|dot)\s*\]|\(\s*(?:\.|dot)\s*\)|\{\s*(?:\.|dot)\s*\}/gi, '.');
+    // 1.1.1[,]1 - only between digits so prose commas survive.
+    t = t.replace(/(\d)\[,\](?=\d)/g, '$1.');
+    t = t.replace(/\[\s*(?:at|@)\s*\]|\(\s*(?:at|@)\s*\)|\{\s*(?:at|@)\s*\}/gi, '@');
+    // Scheme variants: hxxp, hXXp, h**p, h__p, hxxps, fxp, fxps
+    t = t.replace(/\bh(?:xx|\*\*|tt|__)p(s?)(?=:\/\/)/gi, 'http$1');
+    t = t.replace(/\bfxp(s?)(?=:\/\/)/gi, 'ftp$1');
     return t;
   }
 
   extractIOCs(text) {
     const results = [];
     if (!text) return results;
+    text = String(text);
+    // Hard cap (EX-3): truncate and say so instead of freezing the popup.
+    const cap = this.extractMaxChars || 5 * 1024 * 1024;
+    this._lastExtractTruncated = text.length > cap;
+    if (this._lastExtractTruncated) {
+      text = text.slice(0, cap);
+      try {
+        this.showNotification(`Input is over ${Math.round(cap / 1048576)} MB; only the first ${Math.round(cap / 1048576)} MB was scanned for IOCs`, 'info');
+      } catch (e) { /* notification is best effort */ }
+    }
     text = this.deobfuscateText(text);
 
-    // Modularized extraction
-    this._extractUrls(text, results);
-    this._extractNetworkIOCs(text, results);
-    this._extractSecurityIOCs(text, results);
-    this._extractFinancialIOCs(text, results);
-    this._extractHardwareIOCs(text, results);
-    this._extractBrowserIOCs(text, results);
-    this._extractHashes(text, results);
-    this._extractDomains(text, results);
+    // Shared state: spans let later types skip text already claimed by a URL
+    // (or a quoted path); hosts holds exact URL/email hostnames (EX-2).
+    const ctx = { text, spans: { url: [], auth: [], quoted: [] }, hosts: new Set() };
+    this._extractUrls(text, results, ctx);
+    this._runIocTable(text, results, ctx, this._iocTypeTable());
+    this._extractDomains(text, results, ctx);
 
     return this._dedupeResults(results);
   }
@@ -2878,124 +3032,89 @@ class SOCToolkit {
     }
   }
 
-  _extractUrls(text, results) {
-    (text.match(this.patterns.url) || []).forEach(v => {
-      this._addResult(results, 'URL', v, 'url');
+  _extractUrls(text, results, ctx) {
+    const re = new RegExp(this.patterns.url.source, this.patterns.url.flags);
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      const raw = this._cutUrl(text, m.index, m[0]);
+      // Resume right after the cut so 'http://a/1','http://b/2' yields both.
+      re.lastIndex = m.index + Math.max(raw.length, 1);
+      const parsed = this._parseUrl(raw);
+      if (!parsed) continue;
+      this._addSpan(ctx, 'url', m.index, m.index + raw.length);
+      this._addSpan(ctx, 'auth', m.index, m.index + parsed.authorityLength);
+      ctx.hosts.add(parsed.host);
+      const row = { type: 'URL', value: parsed.value, category: 'url' };
+      if (parsed.tags.length) row.tags = parsed.tags;
+      if (parsed.punycode) row.punycode = parsed.punycode;
+      results.push(row);
       // Chrome/Edge store detail URLs carry the extension ID as the last path
       // segment; surface it as its own pivot row (_dedupeResults collapses it
       // with a standalone occurrence of the same ID).
-      const host = (v.match(/^https?:\/\/([^/?#]+)/) || [])[1] || '';
-      if (/(^|\.)chromewebstore\.google\.com$/i.test(host) ||
-          /(^|\.)microsoftedge\.microsoft\.com$/i.test(host)) {
-        const seg = v.split(/[?#]/)[0].split('/').filter(Boolean).pop() || '';
+      if (/(^|\.)chromewebstore\.google\.com$/i.test(parsed.host) ||
+          /(^|\.)microsoftedge\.microsoft\.com$/i.test(parsed.host)) {
+        const seg = parsed.value.split(/[?#]/)[0].split('/').filter(Boolean).pop() || '';
         if (/^[a-p]{32}$/.test(seg)) {
           this._addResult(results, 'Extension ID', seg, 'extension');
         }
       }
-    });
-  }
-
-  _extractNetworkIOCs(text, results) {
-    // IPv4
-    (text.match(this.patterns.ipv4) || []).forEach(v => {
-      this._addResult(results, 'IPv4', v, 'ip');
-    });
-
-    // IPv6
-    (text.match(this.patterns.ipv6) || []).forEach(v => {
-      if (this.isValidIPv6(v)) {
-        this._addResult(results, 'IPv6', v.toLowerCase(), 'ip');
+      // Integer / hex / octal hosts (http://0x7f000001/) -> dotted IPv4.
+      const numericIp = this._normalizeNumericHost(parsed.host);
+      if (numericIp) {
+        results.push({ type: 'IPv4', value: numericIp, category: 'ip', original: parsed.host, tags: ['obfuscated-ip'] });
       }
-    });
-
-    // Emails
-    (text.match(this.patterns.email) || []).forEach(v => {
-      this._addResult(results, 'Email', v, 'email');
-    });
-  }
-
-  _extractSecurityIOCs(text, results) {
-    // CVEs
-    (text.match(this.patterns.cve) || []).forEach(v => {
-      this._addResult(results, 'CVE', v.toUpperCase(), 'cve');
-    });
-
-    // MITRE ATT&CK
-    (text.match(this.patterns.mitre) || []).forEach(v => {
-      this._addResult(results, 'MITRE', v.toUpperCase(), 'mitre');
-    });
-  }
-
-  _extractFinancialIOCs(text, results) {
-    // Bitcoin
-    (text.match(this.patterns.btc) || []).forEach(v => {
-      this._addResult(results, 'Bitcoin', v, 'crypto');
-    });
-
-    // Ethereum
-    (text.match(this.patterns.eth) || []).forEach(v => {
-      this._addResult(results, 'Ethereum', v.toLowerCase(), 'crypto');
-    });
-  }
-
-  _extractHardwareIOCs(text, results) {
-    (text.match(this.patterns.mac) || []).forEach(v => {
-      this._addResult(results, 'MAC', v.toUpperCase(), 'mac');
-    });
-  }
-
-  _extractBrowserIOCs(text, results) {
-    (text.match(this.patterns.extensionId) || []).forEach(v => {
-      this._addResult(results, 'Extension ID', v, 'extension');
-    });
-  }
-
-  _extractHashes(text, results) {
-    const hashMatches = new Set();
-    
-    // Order: longest to shortest to avoid partial matches
-    const hashTypes = [
-      { type: 'SHA512', pattern: this.patterns.sha512 },
-      { type: 'SHA256', pattern: this.patterns.sha256 },
-      { type: 'SHA1', pattern: this.patterns.sha1 },
-      { type: 'MD5', pattern: this.patterns.md5 }
-    ];
-
-    for (const h of hashTypes) {
-      (text.match(h.pattern) || []).forEach(v => {
-        const lower = v.toLowerCase();
-        if (!hashMatches.has(lower)) {
-          this._addResult(results, h.type, lower, 'hash');
-          hashMatches.add(lower);
-        }
-      });
+    }
+    // Scheme-less webhook / exfil endpoints (t.me/x, discord.com/api/webhooks/...).
+    for (const m of text.matchAll(this.patterns.exfilBare)) {
+      if (this._inSpans(ctx.spans.url, m.index)) continue;
+      const raw = this._cutUrl(text, m.index, m[0]);
+      if (/\/$/.test(raw) && !/ngrok/i.test(raw)) continue;
+      const parsed = this._parseUrl('https://' + raw);
+      if (!parsed) continue;
+      this._addSpan(ctx, 'url', m.index, m.index + raw.length);
+      ctx.hosts.add(parsed.host);
+      const tags = parsed.tags.includes('exfil') ? parsed.tags : parsed.tags.concat('exfil');
+      results.push({ type: 'URL', value: parsed.value, category: 'url', original: raw, tags });
     }
   }
 
-  _extractDomains(text, results) {
-    const existing = new Set(results.map(r => r.value.toLowerCase()));
-    
-    (text.match(this.patterns.domain) || []).forEach(v => {
-      const lower = v.toLowerCase();
-      
-      // Improved deduplication: check if domain is part of an already extracted URL or Email
-      const isDuplicate = results.some(r => 
-        (r.category === 'url' || r.category === 'email') && 
-        r.value.toLowerCase().includes(lower)
-      );
-
-      if (!existing.has(lower) && !isDuplicate) {
-        this._addResult(results, 'Domain', lower, 'domain');
-        existing.add(lower);
+  _extractDomains(text, results, ctx) {
+    const hosts = (ctx && ctx.hosts) || new Set();
+    const urlSpans = ctx && ctx.spans ? ctx.spans.url : [];
+    const seen = new Set();
+    for (const m of text.matchAll(this.patterns.domain)) {
+      const lower = m[0].toLowerCase();
+      // Inside a URL only a nested host counts (?u=evil.com, //evil.com);
+      // path segments like /report.pl are not domains.
+      if (this._inSpans(urlSpans, m.index)) {
+        const before = text.slice(Math.max(0, m.index - 2), m.index);
+        if (!/(?:=|\/\/|@)$/.test(before)) continue;
       }
-    });
+      if (seen.has(lower)) continue;
+      seen.add(lower);
+      // EX-2: suppress only an exact URL/email hostname (Set lookup), never
+      // a substring; evil.com survives next to https://notevil.com/.
+      if (hosts.has(lower)) continue;
+      if (this._isFilenameLikeDomain(lower)) continue;
+      if (!this.isValidDomain(lower)) continue;
+      const row = { type: 'Domain', value: lower, category: 'domain' };
+      const tags = this._hostTags(lower);
+      if (tags.length) row.tags = tags;
+      const puny = this._punycodeHost(lower);
+      if (puny) row.punycode = puny;
+      results.push(row);
+    }
   }
 
   _dedupeResults(results) {
     // Dedupe lives here so every consumer (list, stats, graph, exports, Ask-AI prompt) sees one row per IOC.
+    // URLs (host already lowercased, path case kept) and a few case-bearing
+    // types dedupe exactly; everything else case-insensitively.
     const seen = new Set();
+    const exactTypes = this._caseSensitiveIocTypes || (this._caseSensitiveIocTypes = new Set(['Unix Path', 'JWT', 'User-Agent']));
     return results.filter(r => {
-      const key = r.value.trim().toLowerCase();
+      const v = String(r.value).trim();
+      const key = (r.category === 'url' || exactTypes.has(r.type)) ? v : v.toLowerCase();
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
@@ -3015,12 +3134,18 @@ class SOCToolkit {
         /^\d+\.\d+\.\d+$/, // Version numbers like 1.2.3
         /\.(jpg|png|gif|svg|pdf|doc|docx|xls|xlsx|zip|rar|tar|gz)$/i, // File extensions
       ];
-      this._labelPattern = /^[a-z0-9-]+$/i;
+      // Unicode labels allowed (EX-6); same ranges as patterns.domain.
+      this._labelPattern = /^[a-z0-9\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u024f\u0300-\u036f\u0370-\u03ff\u0400-\u04ff\u0530-\u058f\u0590-\u05ff\u0600-\u06ff\u0900-\u0dff\u0e00-\u0eff\u10a0-\u10ff\u1100-\u11ff\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af-]+$/i;
     }
 
     const labels = domain.toLowerCase().split('.');
     if (labels.length < 2) return false;
-    const tld = labels[labels.length - 1];
+    let tld = labels[labels.length - 1];
+    if (/[^\x00-\x7f]/.test(tld)) {
+      // Unicode TLD: the IANA list holds the xn-- form.
+      const puny = this._punycodeHost(domain.toLowerCase());
+      tld = puny ? puny.split('.').pop() : tld;
+    }
 
     // Check against TLD list - use fallback for common TLDs if full list not loaded
     if (this.tlds && this.tlds.size > 100) {
@@ -3090,6 +3215,8 @@ class SOCToolkit {
     // Check for zone index (e.g., %eth0) - remove it for validation
     const zoneIndex = ip.indexOf('%');
     const addr = zoneIndex > 0 ? ip.substring(0, zoneIndex) : ip;
+    // "::" and other all-zero forms are not indicators (EX-9).
+    if (/^[0:]*$/.test(addr)) return false;
 
     // Handle IPv4-mapped IPv6 addresses (::ffff:192.168.1.1)
     if (addr.includes('.')) {
@@ -3141,6 +3268,447 @@ class SOCToolkit {
 
     return true;
   }
+
+  // === extract: IOC type table and extraction helpers ===
+  // Ordered type table for every regex-driven IOC type except URL and Domain
+  // (those need cross-type host logic, see _extractUrls/_extractDomains).
+  // Order is dedupe priority: _dedupeResults keeps the first row per value,
+  // so labelled/specific types (JA3, cert thumbprint, KV fields) precede the
+  // generic hash/path rows they would otherwise duplicate.
+  // Entry: { type, category, re, norm?, validate?(m, ctx), skip?: [spanKey], mark?: spanKey }
+  // validate returns null to drop, or {value, type?, category?, ...extra} (or an array).
+  _iocTypeTable() {
+    if (this._iocTable) return this._iocTable;
+    const P = this.patterns;
+    const up = v => v.toUpperCase();
+    const low = v => v.toLowerCase();
+    this._iocTable = [
+      { type: 'Hostname', category: 'host', re: P.kvField, validate: (m, ctx) => this._validateKvField(m, ctx) },
+      { type: 'JA3', category: 'fingerprint', re: P.ja3, validate: m => ({ type: m[1].toLowerCase() === 'ja3s' ? 'JA3S' : 'JA3', value: m[2].toLowerCase() }) },
+      { type: 'Cert Thumbprint', category: 'fingerprint', re: P.certThumbprint, mark: 'thumbprint', validate: m => ({ value: m[1].replace(/:/g, '').toLowerCase() }) },
+      { type: 'User-Agent', category: 'useragent', re: P.userAgent, validate: m => this._cleanUserAgent(m[1] || m[2]) },
+      { type: 'ASN', category: 'asn', re: P.asn, validate: m => this._validateAsn(m[1] || m[2]) },
+      { type: 'IPv4', category: 'ip', re: P.ipv4, validate: (m, ctx) => this._validateIPv4Match(m, ctx) },
+      { type: 'IPv4', category: 'ip', re: P.labelledIntIp, validate: m => this._validateLabelledIntIp(m[1]) },
+      { type: 'IPv6', category: 'ip', re: P.ipv6, validate: (m, ctx) => this._validateIPv6Match(m, ctx) },
+      // EX-5: an email inside a URL authority is userinfo, not a mailbox.
+      { type: 'Email', category: 'email', re: P.email, skip: ['auth'], validate: (m, ctx) => {
+        ctx.hosts.add(m[0].slice(m[0].lastIndexOf('@') + 1).toLowerCase());
+        return { value: m[0] };
+      } },
+      { type: 'CVE', category: 'cve', re: P.cve, norm: up },
+      { type: 'CWE', category: 'cwe', re: P.cwe, norm: up },
+      { type: 'MITRE', category: 'mitre', re: P.mitre, norm: up },
+      { type: 'MITRE Tactic', category: 'mitre', re: P.mitreTactic },
+      { type: 'MITRE Software', category: 'mitre', re: P.mitreSoftware },
+      { type: 'MITRE Group', category: 'mitre', re: P.mitreGroup },
+      { type: 'Bitcoin', category: 'crypto', re: P.btc, validate: m => (m[0].startsWith('bc1') || [0, 5].includes(this._base58CheckVersion(m[0]))) ? { value: m[0] } : null },
+      { type: 'Litecoin', category: 'crypto', re: P.ltc, validate: m => (m[0].startsWith('ltc1') || [48, 50].includes(this._base58CheckVersion(m[0]))) ? { value: m[0] } : null },
+      { type: 'Bitcoin Cash', category: 'crypto', re: P.bch, norm: low },
+      { type: 'Tron', category: 'crypto', re: P.trx, validate: m => this._base58CheckVersion(m[0]) === 0x41 ? { value: m[0] } : null },
+      { type: 'Monero', category: 'crypto', re: P.xmr },
+      { type: 'Ethereum', category: 'crypto', re: P.eth, norm: low },
+      { type: 'MAC', category: 'mac', re: P.mac, skip: ['thumbprint'], norm: up },
+      { type: 'Extension ID', category: 'extension', re: P.extensionId },
+      { type: 'JWT', category: 'token', re: P.jwt },
+      { type: 'AWS Access Key', category: 'cloud', re: P.awsAccessKey },
+      { type: 'AWS ARN', category: 'cloud', re: P.awsArn, validate: m => ({ value: this._trimTrailing(m[0]) }) },
+      { type: 'AWS Instance ID', category: 'cloud', re: P.awsInstanceId },
+      { type: 'SID', category: 'identity', re: P.sid },
+      { type: 'GUID', category: 'guid', re: P.guid, norm: up },
+      { type: 'Windows Path', category: 'file', re: P.quotedPath, skip: ['url'], mark: 'quoted', validate: m => this._validateQuotedPath(m[2]) },
+      { type: 'Registry Key', category: 'registry', re: P.registry, skip: ['quoted'], validate: m => ({ value: this._trimTrailing(m[0]) }) },
+      { type: 'Named Pipe', category: 'file', re: P.namedPipe, skip: ['quoted'], validate: m => ({ value: this._trimTrailing(m[0]) }) },
+      { type: 'Windows Path', category: 'file', re: P.winPath, skip: ['quoted', 'url'], validate: (m, ctx) => this._validatePathMatch(m, ctx) },
+      { type: 'Unix Path', category: 'file', re: P.unixPath, skip: ['quoted', 'url'], validate: (m, ctx) => this._validatePathMatch(m, ctx) },
+      { type: 'Filename', category: 'file', re: P.filename, skip: ['quoted', 'url'], validate: m => this._validateFilename(m[0]) },
+      { type: 'TLSH', category: 'fingerprint', re: P.tlsh, norm: up },
+      { type: 'ssdeep', category: 'fingerprint', re: P.ssdeep, validate: m => this._validateSsdeep(m) },
+      { type: 'JA4', category: 'fingerprint', re: P.ja4, norm: low },
+      { type: 'SHA512', category: 'hash', re: P.sha512, norm: low },
+      // SHA384 has no hash-lookup provider; kept out of the enrichable 'hash' category.
+      { type: 'SHA384', category: 'fingerprint', re: P.sha384, norm: low },
+      { type: 'SHA256', category: 'hash', re: P.sha256, norm: low },
+      { type: 'SHA1', category: 'hash', re: P.sha1, norm: low },
+      { type: 'MD5', category: 'hash', re: P.md5, norm: low },
+      { type: 'Onion', category: 'onion', re: P.onion, skip: ['url'], norm: low },
+    ];
+    return this._iocTable;
+  }
+
+  _runIocTable(text, results, ctx, table) {
+    for (const entry of table) {
+      for (const m of text.matchAll(entry.re)) {
+        if (entry.skip && entry.skip.some(k => this._inSpans(ctx.spans[k], m.index))) continue;
+        const out = entry.validate ? entry.validate(m, ctx) : { value: entry.norm ? entry.norm(m[0]) : m[0] };
+        if (!out) continue;
+        let added = false;
+        for (const o of Array.isArray(out) ? out : [out]) {
+          if (!o || !o.value) continue;
+          results.push(Object.assign({ type: entry.type, category: entry.category }, o));
+          added = true;
+        }
+        if (added && entry.mark) this._addSpan(ctx, entry.mark, m.index, m.index + m[0].length);
+      }
+    }
+  }
+
+  _addSpan(ctx, key, start, end) {
+    const list = ctx.spans[key] || (ctx.spans[key] = []);
+    if (list.length && list[list.length - 1][0] > start) list.unsorted = true;
+    list.push([start, end]);
+  }
+
+  // Binary search over [start, end) spans: is idx inside any of them?
+  _inSpans(spans, idx) {
+    if (!spans || !spans.length) return false;
+    if (spans.unsorted) {
+      spans.sort((a, b) => a[0] - b[0]);
+      spans.unsorted = false;
+    }
+    let lo = 0;
+    let hi = spans.length - 1;
+    let hit = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (spans[mid][0] <= idx) { hit = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    return hit >= 0 && idx < spans[hit][1];
+  }
+
+  // EX-1: strip trailing sentence punctuation and unbalanced closers, keep
+  // balanced ones (https://x.com/a(b)c).
+  _trimTrailing(value) {
+    let v = value;
+    const openers = { ')': '(', ']': '[', '}': '{', '>': '<' };
+    for (;;) {
+      if (!v) return v;
+      const last = v[v.length - 1];
+      if (/[.,;:!?'"\u201d\u2019\u00bb\u203a\u2026]/.test(last)) { v = v.slice(0, -1); continue; }
+      const open = openers[last];
+      if (open) {
+        let balance = 0;
+        for (const ch of v) {
+          if (ch === open) balance++;
+          else if (ch === last) balance--;
+        }
+        if (balance < 0) { v = v.slice(0, -1); continue; }
+      }
+      return v;
+    }
+  }
+
+  // A URL opened by a quote ends at the matching quote ('http://x/a.ps1').
+  _cutUrl(text, index, raw) {
+    const closers = { '"': '"', "'": "'", '\u201c': '\u201d', '\u2018': '\u2019', '\u00ab': '\u00bb' };
+    const closer = index > 0 ? closers[text[index - 1]] : null;
+    let v = raw;
+    if (closer) {
+      const k = v.indexOf(closer);
+      if (k > 0) v = v.slice(0, k);
+    }
+    return this._trimTrailing(v);
+  }
+
+  // Parse a candidate URL; returns null when there is no usable host.
+  // The host (not userinfo, not path) is lowercased for dedupe (EX-9).
+  _parseUrl(raw) {
+    const m = /^([a-z][a-z0-9+.-]*):\/\/([^/?#]*)/i.exec(raw);
+    if (!m) return null;
+    const scheme = m[1].toLowerCase();
+    const authority = m[2];
+    const at = authority.lastIndexOf('@');
+    const userinfo = at >= 0 ? authority.slice(0, at + 1) : '';
+    const hostport = authority.slice(at + 1);
+    let host = hostport;
+    let port = '';
+    if (hostport.startsWith('[')) {
+      const end = hostport.indexOf(']');
+      if (end < 0) return null;
+      host = hostport.slice(0, end + 1);
+      port = hostport.slice(end + 1);
+    } else {
+      const colon = hostport.lastIndexOf(':');
+      if (colon >= 0) { host = hostport.slice(0, colon); port = hostport.slice(colon); }
+    }
+    if (port && !/^:\d{1,5}$/.test(port)) return null;
+    // file:///etc/passwd has no host: not a network IOC.
+    if (!host) return null;
+    if (!/^(?:\[[0-9a-z:.%]+\]|[\w.~%\u00c0-\uffff-]+)$/i.test(host) || !/[a-z0-9\u00c0-\uffff]/i.test(host)) return null;
+    const hostLower = host.toLowerCase();
+    const rest = raw.slice(m[0].length);
+    const value = `${scheme}://${userinfo}${hostLower}${port}${rest}`;
+    const bareHost = hostLower.replace(/^\[|\]$/g, '');
+    return {
+      value,
+      host: bareHost,
+      authorityLength: m[0].length,
+      tags: this._urlTags(scheme, bareHost, rest),
+      punycode: this._punycodeHost(bareHost)
+    };
+  }
+
+  _hostTags(host) {
+    const tags = [];
+    if (/(?:^|\.)(?:blob\.core\.windows\.net|s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com|storage\.googleapis\.com)$/.test(host)) tags.push('cloud-storage');
+    if (/(?:^|\.)ngrok(?:-free)?\.(?:io|app|dev)$|^transfer\.sh$/.test(host)) tags.push('exfil');
+    return tags;
+  }
+
+  // Tags for webhook / exfil endpoints, mining pools and cloud storage URLs.
+  _urlTags(scheme, host, rest) {
+    const tags = this._hostTags(host);
+    const hp = host + rest.toLowerCase();
+    if (!tags.includes('exfil') &&
+        /^(?:(?:www\.)?discord(?:app)?\.com\/api\/webhooks\/|api\.telegram\.org\/bot|t\.me\/|telegram\.me\/|(?:www\.)?pastebin\.com\/)/.test(hp)) {
+      tags.push('exfil');
+    }
+    if (scheme === 's3' || scheme === 'gs') { if (!tags.includes('cloud-storage')) tags.push('cloud-storage'); }
+    if (scheme.startsWith('stratum')) tags.push('mining-pool');
+    return tags;
+  }
+
+  // Unicode host -> xn-- form (metadata only; the Unicode value is kept).
+  _punycodeHost(host) {
+    if (!host || !/[^\x00-\x7f]/.test(host)) return null;
+    try {
+      const h = new URL(`http://${host}/`).hostname;
+      return h && h !== host ? h : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // http://0x7f000001/, http://2130706433/, http://0177.0.0.1/ -> dotted IPv4.
+  _normalizeNumericHost(host) {
+    if (!host || !/^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+)){0,3}$/i.test(host)) return null;
+    if (this.isValidIP(host)) return null; // already canonical dotted-decimal
+    try {
+      const h = new URL(`http://${host}/`).hostname;
+      return /^\d+\.\d+\.\d+\.\d+$/.test(h) && this.isValidIP(h) ? h : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // ip=0x7f000001 / dst: 2130706433 (labelled only; bare integers are too noisy).
+  _validateLabelledIntIp(raw) {
+    const n = /^0x/i.test(raw) ? parseInt(raw.slice(2), 16) : Number(raw);
+    if (!Number.isFinite(n) || n < 0 || n > 0xffffffff) return null;
+    const ip = [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.');
+    return this.isValidIP(ip) ? { value: ip, original: raw, tags: ['obfuscated-ip'] } : null;
+  }
+
+  _validateIPv4Match(m, ctx) {
+    const v = m[0];
+    const i = m.index;
+    const end = i + v.length;
+    const text = ctx.text;
+    if (!this.isValidIP(v)) return null;
+    // EX-9: part of a longer dotted run (1.2.3.4.5, OIDs) or a version string.
+    if (/^\.\d/.test(text.slice(end, end + 2))) return null;
+    if (i >= 2 && /\d\.$/.test(text.slice(i - 2, i))) return null;
+    if (/(?:^|[^a-z])(?:v|ver|version|build|release|rev|revision|firmware|fw)\.?[\s:=#]*$/i.test(text.slice(Math.max(0, i - 16), i))) return null;
+    const inUrl = this._inSpans(ctx.spans.url, i);
+    const tail = text.slice(end, end + 7);
+    // EX-8: CIDR is its own row; the network address is not a host IOC.
+    const cidr = /^\/(\d{1,2})(?!\d)/.exec(tail);
+    if (cidr && !inUrl && Number(cidr[1]) <= 32) {
+      return { type: 'CIDR', category: 'network', value: `${v}/${Number(cidr[1])}` };
+    }
+    const out = [{ value: v }];
+    // EX-8: IP:port keeps the bare IP (enrichable) and adds an IP:Port row.
+    const port = /^:(\d{1,5})(?!\d)/.exec(tail);
+    if (port && !inUrl && Number(port[1]) > 0 && Number(port[1]) <= 65535) {
+      out.push({ type: 'IP:Port', category: 'network', value: `${v}:${Number(port[1])}`, ip: v, port: Number(port[1]) });
+    }
+    return out;
+  }
+
+  _validateIPv6Match(m, ctx) {
+    const v = m[0];
+    if (!this.isValidIPv6(v)) return null;
+    const end = m.index + v.length;
+    const cidr = /^\/(\d{1,3})(?!\d)/.exec(ctx.text.slice(end, end + 5));
+    if (cidr && Number(cidr[1]) <= 128 && !this._inSpans(ctx.spans.url, m.index)) {
+      return { type: 'CIDR', category: 'network', value: `${v.toLowerCase()}/${Number(cidr[1])}` };
+    }
+    return { value: v.toLowerCase() };
+  }
+
+  _validateAsn(digits) {
+    const n = Number(digits);
+    if (!Number.isFinite(n) || n < 1 || n > 4294967295) return null;
+    return { value: `AS${n}` };
+  }
+
+  _cleanUserAgent(raw) {
+    if (!raw) return null;
+    // Unquoted values end at the next key=value field or a tab.
+    let v = raw.split(/\t|\s+[A-Za-z_][\w.-]*=/)[0].trim();
+    v = v.replace(/["',;]+$/, '').trim();
+    if (v.length < 3 || !/[A-Za-z]/.test(v)) return null;
+    return { value: v };
+  }
+
+  // Hostname= / User= / Image= style alert fields -> Hostname / Username / FilePath.
+  _validateKvField(m, ctx) {
+    if (this._inSpans(ctx.spans.url, m.index)) return null;
+    const key = m[1].toLowerCase();
+    let v = (m[2] || m[3] || m[4] || '').trim();
+    if (!v || /^(?:-|n\/a|null|none|unknown)$/i.test(v)) return null;
+    if (['hostname', 'computer', 'computername', 'devicename', 'workstationname'].includes(key)) {
+      v = this._trimTrailing(v);
+      if (!/^[\w.-]{1,255}$/.test(v)) return null;
+      // A public FQDN belongs to the Domain extractor (enrichable).
+      if (this.isValidDomain(v.toLowerCase())) return null;
+      return { type: 'Hostname', category: 'host', value: v };
+    }
+    if (['subjectusername', 'targetusername', 'username', 'user', 'accountname'].includes(key)) {
+      v = this._trimTrailing(v);
+      if (!v || v.length > 104 || /[=<>]/.test(v)) return null;
+      return { type: 'Username', category: 'identity', value: v };
+    }
+    // Image / ParentImage / ...: unquoted values may still hold a known
+    // spaced segment (C:\Program Files\...), so re-match with the path regex.
+    if (m[4]) {
+      const sticky = this._winPathSticky || (this._winPathSticky = new RegExp(this.patterns.winPath.source, 'y'));
+      sticky.lastIndex = m.index + m[0].length - m[4].length;
+      const pm = sticky.exec(ctx.text);
+      if (pm && pm[0].length > v.length) v = pm[0];
+    }
+    v = this._trimTrailing(v);
+    if (!/^(?:[A-Za-z]:\\|\\\\|%[A-Za-z_][\w()]*%\\|\/)/.test(v)) return null;
+    return { type: 'FilePath', category: 'file', value: v };
+  }
+
+  _validateQuotedPath(v) {
+    // Only quoted paths that need the quotes (contain spaces) and are not a
+    // whole command line ("C:\x.exe /c whoami").
+    if (!/\s/.test(v) || /\s[-/]\S/.test(v)) return null;
+    const value = v.trim();
+    if (/^(?:HKLM|HKCU|HKCR|HKCC|HKU|HKEY_)/i.test(value)) return { type: 'Registry Key', category: 'registry', value };
+    if (/^\\\\\.\\pipe\\/i.test(value)) return { type: 'Named Pipe', category: 'file', value };
+    if (value.startsWith('/')) return { type: 'Unix Path', category: 'file', value };
+    return { value };
+  }
+
+  _validatePathMatch(m, ctx) {
+    let v = m[0];
+    // Cut at a closing quote when the path was opened by one.
+    const prev = m.index > 0 ? ctx.text[m.index - 1] : '';
+    if ((prev === '"' || prev === "'") && v.includes(prev)) v = v.slice(0, v.indexOf(prev));
+    v = this._trimTrailing(v);
+    if (v.startsWith('/')) {
+      // Root plus at least one more segment (/tmp/x, not /tmp/).
+      if (!/^\/(?:dev\/shm|[^/]+)\/[^/]/.test(v)) return null;
+    } else if (/^[A-Za-z]:\\$|^%[^%]+%\\$/.test(v)) {
+      return null;
+    }
+    return { value: v };
+  }
+
+  // EX-9: filename-like stems (readme, config, setup, lib*) on extensions
+  // that double as TLDs (.md .sh .so .py ...).
+  _looksLikeFilenameStem(stem) {
+    return /^(?:lib[a-z0-9-]*|readme|changelog|license|licence|contributing|config|configure|setup|install|installer|uninstall|index|main|build|make|run|start|stop|test|tests|update|upgrade|script|scripts|deploy|init|entrypoint|docker-entrypoint|bootstrap|app|util|utils|helper|helpers|server|client|package|manage|settings|models|views|mod|notes|todo|agents|claude|payload|exploit|shell|backdoor|miner|dropper|loader|stager|launcher|cmd|run-[a-z0-9-]+|start-[a-z0-9-]+|install-[a-z0-9-]+)$/.test(stem);
+  }
+
+  _isFilenameLikeDomain(domain) {
+    const labels = domain.split('.');
+    if (labels.length !== 2) return false;
+    const fileExtTlds = this._fileExtTlds || (this._fileExtTlds = new Set(['md', 'sh', 'so', 'py', 'rs', 'pl', 'ps', 'pm', 'app', 'one', 'mov', 'cc', 'zip']));
+    return fileExtTlds.has(labels[1]) && this._looksLikeFilenameStem(labels[0]);
+  }
+
+  _validateFilename(v) {
+    const lower = v.toLowerCase();
+    const labels = lower.split('.');
+    const ext = labels[labels.length - 1];
+    // Product names, not files.
+    if (ext === 'js' && /^(?:node|next|nuxt|vue|react|angular|express|three|d3|chart|ember|backbone|socket\.io|moment|p5|anime|alpine|solid|deno|nest|meteor|knockout|handlebars|underscore|require|ext|preact|svelte)\.js$/.test(lower)) return null;
+    // .sh / .app / .one are also TLDs: only a filename-looking stem counts.
+    if (['sh', 'app', 'one'].includes(ext) && !(labels.length === 2 && (this._looksLikeFilenameStem(labels[0]) || labels[0].includes('_')))) return null;
+    return { value: v };
+  }
+
+  _validateSsdeep(m) {
+    const block = Number(m[1]);
+    const unit = block / 3;
+    // Block sizes are 3 * 2^n; chunk must carry letters (rules out timestamps).
+    if (!Number.isInteger(unit) || unit < 1 || (unit & (unit - 1)) !== 0) return null;
+    if (m[2].length < 6 || !/[A-Za-z]/.test(m[2])) return null;
+    return { value: m[0] };
+  }
+
+  // Base58Check (BTC/LTC legacy, TRX): version byte, or -1 when the
+  // checksum fails. Cuts random base58-shaped false positives.
+  _base58CheckVersion(addr) {
+    const alphabet = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+    const bytes = [];
+    for (const ch of addr) {
+      let carry = alphabet.indexOf(ch);
+      if (carry < 0) return -1;
+      for (let j = 0; j < bytes.length; j++) {
+        carry += bytes[j] * 58;
+        bytes[j] = carry & 0xff;
+        carry >>= 8;
+      }
+      while (carry) { bytes.push(carry & 0xff); carry >>= 8; }
+    }
+    for (const ch of addr) { if (ch === '1') bytes.push(0); else break; }
+    const data = Uint8Array.from(bytes.reverse());
+    if (data.length !== 25) return -1;
+    const payload = data.slice(0, 21);
+    const check = this._sha256(this._sha256(payload));
+    for (let i = 0; i < 4; i++) if (check[i] !== data[21 + i]) return -1;
+    return data[0];
+  }
+
+  // Synchronous SHA-256 (crypto.subtle is async; extraction is sync).
+  _sha256(data) {
+    const K = this._sha256K || (this._sha256K = Uint32Array.from([
+      0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+      0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+      0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+      0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+      0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+      0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+      0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+      0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+    ]));
+    const len = data.length;
+    const total = ((len + 9 + 63) >> 6) << 6;
+    const buf = new Uint8Array(total);
+    buf.set(data);
+    buf[len] = 0x80;
+    const dv = new DataView(buf.buffer);
+    dv.setUint32(total - 4, (len * 8) >>> 0);
+    dv.setUint32(total - 8, Math.floor((len * 8) / 0x100000000));
+    const H = Uint32Array.from([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
+    const W = new Uint32Array(64);
+    const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+    for (let off = 0; off < total; off += 64) {
+      for (let i = 0; i < 16; i++) W[i] = dv.getUint32(off + i * 4);
+      for (let i = 16; i < 64; i++) {
+        const s0 = rotr(W[i - 15], 7) ^ rotr(W[i - 15], 18) ^ (W[i - 15] >>> 3);
+        const s1 = rotr(W[i - 2], 17) ^ rotr(W[i - 2], 19) ^ (W[i - 2] >>> 10);
+        W[i] = (W[i - 16] + s0 + W[i - 7] + s1) | 0;
+      }
+      let a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+      for (let i = 0; i < 64; i++) {
+        const t1 = (h + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + K[i] + W[i]) | 0;
+        const t2 = ((rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+        h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+      }
+      H[0] += a; H[1] += b; H[2] += c; H[3] += d; H[4] += e; H[5] += f; H[6] += g; H[7] += h;
+    }
+    const out = new Uint8Array(32);
+    const odv = new DataView(out.buffer);
+    for (let i = 0; i < 8; i++) odv.setUint32(i * 4, H[i]);
+    return out;
+  }
+  // === end extract ===
 
   // === Window controls ===
   // Single reconciler for layout-affecting body classes.
