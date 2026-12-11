@@ -24,7 +24,6 @@ let socSettings = {
   installedDate: new Date().toISOString()
 };
 let pendingAnalysis = null;
-let floatingWindow = null;
 // Only geometry is persisted — an "isOpen" flag used to live here and drove an
 // auto-restore on browser launch; see the note at the onInstalled handler.
 let floatingWindowState = {
@@ -53,14 +52,48 @@ const RATE_LIMITS = {
   phishtank: { requests: 500, window: 24 * 60 * 60 * 1000, backoff: 60 * 1000 },
   ipaddressto: { requests: 500, window: 24 * 60 * 60 * 1000, backoff: 60 * 1000 },
   // Free tier is 5,000 credits per calendar month; approximated as a 30-day window
-  scamalytics: { requests: 5000, window: 30 * 24 * 60 * 60 * 1000, backoff: 60 * 1000 }
+  scamalytics: { requests: 5000, window: 30 * 24 * 60 * 60 * 1000, backoff: 60 * 1000 },
+  // abuse.ch publishes no hard number; stay well under its fair-use guidance.
+  malwarebazaar: { requests: 1000, window: 24 * 60 * 60 * 1000, backoff: 60 * 1000 },
+  // crt.sh is a shared community service that throttles aggressively.
+  crtsh: { requests: 60, window: 60 * 60 * 1000, backoff: 5 * 60 * 1000 }
 };
 
 const MAX_RATE_LIMIT_PROVIDERS = 1000;
+const RATE_LIMIT_STORAGE_KEY = 'rateLimitLog';
+
+// chrome.storage.session survives worker restarts but not browser restarts and
+// is never written to disk. Firefox builds without it fall back to local.
+function sessionStorageArea() {
+  return (chrome.storage && chrome.storage.session) || chrome.storage.local;
+}
+
+// Callback-style set that surfaces chrome.runtime.lastError (quota, etc.)
+// instead of silently dropping the write. Resolves true on success.
+function storageSet(area, items) {
+  return new Promise((resolve) => {
+    try {
+      area.set(items, () => {
+        const err = chrome.runtime && chrome.runtime.lastError;
+        if (err) {
+          console.warn('SOC Toolkit: storage write failed:', err.message || err);
+          resolve(false);
+          return;
+        }
+        resolve(true);
+      });
+    } catch (err) {
+      console.warn('SOC Toolkit: storage write threw:', err && err.message ? err.message : err);
+      resolve(false);
+    }
+  });
+}
 
 class RateLimiter {
   constructor() {
     this.requestLog = new Map();
+    this._loadPromise = null;
+    this._persistScheduled = false;
   }
 
   _cleanupRequestLog() {
@@ -77,7 +110,47 @@ class RateLimiter {
     }
   }
 
-  canMakeRequest(provider) {
+  // Lazily merge the persisted log into memory once per worker lifetime, so a
+  // service-worker restart does not hand out a fresh budget.
+  ensureLoaded() {
+    if (!this._loadPromise) {
+      this._loadPromise = new Promise((resolve) => {
+        try {
+          sessionStorageArea().get([RATE_LIMIT_STORAGE_KEY], (res) => {
+            const stored = (res && res[RATE_LIMIT_STORAGE_KEY]) || {};
+            for (const [provider, list] of Object.entries(stored)) {
+              if (!Array.isArray(list)) continue;
+              const merged = (this.requestLog.get(provider) || []).concat(list.filter((n) => typeof n === 'number'));
+              merged.sort((a, b) => a - b);
+              this.requestLog.set(provider, merged);
+            }
+            resolve();
+          });
+        } catch (err) {
+          resolve();
+        }
+      });
+    }
+    return this._loadPromise;
+  }
+
+  _schedulePersist() {
+    if (this._persistScheduled) return;
+    this._persistScheduled = true;
+    Promise.resolve().then(() => {
+      this._persistScheduled = false;
+      const now = Date.now();
+      const out = {};
+      for (const [provider, list] of this.requestLog.entries()) {
+        const limit = RATE_LIMITS[provider];
+        const recent = limit ? list.filter((ts) => now - ts < limit.window) : list;
+        if (recent.length) out[provider] = recent;
+      }
+      return storageSet(sessionStorageArea(), { [RATE_LIMIT_STORAGE_KEY]: out });
+    });
+  }
+
+  canMakeRequest(provider, count = 1) {
     const limit = RATE_LIMITS[provider];
     if (!limit) return true;
     const now = Date.now();
@@ -89,15 +162,28 @@ class RateLimiter {
       this.requestLog.delete(provider);
     }
     this._cleanupRequestLog();
-    return recent.length < limit.requests;
+    return recent.length + count <= limit.requests;
   }
 
-  recordRequest(provider) {
+  recordRequest(provider, count = 1) {
     const existing = this.requestLog.get(provider) || [];
-    existing.push(Date.now());
+    const now = Date.now();
+    for (let i = 0; i < count; i++) existing.push(now);
     this.requestLog.set(provider, existing);
     this._cleanupRequestLog();
+    this._schedulePersist();
   }
+
+  // Check and reserve `count` slots with no await between the check and the
+  // record, so concurrent callers always see each other's reservations.
+  // count = number of real HTTP calls the caller is about to make.
+  async acquire(provider, count = 1) {
+    await this.ensureLoaded();
+    if (!this.canMakeRequest(provider, count)) return false;
+    this.recordRequest(provider, count);
+    return true;
+  }
+
   timeUntilAvailable(provider) {
     const limit = RATE_LIMITS[provider];
     if (!limit) return 0;
@@ -110,7 +196,7 @@ class RateLimiter {
 const rateLimiter = new RateLimiter();
 
 // Concrete HTTP status → standardized errorCode. Thrown (network) fetch errors
-// keep NETWORK_ERROR at their call sites.
+// go through errorCodeFor below.
 function httpErrorCode(status) {
   if (status === 401 || status === 403) return 'API_KEY_INVALID';
   if (status === 429) return 'RATE_LIMIT_EXCEEDED';
@@ -118,36 +204,132 @@ function httpErrorCode(status) {
   return 'UNKNOWN_ERROR';
 }
 
-async function fetchWithBackoff(url, options = {}, maxRetries = 3) {
-  for (let attempt = 0; attempt < maxRetries; attempt++) {
-    try {
-      const resp = await fetch(url, options);
-      if (resp.ok) return resp;
-      if (resp.status === 429) {
-        // Retry-After may be a number of seconds OR an HTTP-date. Number(date) is
-        // NaN, which would make setTimeout fire immediately and hammer the server,
-        // so fall back to exponential backoff when it isn't a finite number.
-        const retryAfter = resp.headers.get('Retry-After');
-        const seconds = retryAfter ? Number(retryAfter) : NaN;
-        const delay = Number.isFinite(seconds) ? seconds * 1000 : Math.min(1000 * 2 ** attempt, 30000);
-        await new Promise((resolve) => setTimeout(resolve, delay));
-        continue;
+// Classify anything a provider fetch can throw: fetchWithBackoff HTTP errors
+// (carry .status), our timeout (code TIMEOUT), resp.json() failures
+// (SyntaxError) and plain network failures.
+function errorCodeFor(err) {
+  if (!err) return 'UNKNOWN_ERROR';
+  if (err.code === 'TIMEOUT') return 'TIMEOUT';
+  if (err.status) return httpErrorCode(err.status);
+  if (err.code === 'PARSE_ERROR' || err.name === 'SyntaxError') return 'PARSE_ERROR';
+  return 'NETWORK_ERROR';
+}
+
+// Error-shaped source result. A 404 (NO_DATA) means "provider has nothing",
+// which is not an error state.
+function sourceError(provider, displayName, err, extra = {}) {
+  const errorCode = typeof err === 'string' ? err : errorCodeFor(err);
+  const errorMessage = typeof err === 'string' ? (extra.errorMessage || err) : (err && err.message) || String(err);
+  return {
+    provider,
+    displayName,
+    status: errorCode === 'NO_DATA' ? 'no_data' : 'error',
+    data: null,
+    nodes: [],
+    edges: [],
+    ...extra,
+    errorCode,
+    errorMessage
+  };
+}
+
+function rateLimitedSource(provider, displayName, extra = {}) {
+  return {
+    provider,
+    displayName,
+    status: 'error',
+    data: null,
+    nodes: [],
+    edges: [],
+    ...extra,
+    errorCode: 'RATE_LIMIT_EXCEEDED',
+    errorMessage: `Try again in ${Math.ceil(rateLimiter.timeUntilAvailable(provider) / 1000)}s`
+  };
+}
+
+const FETCH_TIMEOUT_MS = 15000;
+const MAX_RETRY_AFTER_MS = 60000;
+const MAX_BACKOFF_MS = 30000;
+
+// Retry-After is either delta-seconds or an HTTP-date. Returns ms, capped,
+// or NaN when absent/unparseable.
+function parseRetryAfter(value, now = Date.now()) {
+  if (value === null || value === undefined || value === '') return NaN;
+  const str = String(value).trim();
+  let ms;
+  if (/^\d+(\.\d+)?$/.test(str)) {
+    ms = Number(str) * 1000;
+  } else {
+    const date = Date.parse(str);
+    if (!Number.isFinite(date)) return NaN;
+    ms = date - now;
+  }
+  return Math.min(Math.max(0, ms), MAX_RETRY_AFTER_MS);
+}
+
+// One fetch with a hard deadline. A timeout rejects with code TIMEOUT and
+// aborts the underlying request when AbortController is available.
+function fetchWithTimeout(url, options = {}, timeoutMs = FETCH_TIMEOUT_MS) {
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const opts = controller && !options.signal ? { ...options, signal: controller.signal } : options;
+  let timer = null;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      if (controller) {
+        try { controller.abort(); } catch (e) { /* ignore */ }
       }
-      // Attach the status so callers can classify (401/403/429/404) instead of
-      // reporting every HTTP failure as NETWORK_ERROR.
-      const httpErr = new Error(`HTTP ${resp.status}: ${resp.statusText}`);
+      const err = new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s`);
+      err.code = 'TIMEOUT';
+      reject(err);
+    }, timeoutMs);
+  });
+  return Promise.race([fetch(url, opts), timeout]).finally(() => clearTimeout(timer));
+}
+
+// Retries only what can succeed on retry: network errors, 429 and 5xx. Other
+// HTTP statuses (400/401/403/404...) are rethrown at once with `.status`.
+// Timeouts are not retried (a dead provider would otherwise stall 45s+).
+async function fetchWithBackoff(url, options = {}, maxRetries = 3, timeoutMs = FETCH_TIMEOUT_MS) {
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  for (let attempt = 0; attempt < maxRetries; attempt++) {
+    const lastAttempt = attempt === maxRetries - 1;
+    const backoff = Math.min(1000 * 2 ** attempt, MAX_BACKOFF_MS);
+    let resp;
+    try {
+      resp = await fetchWithTimeout(url, options, timeoutMs);
+    } catch (err) {
+      if (err && err.code === 'TIMEOUT') throw err;
+      if (lastAttempt) throw err;
+      await sleep(backoff);
+      continue;
+    }
+    if (resp.ok) return resp;
+    const retryable = resp.status === 429 || resp.status >= 500;
+    if (!retryable || lastAttempt) {
+      const httpErr = new Error(`HTTP ${resp.status}${resp.statusText ? `: ${resp.statusText}` : ''}`);
       httpErr.status = resp.status;
       throw httpErr;
-    } catch (err) {
-      if (attempt === maxRetries - 1) throw err;
-      const delay = Math.min(1000 * 2 ** attempt, 30000);
-      await new Promise((resolve) => setTimeout(resolve, delay));
     }
+    const retryAfter = parseRetryAfter(resp.headers && resp.headers.get ? resp.headers.get('Retry-After') : null);
+    await sleep(Number.isFinite(retryAfter) ? retryAfter : backoff);
   }
-  // Reaching here means every attempt hit a 429 and fell through the loop.
-  const exhausted = new Error('fetchWithBackoff: exhausted retries');
-  exhausted.status = 429;
+  // Only reachable with maxRetries < 1.
+  const exhausted = new Error('fetchWithBackoff: no attempts made');
+  exhausted.status = 0;
   throw exhausted;
+}
+
+// Aggregates whose sources include an error are cached only briefly (BG-1): a
+// rate-limit, timeout, network blip or missing key must not pin a degraded
+// result for the full TTL. Aggregates with no successful source are never
+// cached at all.
+const PARTIAL_CACHE_TTL_MS = 10 * 60 * 1000;
+
+function agentCacheTtlFor(result, iocType) {
+  if (!result || result.status !== 'success') return 0;
+  const sources = Array.isArray(result.sources) ? result.sources : [];
+  const degraded = sources.some((s) => s && s.status === 'error');
+  return degraded ? PARTIAL_CACHE_TTL_MS : (CACHE_TTL[iocType] || 0);
 }
 
 async function getCachedAgentResult(agentId, iocType, ioc) {
@@ -157,7 +339,7 @@ async function getCachedAgentResult(agentId, iocType, ioc) {
   const stored = await new Promise((resolve) => chrome.storage.local.get([cacheKey], resolve));
   const cached = stored[cacheKey];
   if (!cached) return null;
-  const ttl = cached.metadata?.ttlSeconds ? cached.metadata.ttlSeconds * 1000 : CACHE_TTL[iocType] || 0;
+  const ttl = cachedEntryTtl(cached, iocType);
   if (ttl && Date.now() - (cached.timestamp || 0) > ttl) {
     await new Promise((resolve) => chrome.storage.local.remove([cacheKey], resolve));
     return null;
@@ -167,6 +349,12 @@ async function getCachedAgentResult(agentId, iocType, ioc) {
     : JSON.parse(JSON.stringify(cached));
   clone.cached = true;
   return clone;
+}
+
+function cachedEntryTtl(entry, iocType) {
+  if (entry && entry.cacheTtlMs) return entry.cacheTtlMs;
+  if (entry && entry.metadata && entry.metadata.ttlSeconds) return entry.metadata.ttlSeconds * 1000;
+  return CACHE_TTL[iocType] || 0;
 }
 
 // ENRICHMENT.md cap: keep only the newest maxEntries agent2_ cache entries.
@@ -179,36 +367,230 @@ function agentCacheKeysToPrune(allStorageData, maxEntries = 1000) {
   return entries.slice(maxEntries).map((e) => e.key);
 }
 
-async function setCachedAgentResult(agentId, iocType, ioc, result) {
+// Storage budget for every enrichment cache (agent2_, pdns_cache_,
+// asn_cache_). chrome.storage.local is capped at 10 MB, shared with snippets
+// and settings, so caches get under half of it.
+const CACHE_LIMITS = {
+  maxAgentEntries: 1000,
+  maxLookupEntries: 500,           // per prefix: pdns_cache_ and asn_cache_
+  maxBytes: 4 * 1024 * 1024,       // approx: JSON length of key + value
+  lookupTtlMs: 24 * 60 * 60 * 1000 // pdns_cache_ / asn_cache_ freshness
+};
+// Prune at most this often (or every N writes) instead of get(null) per write.
+const CACHE_PRUNE_INTERVAL_MS = 5 * 60 * 1000;
+const CACHE_PRUNE_EVERY_WRITES = 25;
+const cachePruneState = { lastRun: 0, writes: 0, running: null };
+
+function agentEntryIocType(key) {
+  // agent2_<agentId>_<iocType>_<ioc>
+  const parts = key.split('_');
+  return parts.length >= 4 ? parts[2] : null;
+}
+
+// Pure planner: which cache keys to drop. Expired entries first, then count
+// caps, then the oldest entries until the byte budget fits.
+function cacheKeysToPrune(allStorageData, now = Date.now(), limits = CACHE_LIMITS) {
+  const remove = new Set();
+  const live = [];
+  for (const [key, val] of Object.entries(allStorageData || {})) {
+    let kind = null;
+    if (key.startsWith('agent2_')) kind = 'agent';
+    else if (key.startsWith('pdns_cache_')) kind = 'pdns';
+    else if (key.startsWith('asn_cache_')) kind = 'asn';
+    if (!kind) continue;
+    const timestamp = (val && val.timestamp) || 0;
+    let ttl;
+    if (kind === 'agent') {
+      const type = agentEntryIocType(key);
+      ttl = (val && val.cacheTtlMs) || (type && CACHE_TTL[type]) || 0;
+    } else {
+      ttl = limits.lookupTtlMs;
+    }
+    if (ttl && now - timestamp > ttl) { remove.add(key); continue; }
+    let bytes = key.length;
+    try { bytes += JSON.stringify(val).length; } catch (e) { bytes += 0; }
+    live.push({ key, kind, timestamp, bytes });
+  }
+  live.sort((a, b) => b.timestamp - a.timestamp); // newest first
+  const counts = { agent: 0, pdns: 0, asn: 0 };
+  let total = 0;
+  for (const e of live) {
+    const cap = e.kind === 'agent' ? limits.maxAgentEntries : limits.maxLookupEntries;
+    counts[e.kind]++;
+    if (counts[e.kind] > cap || total + e.bytes > limits.maxBytes) {
+      remove.add(e.key);
+      continue;
+    }
+    total += e.bytes;
+  }
+  return Array.from(remove);
+}
+
+async function pruneEnrichmentCaches(force = false) {
+  const now = Date.now();
+  const due = force
+    || now - cachePruneState.lastRun >= CACHE_PRUNE_INTERVAL_MS
+    || cachePruneState.writes >= CACHE_PRUNE_EVERY_WRITES;
+  if (!due) return [];
+  if (cachePruneState.running) return cachePruneState.running;
+  cachePruneState.lastRun = now;
+  cachePruneState.writes = 0;
+  cachePruneState.running = (async () => {
+    try {
+      const all = await new Promise((resolve) => chrome.storage.local.get(null, resolve));
+      const toPrune = cacheKeysToPrune(all, now);
+      if (toPrune.length) {
+        await new Promise((resolve) => chrome.storage.local.remove(toPrune, resolve));
+      }
+      return toPrune;
+    } catch (err) {
+      console.warn('SOC Toolkit: cache prune failed:', err && err.message ? err.message : err);
+      return [];
+    } finally {
+      cachePruneState.running = null;
+    }
+  })();
+  return cachePruneState.running;
+}
+
+// Write one cache entry; on a failed write (quota) prune hard and retry once.
+async function setCacheEntry(key, payload) {
+  cachePruneState.writes++;
+  let ok = await storageSet(chrome.storage.local, { [key]: payload });
+  if (!ok) {
+    await pruneEnrichmentCaches(true);
+    ok = await storageSet(chrome.storage.local, { [key]: payload });
+  }
+  await pruneEnrichmentCaches(false);
+  return ok;
+}
+
+async function setCachedAgentResult(agentId, iocType, ioc, result, ttlMs) {
   const cacheKey = `agent2_${agentId}_${iocType}_${ioc}`;
   const payload = { ...result, timestamp: result.timestamp || Date.now() };
-  await new Promise((resolve) => chrome.storage.local.set({ [cacheKey]: payload }, resolve));
-  const all = await new Promise((resolve) => chrome.storage.local.get(null, resolve));
-  const toPrune = agentCacheKeysToPrune(all);
-  if (toPrune.length) {
-    await new Promise((resolve) => chrome.storage.local.remove(toPrune, resolve));
+  if (ttlMs) payload.cacheTtlMs = ttlMs;
+  return setCacheEntry(cacheKey, payload);
+}
+
+// Cache an aggregate per the BG-1 rule (see agentCacheTtlFor).
+async function cacheAgentResult(agentId, iocType, ioc, result) {
+  const ttl = agentCacheTtlFor(result, iocType);
+  if (!ttl) return false;
+  const full = CACHE_TTL[iocType] || 0;
+  return setCachedAgentResult(agentId, iocType, ioc, result, ttl === full ? undefined : ttl);
+}
+
+// Adding or changing an API key must not wait out short-TTL partial results
+// that were cached while the key was missing.
+const API_KEY_STORAGE_KEYS = ['virustotalApiKey', 'ipinfoApiKey', 'abuseipdbApiKey', 'urlscanApiKey', 'scamalyticsApiKey', 'scamalyticsUsername', 'abusechApiKey'];
+if (chrome.storage && chrome.storage.onChanged && chrome.storage.onChanged.addListener) {
+  chrome.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName !== 'local' || !changes) return;
+    if (!API_KEY_STORAGE_KEYS.some((k) => k in changes)) return;
+    chrome.storage.local.get(null, (all) => {
+      const stale = Object.entries(all || {})
+        .filter(([key, val]) => key.startsWith('agent2_') && val && val.cacheTtlMs)
+        .map(([key]) => key);
+      if (stale.length) chrome.storage.local.remove(stale);
+    });
+  });
+}
+
+// --- IP parsing (BG-10) ---
+const IPV4_RE = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/;
+
+function parseIPv4(ip) {
+  if (typeof ip !== 'string' || !IPV4_RE.test(ip)) return null;
+  return ip.split('.').map(Number);
+}
+
+// Strict RFC 4291 text parser. Returns { groups: [8 x uint16], zone, v4tail }
+// or null. Accepts an optional %zone id; rejects brackets, ports, paths and
+// anything else URL parsing would have tolerated.
+function parseIPv6(input) {
+  if (typeof input !== 'string' || input.length > 100) return null;
+  let addr = input;
+  let zone = null;
+  const pct = addr.indexOf('%');
+  if (pct !== -1) {
+    zone = addr.slice(pct + 1);
+    addr = addr.slice(0, pct);
+    if (!/^[A-Za-z0-9._~-]+$/.test(zone)) return null;
   }
+  if (!/^[0-9A-Fa-f:.]+$/.test(addr) || !addr.includes(':')) return null;
+  const dbl = addr.split('::');
+  if (dbl.length > 2) return null;
+  const parseSide = (side) => {
+    if (side === '') return [];
+    const parts = side.split(':');
+    const out = [];
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      if (i === parts.length - 1 && part.includes('.')) {
+        const v4 = parseIPv4(part);
+        if (!v4) return null;
+        out.push((v4[0] << 8) | v4[1], (v4[2] << 8) | v4[3]);
+        out.v4tail = true;
+        continue;
+      }
+      if (!/^[0-9A-Fa-f]{1,4}$/.test(part)) return null;
+      out.push(parseInt(part, 16));
+    }
+    return out;
+  };
+  const head = parseSide(dbl[0]);
+  const tail = dbl.length === 2 ? parseSide(dbl[1]) : [];
+  if (!head || !tail) return null;
+  // A dotted quad is only allowed as the final element.
+  if (head.v4tail && dbl.length === 2) return null;
+  let groups;
+  if (dbl.length === 2) {
+    const fill = 8 - head.length - tail.length;
+    if (fill < 1) return null;
+    groups = head.concat(new Array(fill).fill(0), tail);
+  } else {
+    if (head.length !== 8) return null;
+    groups = head;
+  }
+  return { groups, zone, v4tail: !!(head.v4tail || tail.v4tail) };
+}
+
+// RFC 5952 canonical text: lowercase, no leading zeros, longest zero run
+// (>= 2 groups, first on tie) compressed. IPv4-mapped keeps the dotted tail.
+function normalizeIPv6(ip) {
+  const parsed = parseIPv6(ip);
+  if (!parsed) return null;
+  const g = parsed.groups;
+  const zoneSuffix = parsed.zone ? `%${parsed.zone}` : '';
+  if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) {
+    return `::ffff:${g[6] >> 8}.${g[6] & 255}.${g[7] >> 8}.${g[7] & 255}${zoneSuffix}`;
+  }
+  let bestStart = -1;
+  let bestLen = 0;
+  for (let i = 0; i < 8;) {
+    if (g[i] !== 0) { i++; continue; }
+    let j = i;
+    while (j < 8 && g[j] === 0) j++;
+    if (j - i > bestLen) { bestStart = i; bestLen = j - i; }
+    i = j;
+  }
+  const hex = g.map((x) => x.toString(16));
+  if (bestLen < 2) return hex.join(':') + zoneSuffix;
+  const left = hex.slice(0, bestStart).join(':');
+  const right = hex.slice(bestStart + bestLen).join(':');
+  return `${left}::${right}${zoneSuffix}`;
+}
+
+function normalizeIP(ip) {
+  if (typeof ip !== 'string') return null;
+  const trimmed = ip.trim();
+  if (parseIPv4(trimmed)) return trimmed;
+  return normalizeIPv6(trimmed);
 }
 
 function isValidIP(ip) {
-  // IPv4 quick check
-  const ipv4 = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/;
-  if (ipv4.test(ip)) return true;
-
-  // Basic IPv6 validation: try parsing via URL bracket notation which
-  // will throw for clearly invalid addresses (covers most common forms)
-  try {
-    if (ip.includes(':')) {
-      // Wrap in brackets as an IPv6 host in a URL
-      // Newer Chrome engines accept this and will throw on invalid addresses
-      new URL(`http://[${ip}]/`);
-      return true;
-    }
-  } catch (e) {
-    // fall through
-  }
-
-  return false;
+  if (typeof ip !== 'string') return false;
+  return !!(parseIPv4(ip) || parseIPv6(ip));
 }
 
 function dedupeById(items = []) {
@@ -223,18 +605,40 @@ function dedupeById(items = []) {
   return out;
 }
 
+// [network, prefixLength] for every IPv4 block that is never sent to a
+// provider: private, loopback, link-local, CGNAT, documentation, benchmark,
+// IETF protocol assignments, multicast, reserved and broadcast.
+const NON_PUBLIC_IPV4 = [
+  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8],
+  ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24],
+  ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24],
+  ['224.0.0.0', 4], ['240.0.0.0', 4]
+].map(([net, len]) => {
+  const n = parseIPv4(net).reduce((acc, o) => acc * 256 + o, 0);
+  const size = 2 ** (32 - len);
+  return [n, size];
+});
+
+function isNonPublicIPv4(octets) {
+  const n = octets.reduce((acc, o) => acc * 256 + o, 0);
+  // 240.0.0.0/4 already covers 255.255.255.255 (broadcast).
+  return NON_PUBLIC_IPV4.some(([net, size]) => n >= net && n < net + size);
+}
+
 function isPrivateIP(ip) {
-  // IPv4 RFC1918, loopback, link-local, and CGNAT ranges
-  if (/^127\./.test(ip)) return true;                          // 127.0.0.0/8  loopback
-  if (/^10\./.test(ip)) return true;                           // 10.0.0.0/8   RFC1918
-  if (/^192\.168\./.test(ip)) return true;                     // 192.168.0.0/16 RFC1918
-  if (/^172\.(1[6-9]|2\d|3[01])\./.test(ip)) return true;     // 172.16.0.0/12 RFC1918
-  if (/^169\.254\./.test(ip)) return true;                     // 169.254.0.0/16 link-local
-  if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip)) return true; // 100.64.0.0/10 CGNAT
-  if (/^0\./.test(ip)) return true;                            // 0.0.0.0/8 "this" network
-  if (/^(255\.255\.255\.255)$/.test(ip)) return true;          // broadcast
-  // IPv6 loopback and ULA
-  if (/^(::1|::ffff:|fe80:|fc[0-9a-f]{2}:|fd[0-9a-f]{2}:)/i.test(ip)) return true;
+  const v4 = parseIPv4(ip);
+  if (v4) return isNonPublicIPv4(v4);
+  const v6 = parseIPv6(ip);
+  if (!v6) return false;
+  const g = v6.groups;
+  if (v6.zone) return true;                                       // scoped = link-local
+  if (g.every((x) => x === 0)) return true;                        // :: unspecified
+  if (g.slice(0, 7).every((x) => x === 0) && g[7] === 1) return true; // ::1 loopback
+  if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) return true; // ::ffff:0:0/96 IPv4-mapped
+  if ((g[0] & 0xfe00) === 0xfc00) return true;                     // fc00::/7 ULA
+  if ((g[0] & 0xffc0) === 0xfe80) return true;                     // fe80::/10 link-local
+  if ((g[0] & 0xff00) === 0xff00) return true;                     // ff00::/8 multicast
+  if (g[0] === 0x2001 && g[1] === 0x0db8) return true;             // 2001:db8::/32 documentation
   return false;
 }
 
@@ -261,7 +665,12 @@ async function runAgent(iocType, ioc, options = {}) {
     : ['md5', 'sha1', 'sha256', 'sha512'].includes(iocType)
       ? 'hash'
       : iocType;
-  const normalizedIoc = normalizedType === 'domain' ? String(ioc || '').trim().toLowerCase() : String(ioc || '').trim();
+  // Cache keys use one canonical spelling per IOC: lowercase domains and
+  // hashes, RFC 5952 IPv6.
+  const trimmedIoc = String(ioc || '').trim();
+  const normalizedIoc = normalizedType === 'domain' || normalizedType === 'hash'
+    ? trimmedIoc.toLowerCase()
+    : trimmedIoc;
 
   if (normalizedType === 'ip') {
     if (!isValidIP(normalizedIoc)) {
@@ -274,14 +683,13 @@ async function runAgent(iocType, ioc, options = {}) {
         errorMessage: 'Private/internal IP addresses are not enriched to protect privacy and conserve API quota.'
       };
     }
+    const ip = normalizeIP(normalizedIoc);
 
-    const cached = await getCachedAgentResult('ip', normalizedType, normalizedIoc);
+    const cached = await getCachedAgentResult('ip', normalizedType, ip);
     if (cached) return cached;
 
-    const result = await runIpAgent(normalizedIoc, options);
-    if (result?.status === 'success') {
-      await setCachedAgentResult('ip', normalizedType, normalizedIoc, result);
-    }
+    const result = await runIpAgent(ip, options);
+    await cacheAgentResult('ip', normalizedType, ip, result);
     return result;
   }
 
@@ -294,9 +702,7 @@ async function runAgent(iocType, ioc, options = {}) {
     if (cached) return cached;
 
     const result = await runHashAgent(normalizedIoc, options);
-    if (result?.status === 'success') {
-      await setCachedAgentResult('hash', 'hash', normalizedIoc, result);
-    }
+    await cacheAgentResult('hash', 'hash', normalizedIoc, result);
     return result;
   }
 
@@ -309,9 +715,7 @@ async function runAgent(iocType, ioc, options = {}) {
     if (cached) return cached;
 
     const result = await runDomainAgent(normalizedIoc, options);
-    if (result?.status === 'success') {
-      await setCachedAgentResult('domain', 'domain', normalizedIoc, result);
-    }
+    await cacheAgentResult('domain', 'domain', normalizedIoc, result);
     return result;
   }
 
@@ -324,13 +728,11 @@ async function runAgent(iocType, ioc, options = {}) {
     if (cached) return cached;
 
     const result = await runUrlAgent(normalizedIoc, options);
-    if (result?.status === 'success') {
-      await setCachedAgentResult('url', 'url', normalizedIoc, result);
-    }
+    await cacheAgentResult('url', 'url', normalizedIoc, result);
     return result;
   }
 
-  return { status: 'error', errorMessage: `Unsupported agent type: ${iocType}` };
+  return { status: 'error', errorCode: 'UNSUPPORTED_TYPE', errorMessage: `Unsupported agent type: ${iocType}` };
 }
 
 async function getEnabledProviders() {
@@ -561,14 +963,8 @@ function normalizeIpAddressTo(ip, lookup, score) {
 
 async function fetchIpInfo(ip, apiKey) {
   try {
-    if (!rateLimiter.canMakeRequest('ipinfo')) {
-      return {
-        provider: 'ipinfo',
-        displayName: 'ipinfo.io',
-        status: 'error',
-        errorCode: 'RATE_LIMIT_EXCEEDED',
-        errorMessage: `Try again in ${Math.ceil(rateLimiter.timeUntilAvailable('ipinfo') / 1000)}s`
-      };
+    if (!(await rateLimiter.acquire('ipinfo'))) {
+      return rateLimitedSource('ipinfo', 'ipinfo.io');
     }
     // Prefer header-based auth to avoid exposing tokens in URLs
     const url = `https://ipinfo.io/${encodeURIComponent(ip)}/json`;
@@ -577,10 +973,6 @@ async function fetchIpInfo(ip, apiKey) {
       headers.Authorization = `Bearer ${apiKey}`;
     }
     const resp = await fetchWithBackoff(url, { headers });
-    rateLimiter.recordRequest('ipinfo');
-    if (!resp.ok) {
-      return { provider: 'ipinfo', displayName: 'ipinfo.io', status: 'error', errorCode: httpErrorCode(resp.status), errorMessage: `HTTP ${resp.status}` };
-    }
     const data = await resp.json();
     const nodes = [];
     const edges = [];
@@ -629,7 +1021,7 @@ async function fetchIpInfo(ip, apiKey) {
       metadata: { ttlSeconds: 24 * 60 * 60, fetchedAt: Date.now() }
     };
   } catch (err) {
-    return { provider: 'ipinfo', displayName: 'ipinfo.io', status: 'error', errorCode: err.status ? httpErrorCode(err.status) : 'NETWORK_ERROR', errorMessage: err.message };
+    return sourceError('ipinfo', 'ipinfo.io', err);
   }
 }
 
@@ -638,21 +1030,11 @@ async function fetchAbuseIPDB(ip, apiKey) {
     return { provider: 'abuseipdb', displayName: 'AbuseIPDB', status: 'error', errorCode: 'API_KEY_MISSING', errorMessage: 'AbuseIPDB API key not set' };
   }
   try {
-    if (!rateLimiter.canMakeRequest('abuseipdb')) {
-      return {
-        provider: 'abuseipdb',
-        displayName: 'AbuseIPDB',
-        status: 'error',
-        errorCode: 'RATE_LIMIT_EXCEEDED',
-        errorMessage: `Try again in ${Math.ceil(rateLimiter.timeUntilAvailable('abuseipdb') / 1000)}s`
-      };
+    if (!(await rateLimiter.acquire('abuseipdb'))) {
+      return rateLimitedSource('abuseipdb', 'AbuseIPDB');
     }
     const url = `https://api.abuseipdb.com/api/v2/check?ipAddress=${encodeURIComponent(ip)}&maxAgeInDays=90`;
     const resp = await fetchWithBackoff(url, { headers: { Key: apiKey, Accept: 'application/json' } });
-    rateLimiter.recordRequest('abuseipdb');
-    if (!resp.ok) {
-      return { provider: 'abuseipdb', displayName: 'AbuseIPDB', status: 'error', errorCode: httpErrorCode(resp.status), errorMessage: `HTTP ${resp.status}` };
-    }
     const json = await resp.json();
     const data = json?.data || {};
     const nodes = [];
@@ -685,32 +1067,24 @@ async function fetchAbuseIPDB(ip, apiKey) {
       metadata: { ttlSeconds: 24 * 60 * 60, fetchedAt: Date.now() }
     };
   } catch (err) {
-    return { provider: 'abuseipdb', displayName: 'AbuseIPDB', status: 'error', errorCode: err.status ? httpErrorCode(err.status) : 'NETWORK_ERROR', errorMessage: err.message };
+    return sourceError('abuseipdb', 'AbuseIPDB', err);
   }
 }
 
 
 async function fetchIpAddressTo(ip) {
   try {
-    if (!rateLimiter.canMakeRequest('ipaddressto')) {
-      return {
-        provider: 'ipaddressto',
-        displayName: 'IPAddress.to',
-        status: 'error',
-        errorCode: 'RATE_LIMIT_EXCEEDED',
-        errorMessage: `Try again in ${Math.ceil(rateLimiter.timeUntilAvailable('ipaddressto') / 1000)}s`
-      };
+    // Two real HTTP calls (lookup + score), so reserve two slots.
+    if (!(await rateLimiter.acquire('ipaddressto', 2))) {
+      return rateLimitedSource('ipaddressto', 'IPAddress.to');
     }
     const opts = { headers: { Accept: 'application/json', 'User-Agent': 'SOC-Analyst-Toolkit-Extension' } };
     const [lookupRes, scoreRes] = await Promise.allSettled([
       fetchWithBackoff(`https://ipaddress.to/api/lookup/${encodeURIComponent(ip)}`, opts),
       fetchWithBackoff(`https://ipaddress.to/api/score/${encodeURIComponent(ip)}`, opts)
     ]);
-    rateLimiter.recordRequest('ipaddressto');
-    if (lookupRes.status !== 'fulfilled' || !lookupRes.value.ok) {
-      const rejected = lookupRes.status === 'rejected';
-      const status = rejected ? lookupRes.reason.status : lookupRes.value.status;
-      return { provider: 'ipaddressto', displayName: 'IPAddress.to', status: 'error', errorCode: status ? httpErrorCode(status) : 'NETWORK_ERROR', errorMessage: rejected ? lookupRes.reason.message : `HTTP ${lookupRes.value.status}` };
+    if (lookupRes.status !== 'fulfilled') {
+      return sourceError('ipaddressto', 'IPAddress.to', lookupRes.reason);
     }
     const lookup = await lookupRes.value.json();
     if (!lookup || lookup.success !== true) {
@@ -718,7 +1092,7 @@ async function fetchIpAddressTo(ip) {
     }
     // Score endpoint failing alone degrades gracefully: card renders without fraud fields.
     let score = null;
-    if (scoreRes.status === 'fulfilled' && scoreRes.value.ok) {
+    if (scoreRes.status === 'fulfilled') {
       try {
         const j = await scoreRes.value.json();
         if (j && j.success === true) score = j;
@@ -739,7 +1113,7 @@ async function fetchIpAddressTo(ip) {
       metadata: { ttlSeconds: 24 * 60 * 60, fetchedAt: Date.now() }
     };
   } catch (err) {
-    return { provider: 'ipaddressto', displayName: 'IPAddress.to', status: 'error', errorCode: 'NETWORK_ERROR', errorMessage: err.message };
+    return sourceError('ipaddressto', 'IPAddress.to', err);
   }
 }
 
@@ -795,23 +1169,13 @@ async function fetchScamalytics(ip, username, apiKey, node) {
   // Accounts are tied to the node chosen at signup; default to the US node
   const host = node === 'api12' ? 'api12' : 'api11';
   try {
-    if (!rateLimiter.canMakeRequest('scamalytics')) {
-      return {
-        provider: 'scamalytics',
-        displayName: 'Scamalytics',
-        status: 'error',
-        errorCode: 'RATE_LIMIT_EXCEEDED',
-        errorMessage: `Try again in ${Math.ceil(rateLimiter.timeUntilAvailable('scamalytics') / 1000)}s`
-      };
+    if (!(await rateLimiter.acquire('scamalytics'))) {
+      return rateLimitedSource('scamalytics', 'Scamalytics');
     }
     // The v3 API only accepts auth via URL path (username) + query param (key),
     // so unlike other providers the key cannot move into a header.
     const url = `https://${host}.scamalytics.com/v3/${encodeURIComponent(username)}?key=${encodeURIComponent(apiKey)}&ip=${encodeURIComponent(ip)}`;
     const resp = await fetchWithBackoff(url, { headers: { Accept: 'application/json' } });
-    rateLimiter.recordRequest('scamalytics');
-    if (!resp.ok) {
-      return { provider: 'scamalytics', displayName: 'Scamalytics', status: 'error', errorCode: httpErrorCode(resp.status), errorMessage: `HTTP ${resp.status}` };
-    }
     const json = await resp.json();
     // App-level errors can ride on HTTP 200 (e.g. "Excess limit: credits exhausted")
     if (!json || !json.scamalytics || json.scamalytics.status === 'error') {
@@ -834,7 +1198,7 @@ async function fetchScamalytics(ip, username, apiKey, node) {
       metadata: { ttlSeconds: 24 * 60 * 60, fetchedAt: Date.now() }
     };
   } catch (err) {
-    return { provider: 'scamalytics', displayName: 'Scamalytics', status: 'error', errorCode: err.status ? httpErrorCode(err.status) : 'NETWORK_ERROR', errorMessage: err.message };
+    return sourceError('scamalytics', 'Scamalytics', err);
   }
 }
 
@@ -843,21 +1207,11 @@ async function fetchVirusTotalIp(ip, apiKey) {
     return { provider: 'virustotal', displayName: 'VirusTotal', status: 'error', errorCode: 'API_KEY_MISSING', errorMessage: 'VirusTotal API key not set' };
   }
   try {
-    if (!rateLimiter.canMakeRequest('virustotal')) {
-      return {
-        provider: 'virustotal',
-        displayName: 'VirusTotal',
-        status: 'error',
-        errorCode: 'RATE_LIMIT_EXCEEDED',
-        errorMessage: `Try again in ${Math.ceil(rateLimiter.timeUntilAvailable('virustotal') / 1000)}s`
-      };
+    if (!(await rateLimiter.acquire('virustotal'))) {
+      return rateLimitedSource('virustotal', 'VirusTotal');
     }
     const url = `https://www.virustotal.com/api/v3/ip_addresses/${encodeURIComponent(ip)}`;
     const resp = await fetchWithBackoff(url, { headers: { 'x-apikey': apiKey, Accept: 'application/json' } });
-    rateLimiter.recordRequest('virustotal');
-    if (!resp.ok) {
-      return { provider: 'virustotal', displayName: 'VirusTotal', status: 'error', errorCode: httpErrorCode(resp.status), errorMessage: `HTTP ${resp.status}` };
-    }
     const json = await resp.json();
     const attrs = json?.data?.attributes || {};
   const nodes = [];
@@ -892,7 +1246,7 @@ async function fetchVirusTotalIp(ip, apiKey) {
       metadata: { ttlSeconds: 24 * 60 * 60, fetchedAt: Date.now() }
     };
   } catch (err) {
-    return { provider: 'virustotal', displayName: 'VirusTotal', status: 'error', errorCode: err.status ? httpErrorCode(err.status) : 'NETWORK_ERROR', errorMessage: err.message };
+    return sourceError('virustotal', 'VirusTotal', err);
   }
 }
 
@@ -901,21 +1255,11 @@ async function fetchVirusTotalFile(hash, apiKey) {
     return { provider: 'virustotal', displayName: 'VirusTotal', status: 'error', errorCode: 'API_KEY_MISSING', errorMessage: 'VirusTotal API key not set' };
   }
   try {
-    if (!rateLimiter.canMakeRequest('virustotal')) {
-      return {
-        provider: 'virustotal',
-        displayName: 'VirusTotal',
-        status: 'error',
-        errorCode: 'RATE_LIMIT_EXCEEDED',
-        errorMessage: `Try again in ${Math.ceil(rateLimiter.timeUntilAvailable('virustotal') / 1000)}s`
-      };
+    if (!(await rateLimiter.acquire('virustotal'))) {
+      return rateLimitedSource('virustotal', 'VirusTotal');
     }
     const url = `https://www.virustotal.com/api/v3/files/${encodeURIComponent(hash)}`;
     const resp = await fetchWithBackoff(url, { headers: { 'x-apikey': apiKey, Accept: 'application/json' } });
-    rateLimiter.recordRequest('virustotal');
-    if (!resp.ok) {
-      return { provider: 'virustotal', displayName: 'VirusTotal', status: 'error', errorCode: httpErrorCode(resp.status), errorMessage: `HTTP ${resp.status}` };
-    }
     const json = await resp.json();
     const attrs = json?.data?.attributes || {};
     const stats = attrs.last_analysis_stats || {};
@@ -957,21 +1301,25 @@ async function fetchVirusTotalFile(hash, apiKey) {
       metadata: { ttlSeconds: 7 * 24 * 60 * 60, fetchedAt: Date.now() }
     };
   } catch (err) {
-    return { provider: 'virustotal', displayName: 'VirusTotal', status: 'error', errorCode: err.status ? httpErrorCode(err.status) : 'NETWORK_ERROR', errorMessage: err.message };
+    return sourceError('virustotal', 'VirusTotal', err);
   }
 }
 
-async function fetchMalwareBazaar(hash) {
+// abuse.ch (MalwareBazaar, URLhaus) requires a free per-user Auth-Key header.
+async function fetchMalwareBazaar(hash, apiKey) {
+  const url = 'https://mb-api.abuse.ch/api/v1/';
+  if (!apiKey) {
+    return sourceError('malwarebazaar', 'MalwareBazaar', 'API_KEY_MISSING', { errorMessage: 'abuse.ch Auth-Key not set', apiUrl: url });
+  }
   try {
-    const url = 'https://mb-api.abuse.ch/api/v1/';
+    if (!(await rateLimiter.acquire('malwarebazaar'))) {
+      return rateLimitedSource('malwarebazaar', 'MalwareBazaar', { apiUrl: url });
+    }
     const resp = await fetchWithBackoff(url, {
       method: 'POST',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+      headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded', 'Auth-Key': apiKey },
       body: `query=get_info&hash=${encodeURIComponent(hash)}`
     });
-    if (!resp.ok) {
-      return { provider: 'malwarebazaar', displayName: 'MalwareBazaar', status: 'error', errorCode: httpErrorCode(resp.status), errorMessage: `HTTP ${resp.status}` };
-    }
     const json = await resp.json();
     if (json?.query_status === 'file_is_unknown') {
       return {
@@ -1032,7 +1380,7 @@ async function fetchMalwareBazaar(hash) {
       metadata: { ttlSeconds: 7 * 24 * 60 * 60, fetchedAt: Date.now() }
     };
   } catch (err) {
-    return { provider: 'malwarebazaar', displayName: 'MalwareBazaar', status: 'error', errorCode: err.status ? httpErrorCode(err.status) : 'NETWORK_ERROR', errorMessage: err.message };
+    return sourceError('malwarebazaar', 'MalwareBazaar', err, { apiUrl: url });
   }
 }
 
@@ -1041,37 +1389,15 @@ async function fetchVirusTotalDomain(domain, apiKey) {
     return { provider: 'virustotal', displayName: 'VirusTotal', status: 'error', errorCode: 'API_KEY_MISSING', errorMessage: 'VirusTotal API key not set' };
   }
   try {
-    if (!rateLimiter.canMakeRequest('virustotal')) {
-      return {
-        provider: 'virustotal',
-        displayName: 'VirusTotal',
-        status: 'error',
-        errorCode: 'RATE_LIMIT_EXCEEDED',
-        errorMessage: `Try again in ${Math.ceil(rateLimiter.timeUntilAvailable('virustotal') / 1000)}s`
-      };
+    // resolutions + domain details: two real HTTP calls.
+    if (!(await rateLimiter.acquire('virustotal', 2))) {
+      return rateLimitedSource('virustotal', 'VirusTotal');
     }
     const resolutionsUrl = `https://www.virustotal.com/api/v3/domains/${encodeURIComponent(domain)}/resolutions?limit=40`;
     const resolutionsResp = await fetchWithBackoff(resolutionsUrl, { headers: { 'x-apikey': apiKey, Accept: 'application/json' } });
-    rateLimiter.recordRequest('virustotal');
-    if (!resolutionsResp.ok) {
-      return { provider: 'virustotal', displayName: 'VirusTotal', status: 'error', errorCode: httpErrorCode(resolutionsResp.status), errorMessage: `HTTP ${resolutionsResp.status}` };
-    }
     const resolutionsJson = await resolutionsResp.json();
-    if (!rateLimiter.canMakeRequest('virustotal')) {
-      return {
-        provider: 'virustotal',
-        displayName: 'VirusTotal',
-        status: 'error',
-        errorCode: 'RATE_LIMIT_EXCEEDED',
-        errorMessage: `Try again in ${Math.ceil(rateLimiter.timeUntilAvailable('virustotal') / 1000)}s`
-      };
-    }
     const detailsUrl = `https://www.virustotal.com/api/v3/domains/${encodeURIComponent(domain)}`;
     const detailsResp = await fetchWithBackoff(detailsUrl, { headers: { 'x-apikey': apiKey, Accept: 'application/json' } });
-    rateLimiter.recordRequest('virustotal');
-    if (!detailsResp.ok) {
-      return { provider: 'virustotal', displayName: 'VirusTotal', status: 'error', errorCode: httpErrorCode(detailsResp.status), errorMessage: `HTTP ${detailsResp.status}` };
-    }
     const detailsJson = await detailsResp.json();
     const attrs = detailsJson?.data?.attributes || {};
     const resolutions = [];
@@ -1113,17 +1439,18 @@ async function fetchVirusTotalDomain(domain, apiKey) {
       metadata: { ttlSeconds: 7 * 24 * 60 * 60, fetchedAt: Date.now() }
     };
   } catch (err) {
-    return { provider: 'virustotal', displayName: 'VirusTotal', status: 'error', errorCode: err.status ? httpErrorCode(err.status) : 'NETWORK_ERROR', errorMessage: err.message };
+    return sourceError('virustotal', 'VirusTotal', err);
   }
 }
 
 async function fetchCRTsh(domain) {
+  const url = `https://crt.sh/?q=%25.${encodeURIComponent(domain)}&output=json`;
   try {
-    const url = `https://crt.sh/?q=%25.${encodeURIComponent(domain)}&output=json`;
-    const resp = await fetchWithBackoff(url, { headers: { Accept: 'application/json' } });
-    if (!resp.ok) {
-      return { provider: 'crtsh', displayName: 'crt.sh', status: 'no_data', data: null, nodes: [], edges: [], apiUrl: url, metadata: { ttlSeconds: 7 * 24 * 60 * 60, fetchedAt: Date.now() } };
+    if (!(await rateLimiter.acquire('crtsh'))) {
+      return rateLimitedSource('crtsh', 'crt.sh', { apiUrl: url });
     }
+    // crt.sh is slow for big domains; give it more than the default deadline.
+    const resp = await fetchWithBackoff(url, { headers: { Accept: 'application/json' } }, 3, 30000);
     const json = await resp.json();
     if (!Array.isArray(json) || !json.length) {
       return { provider: 'crtsh', displayName: 'crt.sh', status: 'no_data', data: null, nodes: [], edges: [], apiUrl: url, metadata: { ttlSeconds: 7 * 24 * 60 * 60, fetchedAt: Date.now() } };
@@ -1168,13 +1495,13 @@ async function fetchCRTsh(domain) {
       metadata: { ttlSeconds: 7 * 24 * 60 * 60, fetchedAt: Date.now() }
     };
   } catch (err) {
-    return { provider: 'crtsh', displayName: 'crt.sh', status: 'no_data', data: null, nodes: [], edges: [], apiUrl: `https://crt.sh/?q=%25.${encodeURIComponent(domain)}&output=json`, metadata: { ttlSeconds: 7 * 24 * 60 * 60, fetchedAt: Date.now() } };
+    return sourceError('crtsh', 'crt.sh', err, { apiUrl: url });
   }
 }
 
 async function runHashAgent(hash, options = {}) {
   const [keys, providerPrefs] = await Promise.all([
-    new Promise((resolve) => chrome.storage.local.get(['virustotalApiKey'], resolve)),
+    new Promise((resolve) => chrome.storage.local.get(['virustotalApiKey', 'abusechApiKey'], resolve)),
     getEnabledProviders()
   ]);
 
@@ -1182,7 +1509,7 @@ async function runHashAgent(hash, options = {}) {
 
   const tasks = [
     isEnabled('virustotal')   ? fetchVirusTotalFile(hash, keys.virustotalApiKey) : Promise.resolve(null),
-    isEnabled('malwarebazaar') ? fetchMalwareBazaar(hash)                         : Promise.resolve(null)
+    isEnabled('malwarebazaar') ? fetchMalwareBazaar(hash, keys.abusechApiKey)     : Promise.resolve(null)
   ];
 
   const settledResults = await Promise.allSettled(tasks);
@@ -1258,165 +1585,205 @@ async function runDomainAgent(domain, options = {}) {
   };
 }
 
+// urlscan.io: enrichment only SEARCHES existing scans. Submitting makes
+// urlscan fetch the (possibly attacker-controlled) URL, which can tip off the
+// operator or burn one-time links, so a live scan happens only through the
+// explicit `urlscanSubmit` action (user click). When the search finds nothing
+// the source carries `canSubmit: true` so the popup can offer that button.
+const URLSCAN_BASE = 'https://urlscan.io/api/v1';
+
+function urlscanMeta() {
+  return { ttlSeconds: CACHE_TTL.url / 1000, fetchedAt: Date.now() };
+}
+
+// Quoted-phrase Lucene query: only backslash and double quote need escaping.
+function urlscanSearchQuery(url) {
+  const phrase = String(url).replace(/[\\"]/g, (c) => `\\${c}`);
+  return `task.url:"${phrase}" OR page.url:"${phrase}"`;
+}
+
+// Shape a urlscan result (full /result/ JSON, or a search hit when the result
+// is unavailable) into the source format.
+function normalizeUrlscanResult(url, uuid, result, extra = {}) {
+  const verdicts = (result && result.verdicts && result.verdicts.overall) || null;
+  const score = verdicts ? (verdicts.score ?? 0) : 0;
+  const malicious = verdicts ? (verdicts.malicious ?? false) : false;
+  const categories = ((verdicts && verdicts.categories) || []).join(', ');
+  const page = (result && result.page) || {};
+  const pageIp = page.ip || null;
+  const pageDomain = page.domain || null;
+  const redirectCount = ((result && result.data && result.data.requests) || []).filter((r) => r.response?.redirectURL).length;
+
+  const nodes = [];
+  const edges = [];
+  if (pageDomain) {
+    const domainId = `domain_${pageDomain.replace(/[^a-z0-9._-]/gi, '_')}`;
+    nodes.push({ id: domainId, label: pageDomain, type: 'domain' });
+    // Edges need ids or runUrlAgent's dedupeById silently drops them.
+    edges.push({ id: `edge_${vtUrlId(url)}_domain`, from: url, to: domainId, label: 'resolves-to' });
+  }
+  if (pageIp) {
+    const ipId = `ip_${pageIp.replace(/[^0-9a-fA-F.:]/g, '_')}`;
+    nodes.push({ id: ipId, label: pageIp, type: 'ip' });
+    edges.push({ id: `edge_${vtUrlId(url)}_ip`, from: url, to: ipId, label: 'hosted-on' });
+  }
+  const encodedUuid = encodeURIComponent(uuid);
+  return {
+    provider: 'urlscan',
+    displayName: 'urlscan.io',
+    status: 'success',
+    data: {
+      verdict: verdicts ? (malicious ? 'malicious' : score > 50 ? 'suspicious' : 'clean') : 'unknown',
+      score,
+      categories,
+      screenshot: (result && result.screenshot) || `https://urlscan.io/screenshots/${encodedUuid}.png`,
+      domain: pageDomain,
+      ip: pageIp,
+      server: page.server || null,
+      redirects: redirectCount,
+      scanTime: (result && result.task && result.task.time) || null,
+      scanLink: `https://urlscan.io/result/${encodedUuid}/`
+    },
+    nodes,
+    edges,
+    cached: false,
+    apiUrl: `${URLSCAN_BASE}/result/${encodedUuid}/`,
+    metadata: urlscanMeta(),
+    ...extra
+  };
+}
+
+// Search-only lookup used by enrichment (never submits). Up to two requests:
+// the search, then the newest matching scan's result for verdicts.
 async function fetchURLscan(url, apiKey) {
   const provider = 'urlscan';
   const displayName = 'urlscan.io';
-  const baseUrl = 'https://urlscan.io/api/v1';
+  const searchUrl = `${URLSCAN_BASE}/search/?q=${encodeURIComponent(urlscanSearchQuery(url))}&size=1`;
 
   if (!apiKey) {
-    return {
-      provider, displayName, status: 'no_data',
-      data: null, nodes: [], edges: [],
-      errorMessage: 'No urlscan.io API key configured.',
-      errorCode: 'API_KEY_MISSING',
-      apiUrl: `${baseUrl}/scan/`,
-      metadata: { ttlSeconds: CACHE_TTL.url / 1000, fetchedAt: Date.now() }
-    };
+    return sourceError(provider, displayName, 'API_KEY_MISSING', {
+      errorMessage: 'No urlscan.io API key configured.', apiUrl: `${URLSCAN_BASE}/search/`, metadata: urlscanMeta()
+    });
   }
-
-  if (!rateLimiter.canMakeRequest(provider)) {
-    return {
-      provider, displayName, status: 'error',
-      data: null, nodes: [], edges: [],
-      errorMessage: 'Rate limit exceeded for urlscan.io.',
-      errorCode: 'RATE_LIMIT_EXCEEDED',
-      apiUrl: `${baseUrl}/scan/`,
-      metadata: { ttlSeconds: CACHE_TTL.url / 1000, fetchedAt: Date.now() }
-    };
+  if (!(await rateLimiter.acquire(provider))) {
+    return rateLimitedSource(provider, displayName, { apiUrl: `${URLSCAN_BASE}/search/`, metadata: urlscanMeta() });
   }
 
   try {
-    rateLimiter.recordRequest(provider);
-    const submitRes = await fetch(`${baseUrl}/scan/`, {
+    const headers = { 'API-Key': apiKey, Accept: 'application/json' };
+    const searchRes = await fetchWithBackoff(searchUrl, { headers });
+    const search = await searchRes.json();
+    const hit = Array.isArray(search && search.results) ? search.results[0] : null;
+    const uuid = hit && (hit._id || (hit.task && hit.task.uuid));
+    if (!hit || !uuid) {
+      return {
+        provider, displayName, status: 'no_data', data: null, nodes: [], edges: [],
+        errorCode: 'NO_DATA',
+        errorMessage: 'No existing urlscan.io scan for this URL. A live scan can be submitted manually.',
+        canSubmit: true,
+        cached: false,
+        apiUrl: `${URLSCAN_BASE}/search/`,
+        metadata: urlscanMeta()
+      };
+    }
+
+    // Verdicts live only in the full result; fall back to the search hit if
+    // the budget is spent or the result is gone.
+    let result = null;
+    if (await rateLimiter.acquire(provider)) {
+      try {
+        const resultRes = await fetchWithBackoff(`${URLSCAN_BASE}/result/${encodeURIComponent(uuid)}/`, { headers });
+        result = await resultRes.json();
+      } catch (err) {
+        result = null;
+      }
+    }
+    return normalizeUrlscanResult(url, uuid, result || hit, { searchHit: true });
+  } catch (err) {
+    return sourceError(provider, displayName, err, { apiUrl: `${URLSCAN_BASE}/search/`, metadata: urlscanMeta() });
+  }
+}
+
+// Explicit user action only: submit a live (unlisted) scan and poll for the
+// result. Never called from enrichment.
+async function submitURLscan(url, apiKey) {
+  const provider = 'urlscan';
+  const displayName = 'urlscan.io';
+  if (!isValidUrl(url)) {
+    return sourceError(provider, displayName, 'INVALID_IOC', { errorMessage: 'Invalid URL (must start with http:// or https://)' });
+  }
+  if (!apiKey) {
+    return sourceError(provider, displayName, 'API_KEY_MISSING', { errorMessage: 'No urlscan.io API key configured.', apiUrl: `${URLSCAN_BASE}/scan/` });
+  }
+  if (!(await rateLimiter.acquire(provider))) {
+    return rateLimitedSource(provider, displayName, { apiUrl: `${URLSCAN_BASE}/scan/` });
+  }
+  try {
+    // Not retried: a retried POST would queue a second scan.
+    const submitRes = await fetchWithTimeout(`${URLSCAN_BASE}/scan/`, {
       method: 'POST',
       headers: { 'API-Key': apiKey, 'Content-Type': 'application/json' },
       body: JSON.stringify({ url, visibility: 'unlisted' })
     });
-
     if (!submitRes.ok) {
       const errBody = await submitRes.text().catch(() => '');
-      const errorCode = httpErrorCode(submitRes.status);
-      return {
-        provider, displayName, status: 'error', data: null, nodes: [], edges: [],
+      return sourceError(provider, displayName, httpErrorCode(submitRes.status) === 'NO_DATA' ? 'UNKNOWN_ERROR' : httpErrorCode(submitRes.status), {
         errorMessage: `urlscan.io submission failed: HTTP ${submitRes.status}. ${errBody.slice(0, 120)}`,
-        errorCode, apiUrl: `${baseUrl}/scan/`,
-        metadata: { ttlSeconds: CACHE_TTL.url / 1000, fetchedAt: Date.now() }
-      };
+        apiUrl: `${URLSCAN_BASE}/scan/`
+      });
     }
-
     const submitData = await submitRes.json();
-    const uuid = submitData.uuid;
+    const uuid = submitData && submitData.uuid;
     if (!uuid) {
-      return {
-        provider, displayName, status: 'no_data', data: null, nodes: [], edges: [],
-        errorMessage: 'urlscan.io did not return a scan UUID.',
-        errorCode: 'NO_DATA', apiUrl: `${baseUrl}/scan/`,
-        metadata: { ttlSeconds: CACHE_TTL.url / 1000, fetchedAt: Date.now() }
-      };
+      return sourceError(provider, displayName, 'UNKNOWN_ERROR', { errorMessage: 'urlscan.io did not return a scan UUID.', apiUrl: `${URLSCAN_BASE}/scan/` });
     }
 
-    // Poll for result (max 10 attempts, 3s apart)
-    const resultUrl = `${baseUrl}/result/${uuid}/`;
+    // Poll for the result (404 until the scan finishes). Polls are reads of
+    // our own scan, not new scans, so they are not charged to the budget.
+    const resultUrl = `${URLSCAN_BASE}/result/${encodeURIComponent(uuid)}/`;
     let result = null;
     for (let attempt = 0; attempt < 10; attempt++) {
       await new Promise((r) => setTimeout(r, 3000));
-      const pollRes = await fetch(resultUrl, { headers: { 'API-Key': apiKey } });
-      if (pollRes.status === 404) continue; // Not ready yet
+      const pollRes = await fetchWithTimeout(resultUrl, { headers: { 'API-Key': apiKey } });
+      if (pollRes.status === 404) continue;
       if (!pollRes.ok) break;
       result = await pollRes.json();
       break;
     }
-
     if (!result) {
-      return {
-        provider, displayName, status: 'no_data', data: null, nodes: [], edges: [],
-        errorMessage: 'urlscan.io scan result not available yet (timeout).',
-        errorCode: 'TIMEOUT', apiUrl: resultUrl,
-        metadata: { ttlSeconds: CACHE_TTL.url / 1000, fetchedAt: Date.now() }
-      };
+      return sourceError(provider, displayName, 'TIMEOUT', {
+        errorMessage: 'urlscan.io scan result not available yet. Open the scan link later.',
+        apiUrl: resultUrl,
+        data: { scanLink: `https://urlscan.io/result/${encodeURIComponent(uuid)}/` }
+      });
     }
-
-    const verdict = result.verdicts?.overall?.score ?? 0;
-    const malicious = result.verdicts?.overall?.malicious ?? false;
-    const categories = (result.verdicts?.overall?.categories || []).join(', ');
-    const screenshotUrl = result.screenshot || null;
-    const pageIp = result.page?.ip || null;
-    const pageDomain = result.page?.domain || null;
-    const pageServer = result.page?.server || null;
-    const redirectCount = (result.data?.requests || []).filter((r) => r.response?.redirectURL).length;
-
-    const nodes = [];
-    const edges = [];
-
-    if (pageDomain) {
-      const domainId = `domain_${pageDomain.replace(/[^a-z0-9._-]/gi, '_')}`;
-      nodes.push({ id: domainId, label: pageDomain, type: 'domain' });
-      // Edges need ids or runUrlAgent's dedupeById silently drops them.
-      edges.push({ id: `edge_${vtUrlId(url)}_domain`, from: url, to: domainId, label: 'resolves-to' });
-    }
-    if (pageIp) {
-      const ipId = `ip_${pageIp.replace(/[^0-9a-fA-F.:]/g, '_')}`;
-      nodes.push({ id: ipId, label: pageIp, type: 'ip' });
-      edges.push({ id: `edge_${vtUrlId(url)}_ip`, from: url, to: ipId, label: 'hosted-on' });
-    }
-
-    return {
-      provider, displayName, status: 'success',
-      data: {
-        verdict: malicious ? 'malicious' : verdict > 50 ? 'suspicious' : 'clean',
-        score: verdict,
-        categories,
-        screenshot: screenshotUrl,
-        domain: pageDomain,
-        ip: pageIp,
-        server: pageServer,
-        redirects: redirectCount,
-        scanLink: `https://urlscan.io/result/${uuid}/`
-      },
-      nodes, edges,
-      cached: false,
-      apiUrl: resultUrl,
-      metadata: { ttlSeconds: CACHE_TTL.url / 1000, fetchedAt: Date.now() }
-    };
+    return normalizeUrlscanResult(url, uuid, result, { submitted: true });
   } catch (err) {
-    return {
-      provider, displayName, status: 'error', data: null, nodes: [], edges: [],
-      errorMessage: `urlscan.io error: ${err.message}`,
-      errorCode: 'NETWORK_ERROR', apiUrl: `${baseUrl}/scan/`,
-      metadata: { ttlSeconds: CACHE_TTL.url / 1000, fetchedAt: Date.now() }
-    };
+    return sourceError(provider, displayName, err, { apiUrl: `${URLSCAN_BASE}/scan/` });
   }
 }
 
-async function fetchURLhaus(url) {
+async function fetchURLhaus(url, apiKey) {
   const provider = 'urlhaus';
   const displayName = 'URLhaus';
   const apiUrl = 'https://urlhaus-api.abuse.ch/v1/url/';
 
-  if (!rateLimiter.canMakeRequest(provider)) {
-    return {
-      provider, displayName, status: 'error', data: null, nodes: [], edges: [],
-      errorMessage: 'Rate limit exceeded for URLhaus.', errorCode: 'RATE_LIMIT_EXCEEDED',
-      apiUrl, metadata: { ttlSeconds: CACHE_TTL.url / 1000, fetchedAt: Date.now() }
-    };
+  if (!apiKey) {
+    return sourceError(provider, displayName, 'API_KEY_MISSING', {
+      errorMessage: 'abuse.ch Auth-Key not set', apiUrl, metadata: { ttlSeconds: CACHE_TTL.url / 1000, fetchedAt: Date.now() }
+    });
+  }
+  if (!(await rateLimiter.acquire(provider))) {
+    return rateLimitedSource(provider, displayName, { apiUrl, metadata: { ttlSeconds: CACHE_TTL.url / 1000, fetchedAt: Date.now() } });
   }
 
   try {
-    rateLimiter.recordRequest(provider);
     const body = new URLSearchParams({ url });
-    const res = await fetch(apiUrl, {
+    const res = await fetchWithBackoff(apiUrl, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Auth-Key': apiKey },
       body: body.toString()
     });
-
-    if (!res.ok) {
-      return {
-        provider, displayName, status: 'error', data: null, nodes: [], edges: [],
-        errorMessage: `URLhaus returned HTTP ${res.status}`, errorCode: httpErrorCode(res.status),
-        apiUrl, metadata: { ttlSeconds: CACHE_TTL.url / 1000, fetchedAt: Date.now() }
-      };
-    }
 
     const data = await res.json();
 
@@ -1450,11 +1817,9 @@ async function fetchURLhaus(url) {
       apiUrl, metadata: { ttlSeconds: CACHE_TTL.url / 1000, fetchedAt: Date.now() }
     };
   } catch (err) {
-    return {
-      provider, displayName, status: 'error', data: null, nodes: [], edges: [],
-      errorMessage: `URLhaus error: ${err.message}`, errorCode: 'NETWORK_ERROR',
+    return sourceError(provider, displayName, err, {
       apiUrl, metadata: { ttlSeconds: CACHE_TTL.url / 1000, fetchedAt: Date.now() }
-    };
+    });
   }
 }
 
@@ -1463,30 +1828,17 @@ async function fetchPhishTank(url) {
   const displayName = 'PhishTank';
   const apiUrl = 'https://checkurl.phishtank.com/checkurl/';
 
-  if (!rateLimiter.canMakeRequest(provider)) {
-    return {
-      provider, displayName, status: 'error', data: null, nodes: [], edges: [],
-      errorMessage: 'Rate limit exceeded for PhishTank.', errorCode: 'RATE_LIMIT_EXCEEDED',
-      apiUrl, metadata: { ttlSeconds: CACHE_TTL.url / 1000, fetchedAt: Date.now() }
-    };
+  if (!(await rateLimiter.acquire(provider))) {
+    return rateLimitedSource(provider, displayName, { apiUrl, metadata: { ttlSeconds: CACHE_TTL.url / 1000, fetchedAt: Date.now() } });
   }
 
   try {
-    rateLimiter.recordRequest(provider);
     const body = new URLSearchParams({ url, format: 'json' });
-    const res = await fetch(apiUrl, {
+    const res = await fetchWithBackoff(apiUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: body.toString()
     });
-
-    if (!res.ok) {
-      return {
-        provider, displayName, status: 'error', data: null, nodes: [], edges: [],
-        errorMessage: `PhishTank returned HTTP ${res.status}`, errorCode: httpErrorCode(res.status),
-        apiUrl, metadata: { ttlSeconds: CACHE_TTL.url / 1000, fetchedAt: Date.now() }
-      };
-    }
 
     const data = await res.json();
     const results = data.results || {};
@@ -1502,11 +1854,9 @@ async function fetchPhishTank(url) {
       apiUrl, metadata: { ttlSeconds: CACHE_TTL.url / 1000, fetchedAt: Date.now() }
     };
   } catch (err) {
-    return {
-      provider, displayName, status: 'error', data: null, nodes: [], edges: [],
-      errorMessage: `PhishTank error: ${err.message}`, errorCode: 'NETWORK_ERROR',
+    return sourceError(provider, displayName, err, {
       apiUrl, metadata: { ttlSeconds: CACHE_TTL.url / 1000, fetchedAt: Date.now() }
-    };
+    });
   }
 }
 
@@ -1515,40 +1865,23 @@ async function fetchVirusTotalUrl(url, apiKey) {
   const displayName = 'VirusTotal';
 
   if (!apiKey) {
-    return {
-      provider, displayName, status: 'no_data', data: null, nodes: [], edges: [],
-      errorMessage: 'No VirusTotal API key configured.', errorCode: 'API_KEY_MISSING',
+    return sourceError(provider, displayName, 'API_KEY_MISSING', {
+      errorMessage: 'No VirusTotal API key configured.',
       apiUrl: 'https://www.virustotal.com/api/v3/urls',
       metadata: { ttlSeconds: CACHE_TTL.url / 1000, fetchedAt: Date.now() }
-    };
+    });
   }
 
-  if (!rateLimiter.canMakeRequest(provider)) {
-    return {
-      provider, displayName, status: 'error', data: null, nodes: [], edges: [],
-      errorMessage: 'Rate limit exceeded for VirusTotal.', errorCode: 'RATE_LIMIT_EXCEEDED',
+  if (!(await rateLimiter.acquire(provider))) {
+    return rateLimitedSource(provider, displayName, {
       apiUrl: 'https://www.virustotal.com/api/v3/urls',
       metadata: { ttlSeconds: CACHE_TTL.url / 1000, fetchedAt: Date.now() }
-    };
+    });
   }
 
+  const apiUrl = `https://www.virustotal.com/api/v3/urls/${vtUrlId(url)}`;
   try {
-    rateLimiter.recordRequest(provider);
-    const urlId = vtUrlId(url);
-    const apiUrl = `https://www.virustotal.com/api/v3/urls/${urlId}`;
-
-    const res = await fetch(apiUrl, { headers: { 'x-apikey': apiKey } });
-
-    if (!res.ok) {
-      const errorCode = httpErrorCode(res.status);
-      return {
-        provider, displayName,
-        status: res.status === 404 ? 'no_data' : 'error',
-        data: null, nodes: [], edges: [],
-        errorMessage: `VirusTotal returned HTTP ${res.status}`, errorCode,
-        apiUrl, metadata: { ttlSeconds: CACHE_TTL.url / 1000, fetchedAt: Date.now() }
-      };
-    }
+    const res = await fetchWithBackoff(apiUrl, { headers: { 'x-apikey': apiKey } });
 
     const json = await res.json();
     const attrs = json.data?.attributes || {};
@@ -1573,12 +1906,9 @@ async function fetchVirusTotalUrl(url, apiKey) {
       apiUrl, metadata: { ttlSeconds: CACHE_TTL.url / 1000, fetchedAt: Date.now() }
     };
   } catch (err) {
-    return {
-      provider, displayName: 'VirusTotal', status: 'error', data: null, nodes: [], edges: [],
-      errorMessage: `VirusTotal error: ${err.message}`, errorCode: 'NETWORK_ERROR',
-      apiUrl: 'https://www.virustotal.com/api/v3/urls',
-      metadata: { ttlSeconds: CACHE_TTL.url / 1000, fetchedAt: Date.now() }
-    };
+    return sourceError(provider, displayName, err, {
+      apiUrl, metadata: { ttlSeconds: CACHE_TTL.url / 1000, fetchedAt: Date.now() }
+    });
   }
 }
 
@@ -1649,7 +1979,7 @@ function buildUrlSummary(sources) {
 async function runUrlAgent(url, options = {}) {
   const [keys, providerPrefs] = await Promise.all([
     new Promise((resolve) =>
-      chrome.storage.local.get(['urlscanApiKey', 'virustotalApiKey'], resolve)
+      chrome.storage.local.get(['urlscanApiKey', 'virustotalApiKey', 'abusechApiKey'], resolve)
     ),
     getEnabledProviders()
   ]);
@@ -1658,7 +1988,7 @@ async function runUrlAgent(url, options = {}) {
 
   const tasks = [
     isEnabled('urlscan')    ? fetchURLscan(url, keys.urlscanApiKey)         : Promise.resolve(null),
-    isEnabled('urlhaus')    ? fetchURLhaus(url)                              : Promise.resolve(null),
+    isEnabled('urlhaus')    ? fetchURLhaus(url, keys.abusechApiKey)          : Promise.resolve(null),
     isEnabled('phishtank')  ? fetchPhishTank(url)                           : Promise.resolve(null),
     isEnabled('virustotal') ? fetchVirusTotalUrl(url, keys.virustotalApiKey) : Promise.resolve(null)
   ];
@@ -1907,8 +2237,9 @@ function setupContextMenus() {
   });
 }
 
-// Context menu click handler
-chrome.contextMenus.onClicked.addListener((info, tab) => {
+// Context menu click handler. `tab` is the tab the user right-clicked in;
+// clipboard actions copy there rather than in whatever tab is active.
+function handleContextMenuClick(info, tab) {
   const selectedText = info.selectionText;
   
   switch (info.menuItemId) {
@@ -1951,7 +2282,7 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
       break;
       
     case 'defang-iocs':
-      defangAndCopy(selectedText);
+      defangAndCopy(selectedText, tab);
       break;
       
     case 'extract-iocs':
@@ -1959,31 +2290,31 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
       break;
       
     case 'url-decode':
-      urlDecodeText(selectedText);
+      urlDecodeText(selectedText, tab);
       break;
       
     case 'generate-hash':
-      generateHashOfText(selectedText);
+      generateHashOfText(selectedText, tab);
       break;
       
     case 'decode-base64':
-      decodeBase64Text(selectedText);
+      decodeBase64Text(selectedText, tab);
       break;
       
     case 'decode-hex':
-      decodeHexText(selectedText);
+      decodeHexText(selectedText, tab);
       break;
       
     case 'encode-base64':
-      encodeBase64Text(selectedText);
+      encodeBase64Text(selectedText, tab);
       break;
       
     case 'encode-hex':
-      encodeHexText(selectedText);
+      encodeHexText(selectedText, tab);
       break;
       
     case 'decode-rot13':
-      decodeROT13Text(selectedText);
+      decodeROT13Text(selectedText, tab);
       break;
 
     // --- CyberChef Recipes ---
@@ -2013,9 +2344,6 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
       break;
     case 'cyberchef-defeat-dosfuscation':
       openCyberChefRecipe(selectedText, 'defeat-dosfuscation');
-      break;
-    case 'cyberchef-morse-code':
-      openCyberChefRecipe(selectedText, 'morse-code');
       break;
     case 'cyberchef-parse-sddl':
       openCyberChefRecipe(selectedText, 'parse-sddl');
@@ -2050,14 +2378,15 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
       break;
       
     case 'entropy-analysis':
-      analyzeEntropy(selectedText);
+      analyzeEntropy(selectedText, tab);
       break;
       
     case 'extract-strings':
-      extractStrings(selectedText);
+      extractStrings(selectedText, tab);
       break;
   }
-});
+}
+chrome.contextMenus.onClicked.addListener(handleContextMenuClick);
 
 // Helper functions for context menu actions
 
@@ -2071,7 +2400,6 @@ const cyberchefRecipes = {
   'reverse-substitute': encodeURIComponent('[{"op":"Reverse","args":["Character"]},{"op":"Find / Replace","args":[{"option":"Regex","string":"%"},"A",true,false,true,false]},{"op":"Find / Replace","args":[{"option":"Regex","string":"×"},"T",true,false,false,false]},{"op":"Find / Replace","args":[{"option":"Simple string","string":"÷"},"V",true,false,false,false]},{"op":"From Base64","args":["A-Za-z0-9+/=",true]},{"op":"To Hexdump","args":[16,false,false]}]'),
   'extract-urls-ooxml': encodeURIComponent('[{"op":"Unzip","args":["",false]},{"op":"Extract URLs","args":[false]},{"op":"Filter","args":["Line feed","http://schemas.\\openxmlformats.\\org/",true]},{"op":"Filter","args":["Line feed","http://schemas.\\microsoft.\\com/",true]},{"op":"Filter","args":["Line feed","http://purl.\\org/",true]},{"op":"Filter","args":["Line feed","http://www.\\w.\\org/",true]},{"op":"Defang URL","args":[true,true,true,"Valid domains and full URLs"]}]'),
   'defeat-dosfuscation': encodeURIComponent('[{"op":"Comment","args":["Strip CMD caret (^) obfuscation: t^h^i^s -> this"]},{"op":"Find / Replace","args":[{"option":"Simple string","string":"^"},"",true,false,true,false]},{"op":"Comment","args":["Strip PowerShell backtick (`) obfuscation: po`wer -> power"]},{"op":"Find / Replace","args":[{"option":"Simple string","string":"`"},"",true,false,true,false]},{"op":"Comment","args":["Extract IOCs from deobfuscated output"]},{"op":"Extract URLs","args":[false]},{"op":"Extract domains","args":[true]}]'),
-  'morse-code': encodeURIComponent('[{"op":"From Binary","args":["Space",8]},{"op":"From Morse Code","args":["Space","Forward slash"]},{"op":"Reverse","args":["Character"]},{"op":"ROT13","args":[true,true,false,13]}]'),
   'parse-sddl': encodeURIComponent('[{"op":"Comment","args":["subsection for the content before the ACE strings"]},{"op":"Subsection","args":["(.*?)\\(.*",false,true,false]},{"op":"Comment","args":["Each \"G:\" and \"D:\" on its own line"]},{"op":"Find / Replace","args":[{"option":"Regex","string":"([GD]):"},"\\n$1:",true,false,true,false]},{"op":"Comment","args":["add separator"]},{"op":"Find / Replace","args":[{"option":"Regex","string":"$"},"\\n######\\n",true,false,false,false]},{"op":"Merge","args":[]},{"op":"Comment","args":["subsection for the ACE strings"]},{"op":"Subsection","args":["######\\n(.*)",false,true,false]},{"op":"Find / Replace","args":[{"option":"Simple string","string":")("},"\\n",true,false,true,false]},{"op":"Find / Replace","args":[{"option":"Regex","string":"\\n"},"",true,false,true,false]}]'),
   'base45-decode': encodeURIComponent('[{"op":"From Base45","args":[]}]'),
   'safelinks-decode': encodeURIComponent('[{"op":"Split","args":["?","\\n"]},{"op":"Split","args":["&","\\n"]},{"op":"Split","args":["=","\\n"]},{"op":"Regular expression","args":["User defined","url\\s([^\\s]+)",true,true,false,false,false,false,"List capture groups"]},{"op":"URL Decode","args":[]}]'),
@@ -2080,20 +2408,18 @@ const cyberchefRecipes = {
   'decode-saml': encodeURIComponent('[{"op":"URL Decode","args":[true]},{"op":"From Base64","args":["A-Za-z0-9+\/=",true,false]},{"op":"Raw Inflate","args":[0,0,"Adaptive",false,true]},{"op":"XML Beautify","args":["\\t"]}]'),
   'format-apache-log': encodeURIComponent('[{"op":"Regular expression","args":["User defined","^(\\\S+) \\S+ \\S+ \\[([^\\]]+)\\] \\\"(\\\S+) (.*?) (\\\S+)\\\" (\\d+) (\\d+) \\\"([^\\\"]*)\\\" \\\"([^\\\"]*)\\\"",true,true,false,false,false,false,"List capture groups"]},{"op":"Find / Replace","args":[{"option":"Regex","string":"^(.*)$"},"Client: $R0\\nTime: $R1\\nMethod: $R2\\nPath: $R3\\nProto: $R4\\nStatus: $R5\\nBytes: $R6\\nReferrer: $R7\\nUser-Agent: $R8",false,false,true,false]}]'),
   'msfvenom-deob': encodeURIComponent('[{"op":"From Base64","args":["A-Za-z0-9+/=",true]},{"op":"To Hex","args":["None"]}]'),
-  // Malware-analysis helpers
-  'malware-extract-strings': encodeURIComponent('[{"op":"Regular expression","args":["User defined","[ -~]{4,}",true,true,false,false,false,false,"List matches"]}]'),
-  'malware-pe-imports': encodeURIComponent('[{"op":"Regular expression","args":["User defined","MZ[\\s\\S]{1,1000}",true,true,false,false,false,false,"List matches"]},{"op":"To Hex","args":["None"]}]'),
-
   // EXIF / image extraction (simple matcher for EXIF markers)
   'extract-exif-data': encodeURIComponent('[{"op":"Regular expression","args":["User defined","Exif|GPS|Orientation",true,true,false,false,false,false,"List matches"]}]'),
-
-  // Data formatting helpers
-  'format-json-pretty': encodeURIComponent('[{"op":"URL Decode","args":[true]},{"op":"From Base64","args":["A-Za-z0-9+\\/=",true,false]},{"op":"JSON Beautify","args":["  ",false,true]}]'),
   'cobaltstrike-config': encodeURIComponent('[{"op":"To Hex","args":["None",0]},{"op":"Register","args":["([\\s\\S]*)",true,false,false]},{"op":"Regular expression","args":["User defined","(^(?:.*?)ffffff)",true,true,false,false,false,false,"List matches"]},{"op":"Find / Replace","args":[{"option":"Regex","string":"(..)"},"$1\\n",true,false,true,false]},{"op":"Add line numbers","args":[]},{"op":"Tail","args":["Line feed",1]},{"op":"Find / Replace","args":[{"option":"Regex","string":"(\\d+)"},"$1 4",true,false,true,false]},{"op":"Divide","args":["Space"]},{"op":"Find / Replace","args":[{"option":"Regex","string":"([0-9\\.]+)"},"$1 2",true,false,true,false]},{"op":"Sum","args":["Space"]},{"op":"Find / Replace","args":[{"option":"Regex","string":"(\\d+)"},"$1 4",true,false,true,false]}]'),
 };
 
 // Open CyberChef with a specific recipe and input
 async function openCyberChefRecipe(text, recipeKey) {
+  const recipe = Object.prototype.hasOwnProperty.call(cyberchefRecipes, recipeKey) ? cyberchefRecipes[recipeKey] : null;
+  if (!recipe) {
+    showNotification('CyberChef Error', `Unknown recipe: ${recipeKey}`);
+    return;
+  }
   try {
     const result = await chrome.storage.local.get(['cyberchefUrl']);
     const cyberchefUrl = result.cyberchefUrl || 'https://gchq.github.io/CyberChef';
@@ -2101,7 +2427,6 @@ async function openCyberChefRecipe(text, recipeKey) {
     const truncatedText = text.length > maxLength ? text.substring(0, maxLength) + '...' : text;
     // CyberChef expects Base64 encoded input (UTF-8 -> Base64)
     const encodedInput = utf8ToBase64(truncatedText);
-    const recipe = cyberchefRecipes[recipeKey];
     const url = `${cyberchefUrl}/#recipe=${recipe}&input=${encodedInput}`;
     chrome.tabs.create({ url });
     if (text.length > maxLength) {
@@ -2222,7 +2547,7 @@ function openBlockchainLookup(text) {
   chrome.tabs.create({ url });
 }
 
-function defangAndCopy(text) {
+function defangAndCopy(text, tab) {
   // Mirror popup.js SOCToolkit#defangText so the output round-trips through the
   // popup's refang, which expects [.] and [at] and protocol-anchored hxxp/fxp.
   // The old chain used bare /ftp/g (mangling words like "software") and [@]
@@ -2234,9 +2559,7 @@ function defangAndCopy(text) {
     .replace(/\./g, '[.]')
     .replace(/@/g, '[at]');
 
-  // Copy to clipboard and show notification
-  copyToClipboard(defanged);
-  showNotification('IOCs Defanged', `Defanged IOCs copied to clipboard`);
+  return copyAndNotify(defanged, tab, 'IOCs Defanged', 'Defanged IOCs copied to clipboard');
 }
 
 function extractIOCsOnly(text) {
@@ -2248,17 +2571,19 @@ function extractIOCsOnly(text) {
   Promise.resolve(chrome.action.openPopup()).catch(() => {});
 }
 
-function urlDecodeText(text) {
+function urlDecodeText(text, tab) {
+  let decoded;
   try {
-    const decoded = decodeURIComponent(text);
-    copyToClipboard(decoded);
-    showNotification('URL Decoded', 'Decoded text copied to clipboard');
+    decoded = decodeURIComponent(text);
   } catch (e) {
     showNotification('URL Decode Error', 'Invalid URL encoding');
+    return Promise.resolve(false);
   }
+  return copyAndNotify(decoded, tab, 'URL Decoded', 'Decoded text copied to clipboard');
 }
 
-async function generateHashOfText(text) {
+async function generateHashOfText(text, tab) {
+  let result;
   try {
     const encoder = new TextEncoder();
     const data = encoder.encode(text);
@@ -2273,12 +2598,12 @@ async function generateHashOfText(text) {
     const sha1 = bufferToHex(sha1Buffer);
     const sha256 = bufferToHex(sha256Buffer);
     
-    const result = `SHA1: ${sha1}\nSHA256: ${sha256}`;
-    copyToClipboard(result);
-    showNotification('Hashes Generated', 'SHA1 and SHA256 copied to clipboard');
+    result = `SHA1: ${sha1}\nSHA256: ${sha256}`;
   } catch (e) {
     showNotification('Hash Error', 'Failed to generate hashes');
+    return false;
   }
+  return copyAndNotify(result, tab, 'Hashes Generated', 'SHA1 and SHA256 copied to clipboard');
 }
 
 // Helper function to convert buffer to hex string efficiently
@@ -2291,62 +2616,106 @@ function bufferToHex(buffer) {
   return hexParts.join('');
 }
 
-function decodeBase64Text(text) {
+// --- UTF-8 aware transform helpers (BG-12). Pure, throw on bad input. ---
+
+// Bytes -> string. Valid UTF-8 decodes as text; anything else (binary
+// payloads) falls back to one char per byte so nothing is silently lost.
+function bytesToText(bytes) {
+  let pct = '';
+  for (let i = 0; i < bytes.length; i++) {
+    pct += '%' + bytes[i].toString(16).padStart(2, '0');
+  }
   try {
-    const decoded = atob(text.trim());
-    copyToClipboard(decoded);
-    showNotification('Base64 Decoded', 'Decoded text copied to clipboard');
+    return decodeURIComponent(pct);
   } catch (e) {
-    showNotification('Base64 Error', 'Invalid Base64 encoding');
+    let latin1 = '';
+    for (let i = 0; i < bytes.length; i++) latin1 += String.fromCharCode(bytes[i]);
+    return latin1;
   }
 }
 
-function encodeBase64Text(text) {
+function base64ToText(text) {
+  // Accept base64url and missing padding; whitespace is ignored.
+  let b64 = String(text).replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
+  if (!b64 || !/^[A-Za-z0-9+/]*={0,2}$/.test(b64)) throw new Error('Invalid Base64 encoding');
+  b64 = b64.replace(/=+$/, '');
+  if (b64.length % 4 === 1) throw new Error('Invalid Base64 length');
+  b64 += '='.repeat((4 - (b64.length % 4)) % 4);
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytesToText(bytes);
+}
+
+function textToBase64(text) {
+  return utf8ToBase64(String(text));
+}
+
+function hexToText(text) {
+  // Allow whitespace, 0x / \x prefixes and : or - byte separators.
+  const hex = String(text).replace(/0x|\\x/gi, '').replace(/[\s:-]/g, '');
+  if (!hex) throw new Error('No hex digits found');
+  if (!/^[0-9a-fA-F]+$/.test(hex)) throw new Error('Invalid hex: only 0-9 and a-f are allowed');
+  if (hex.length % 2 !== 0) throw new Error('Invalid hex: odd number of digits');
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.substr(i * 2, 2), 16);
+  return bytesToText(bytes);
+}
+
+function textToHex(text) {
+  return bufferToHex(new TextEncoder().encode(String(text)));
+}
+
+function decodeBase64Text(text, tab) {
+  let decoded;
   try {
-    const encoded = btoa(text);
-    copyToClipboard(encoded);
-    showNotification('Base64 Encoded', 'Encoded text copied to clipboard');
+    decoded = base64ToText(text);
+  } catch (e) {
+    showNotification('Base64 Error', e.message || 'Invalid Base64 encoding');
+    return Promise.resolve(false);
+  }
+  return copyAndNotify(decoded, tab, 'Base64 Decoded', 'Decoded text copied to clipboard');
+}
+
+function encodeBase64Text(text, tab) {
+  let encoded;
+  try {
+    encoded = textToBase64(text);
   } catch (e) {
     showNotification('Base64 Error', 'Failed to encode text');
+    return Promise.resolve(false);
   }
+  return copyAndNotify(encoded, tab, 'Base64 Encoded', 'Encoded text copied to clipboard');
 }
 
-function decodeHexText(text) {
+function decodeHexText(text, tab) {
+  let decoded;
   try {
-    const hex = text.replace(/\s/g, '').replace(/0x/gi, '');
-    const decoded = hex.match(/.{1,2}/g)
-      .map(byte => String.fromCharCode(parseInt(byte, 16)))
-      .join('');
-    copyToClipboard(decoded);
-    showNotification('Hex Decoded', 'Decoded text copied to clipboard');
+    decoded = hexToText(text);
   } catch (e) {
-    showNotification('Hex Error', 'Invalid hex encoding');
+    showNotification('Hex Error', e.message || 'Invalid hex encoding');
+    return Promise.resolve(false);
   }
+  return copyAndNotify(decoded, tab, 'Hex Decoded', 'Decoded text copied to clipboard');
 }
 
-function encodeHexText(text) {
+function encodeHexText(text, tab) {
+  let encoded;
   try {
-    const encoded = Array.from(text)
-      .map(c => c.charCodeAt(0).toString(16).padStart(2, '0'))
-      .join('');
-    copyToClipboard(encoded);
-    showNotification('Hex Encoded', 'Encoded text copied to clipboard');
+    encoded = textToHex(text);
   } catch (e) {
     showNotification('Hex Error', 'Failed to encode text');
+    return Promise.resolve(false);
   }
+  return copyAndNotify(encoded, tab, 'Hex Encoded', 'Encoded text copied to clipboard');
 }
 
-function decodeROT13Text(text) {
-  try {
-    const decoded = text.replace(/[a-zA-Z]/g, char => {
-      const base = char <= 'Z' ? 65 : 97;
-      return String.fromCharCode(((char.charCodeAt(0) - base + 13) % 26) + base);
-    });
-    copyToClipboard(decoded);
-    showNotification('ROT13 Decoded', 'Decoded text copied to clipboard');
-  } catch (e) {
-    showNotification('ROT13 Error', 'Failed to decode text');
-  }
+function decodeROT13Text(text, tab) {
+  const decoded = text.replace(/[a-zA-Z]/g, char => {
+    const base = char <= 'Z' ? 65 : 97;
+    return String.fromCharCode(((char.charCodeAt(0) - base + 13) % 26) + base);
+  });
+  return copyAndNotify(decoded, tab, 'ROT13 Decoded', 'Decoded text copied to clipboard');
 }
 
 async function openInCyberChef(text) {
@@ -2374,11 +2743,10 @@ async function openInCyberChef(text) {
   }
 }
 
-function analyzeEntropy(text) {
+function analyzeEntropy(text, tab) {
   const entropy = calculateEntropy(text);
   const result = `Text: ${text.substring(0, 50)}${text.length > 50 ? '...' : ''}\nEntropy: ${entropy.toFixed(4)}\nAnalysis: ${entropy > 4.5 ? 'High (possibly encrypted/encoded)' : entropy > 3.5 ? 'Medium' : 'Low (readable text)'}`;
-  copyToClipboard(result);
-  showNotification('Entropy Analysis', 'Results copied to clipboard');
+  return copyAndNotify(result, tab, 'Entropy Analysis', 'Results copied to clipboard');
 }
 
 function calculateEntropy(str) {
@@ -2396,31 +2764,85 @@ function calculateEntropy(str) {
   return entropy;
 }
 
-function extractStrings(text) {
+function extractStrings(text, tab) {
   // Extract readable ASCII strings (4+ characters)
   const strings = text.match(/[ -~]{4,}/g) || [];
   const result = strings.join('\n');
-  copyToClipboard(result);
-  showNotification('Strings Extracted', `${strings.length} strings copied to clipboard`);
+  return copyAndNotify(result, tab, 'Strings Extracted', `${strings.length} strings copied to clipboard`);
 }
 
-async function copyToClipboard(text) {
+// Pages where extensions can never inject or write the clipboard.
+const RESTRICTED_PAGE_RE = /^(chrome|edge|about|view-source|chrome-extension|moz-extension|devtools|data|blob):|^https:\/\/(chrome\.google\.com\/webstore|chromewebstore\.google\.com|addons\.mozilla\.org|microsoftedge\.microsoft\.com\/addons)/i;
+const CLIPBOARD_REPLY_TIMEOUT_MS = 5000;
+
+function getActiveTab() {
+  return new Promise((resolve) => {
+    try {
+      chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+        void (chrome.runtime && chrome.runtime.lastError);
+        resolve((tabs && tabs[0]) || null);
+      });
+    } catch (e) {
+      resolve(null);
+    }
+  });
+}
+
+// Copy text through content.js in `tab` (the clicked tab; active tab as a
+// fallback). Resolves { success, error }. Success only when content.js
+// confirms the clipboard write resolved; no reply / lastError / timeout is a
+// failure.
+async function copyToClipboard(text, tab) {
   // Content script copies from the message payload below; the previous
   // storage.local write of `clipboardText` was never read and only left copied
   // text (which may include IOCs / page selection) sitting on disk.
-
-  // Try to copy via content script in active tab (inject on demand)
-  chrome.tabs.query({ active: true, currentWindow: true }, async (tabs) => {
-    if (!tabs || !tabs[0]) return;
-    const tabId = tabs[0].id;
+  const target = tab && typeof tab.id === 'number' && tab.id >= 0 ? tab : await getActiveTab();
+  if (!target || typeof target.id !== 'number' || target.id < 0) {
+    return { success: false, error: 'No tab to copy in' };
+  }
+  if (target.url && RESTRICTED_PAGE_RE.test(target.url)) {
+    return { success: false, error: 'This page does not allow extensions' };
+  }
+  try {
+    await ensureContentScript(target.id);
+  } catch (err) {
+    return { success: false, error: err && err.message ? err.message : String(err) };
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value) => { if (!settled) { settled = true; resolve(value); } };
+    const timer = setTimeout(() => finish({ success: false, error: 'No reply from page' }), CLIPBOARD_REPLY_TIMEOUT_MS);
     try {
-      if (tabs[0].url && /^chrome:|^about:|^edge:/.test(tabs[0].url)) return;
-      await ensureContentScript(tabId);
-      chrome.tabs.sendMessage(tabId, { action: 'copyToClipboard', text });
+      chrome.tabs.sendMessage(target.id, { action: 'copyToClipboard', text }, (reply) => {
+        clearTimeout(timer);
+        const lastError = chrome.runtime && chrome.runtime.lastError;
+        if (lastError) {
+          finish({ success: false, error: lastError.message || String(lastError) });
+          return;
+        }
+        if (reply && reply.success === true) {
+          finish({ success: true });
+        } else {
+          finish({ success: false, error: (reply && reply.error) || 'Copy not confirmed by page' });
+        }
+      });
     } catch (err) {
-      console.warn('copyToClipboard tab message failed:', err && err.message ? err.message : err);
+      clearTimeout(timer);
+      finish({ success: false, error: err && err.message ? err.message : String(err) });
     }
   });
+}
+
+// Copy, then notify with the real outcome.
+async function copyAndNotify(text, tab, title, message) {
+  const res = await copyToClipboard(text, tab);
+  if (res.success) {
+    showNotification(title, message);
+    return true;
+  }
+  console.warn('SOC Toolkit: clipboard copy failed:', res.error);
+  showNotification('Copy Failed', 'This page does not allow the extension to copy to the clipboard. Try again on a regular web page, or use the popup.');
+  return false;
 }
 
 function showNotification(title, message) {
@@ -2471,34 +2893,60 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   }
 
   if (request.action === 'getRateLimitStatus') {
-    const status = {};
-    for (const [provider, limit] of Object.entries(RATE_LIMITS)) {
-      const log = rateLimiter.requestLog.get(provider) || [];
-      const now = Date.now();
-      const recent = log.filter(ts => now - ts < limit.window);
-      status[provider] = {
-        used: recent.length,
-        limit: limit.requests,
-        window: limit.window,
-        resetInMs: recent.length > 0 ? Math.max(0, Math.min(...recent) + limit.window - now) : 0
-      };
-    }
-    sendResponse({ status });
+    (async () => {
+      await rateLimiter.ensureLoaded();
+      const status = {};
+      for (const [provider, limit] of Object.entries(RATE_LIMITS)) {
+        const log = rateLimiter.requestLog.get(provider) || [];
+        const now = Date.now();
+        const recent = log.filter(ts => now - ts < limit.window);
+        status[provider] = {
+          used: recent.length,
+          limit: limit.requests,
+          window: limit.window,
+          resetInMs: recent.length > 0 ? Math.max(0, Math.min(...recent) + limit.window - now) : 0
+        };
+      }
+      sendResponse({ status });
+    })();
     return true;
   }
-  
-  // ... other message handlers
-  // Passive DNS enrichment handler (VirusTotal fallback to web UI)
-  if (request.action === 'passiveDnsEnrich' && request.domain) {
+
+  // Explicit, user-clicked live urlscan.io scan (enrichment only searches).
+  if (request.action === 'urlscanSubmit') {
     (async () => {
       try {
-        const domain = request.domain.trim();
+        const url = typeof request.url === 'string' ? request.url.trim() : '';
+        const st = await new Promise((resolve) => chrome.storage.local.get(['urlscanApiKey'], resolve));
+        const res = await submitURLscan(url, st.urlscanApiKey);
+        if (res.status === 'success') {
+          // Drop the cached "nothing found" URL aggregate so the next
+          // enrichment picks the new scan up.
+          await new Promise((resolve) => chrome.storage.local.remove([`agent2_url_url_${url}`], resolve));
+        }
+        sendResponse(res);
+      } catch (err) {
+        sendResponse(sourceError('urlscan', 'urlscan.io', err));
+      }
+    })();
+    return true;
+  }
+
+  // Passive DNS enrichment handler (VirusTotal fallback to web UI)
+  if (request.action === 'passiveDnsEnrich') {
+    (async () => {
+      const domain = typeof request.domain === 'string' ? request.domain.trim().toLowerCase() : '';
+      if (!isValidDomain(domain)) {
+        sendResponse({ error: 'Invalid domain name', errorCode: 'INVALID_IOC' });
+        return;
+      }
+      try {
         const cachedKey = `pdns_cache_${domain}`;
         const cache = await new Promise(resolve => chrome.storage.local.get([cachedKey], resolve));
         const cached = cache[cachedKey];
         const now = Date.now();
         // Use cache if fresh (24h)
-        if (cached && cached.timestamp && (now - cached.timestamp) < 24 * 60 * 60 * 1000) {
+        if (cached && cached.timestamp && (now - cached.timestamp) < CACHE_LIMITS.lookupTtlMs) {
           sendResponse({ provider: cached.provider, records: cached.records, cached: true });
           return;
         }
@@ -2514,23 +2962,15 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         }
 
         // Same 4/min budget as the agent path; fall back to the web UI when spent.
-        if (!rateLimiter.canMakeRequest('virustotal')) {
+        if (!(await rateLimiter.acquire('virustotal'))) {
           openVirusTotalLookup(domain);
           sendResponse({ fallback: 'web', opened: true, reason: 'rate_limited' });
           return;
         }
-        rateLimiter.recordRequest('virustotal');
 
         // Call VirusTotal Domain resolutions endpoint
         const url = `https://www.virustotal.com/api/v3/domains/${encodeURIComponent(domain)}/resolutions`;
-        const resp = await fetch(url, { headers: { 'x-apikey': apiKey } });
-        if (!resp.ok) {
-          // If rate-limited or error, fallback to web UI
-          openVirusTotalLookup(domain);
-          sendResponse({ fallback: 'web', opened: true, status: resp.status });
-          return;
-        }
-
+        const resp = await fetchWithBackoff(url, { headers: { 'x-apikey': apiKey } });
         const j = await resp.json();
         const records = [];
         if (j && j.data && Array.isArray(j.data)) {
@@ -2542,75 +2982,83 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         }
 
         // Cache normalized result
-        const cacheObj = { provider: 'virustotal', records, timestamp: Date.now() };
-        chrome.storage.local.set({ [cachedKey]: cacheObj });
+        await setCacheEntry(cachedKey, { provider: 'virustotal', records, timestamp: Date.now() });
 
         sendResponse({ provider: 'virustotal', records });
       } catch (err) {
         console.error('Passive DNS enrichment error:', err);
         // On error, open web UI
-        if (request.domain) openVirusTotalLookup(request.domain);
-        sendResponse({ error: err.message });
+        openVirusTotalLookup(domain);
+        sendResponse({ fallback: 'web', opened: true, error: err.message, errorCode: errorCodeFor(err) });
       }
     })();
     return true; // Keep message channel open for async response
   }
 
-  // ASN enrichment for IPs (uses ipinfo.io as a no-key option)
-  if (request.action === 'asnEnrich' && request.ip) {
+  // ASN enrichment for IPs (VirusTotal when keyed, ipinfo.io otherwise)
+  if (request.action === 'asnEnrich') {
     (async () => {
+      const rawIp = typeof request.ip === 'string' ? request.ip.trim() : '';
+      if (!isValidIP(rawIp)) {
+        sendResponse({ error: 'Invalid IP address', errorCode: 'INVALID_IOC' });
+        return;
+      }
+      if (isPrivateIP(rawIp)) {
+        sendResponse({ error: 'Private/internal IP addresses are not enriched.', errorCode: 'PRIVATE_IP' });
+        return;
+      }
+      const ip = normalizeIP(rawIp);
       try {
-        const ip = request.ip.trim();
         const cachedKey = `asn_cache_${ip}`;
         const cache = await new Promise(resolve => chrome.storage.local.get([cachedKey], resolve));
         const cached = cache[cachedKey];
         const now = Date.now();
-        if (cached && cached.timestamp && (now - cached.timestamp) < 24 * 60 * 60 * 1000) {
+        if (cached && cached.timestamp && (now - cached.timestamp) < CACHE_LIMITS.lookupTtlMs) {
           sendResponse({ cached: true, asn: cached.asn });
           return;
         }
         // Prefer VirusTotal if API key present for richer ASN/prefix/registry info
-        const cfg = await new Promise(resolve => chrome.storage.local.get(['virustotalApiKey'], resolve));
+        const cfg = await new Promise(resolve => chrome.storage.local.get(['virustotalApiKey', 'ipinfoApiKey'], resolve));
         const vtKey = cfg.virustotalApiKey;
         let asn = null;
         if (vtKey) {
+          // Same 4/min budget as the agent path; fall back to the web UI when spent.
+          if (!(await rateLimiter.acquire('virustotal'))) {
+            openVirusTotalLookup(ip);
+            sendResponse({ fallback: 'web', opened: true, reason: 'rate_limited' });
+            return;
+          }
           try {
-            // Same 4/min budget as the agent path; fall back to the web UI when spent.
-            if (!rateLimiter.canMakeRequest('virustotal')) {
-              openVirusTotalLookup(ip);
-              sendResponse({ fallback: 'web', opened: true, reason: 'rate_limited' });
-              return;
-            }
             const vtUrl = `https://www.virustotal.com/api/v3/ip_addresses/${encodeURIComponent(ip)}`;
-            rateLimiter.recordRequest('virustotal');
-            const vtResp = await fetch(vtUrl, { headers: { 'x-apikey': vtKey } });
-            if (vtResp.ok) {
-              const vj = await vtResp.json();
-              const attrs = (vj && vj.data && vj.data.attributes) || {};
-              // network is a CIDR string and the RIR is a sibling attribute.
-              if (attrs.asn || attrs.as_owner) {
-                asn = {
-                  number: attrs.asn ? `AS${attrs.asn}` : null,
-                  name: attrs.as_owner || null,
-                  prefix: attrs.network || null,
-                  registry: attrs.regional_internet_registry || null
-                };
-              }
+            const vtResp = await fetchWithBackoff(vtUrl, { headers: { 'x-apikey': vtKey } });
+            const vj = await vtResp.json();
+            const attrs = (vj && vj.data && vj.data.attributes) || {};
+            // network is a CIDR string and the RIR is a sibling attribute.
+            if (attrs.asn || attrs.as_owner) {
+              asn = {
+                number: attrs.asn ? `AS${attrs.asn}` : null,
+                name: attrs.as_owner || null,
+                prefix: attrs.network || null,
+                registry: attrs.regional_internet_registry || null
+              };
             }
           } catch (e) {
             console.warn('VirusTotal ASN lookup failed, falling back to ipinfo', e);
           }
         }
 
-        // Fallback to ipinfo if VT didn't return ASN info
+        // Fallback to ipinfo if VT didn't return ASN info. Same limiter and
+        // stored token as the agent path.
         if (!asn) {
-          const url = `https://ipinfo.io/${encodeURIComponent(ip)}/json`;
-          const resp = await fetch(url);
-          if (!resp.ok) {
+          if (!(await rateLimiter.acquire('ipinfo'))) {
             openIpInfoLookup(ip);
-            sendResponse({ fallback: 'web', opened: true, status: resp.status });
+            sendResponse({ fallback: 'web', opened: true, reason: 'rate_limited' });
             return;
           }
+          const url = `https://ipinfo.io/${encodeURIComponent(ip)}/json`;
+          const headers = { Accept: 'application/json' };
+          if (cfg.ipinfoApiKey) headers.Authorization = `Bearer ${cfg.ipinfoApiKey}`;
+          const resp = await fetchWithBackoff(url, { headers });
           const j = await resp.json();
           if (j && j.org) {
             // ipinfo returns neither announced prefix nor registry — don't fake
@@ -2627,14 +3075,13 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         // Cache only hits: caching {asn:null} would blank ASN lookups for 24h
         // after a single transient failure.
         if (asn) {
-          const cacheObj = { asn, timestamp: Date.now() };
-          chrome.storage.local.set({ [cachedKey]: cacheObj });
+          await setCacheEntry(cachedKey, { asn, timestamp: Date.now() });
         }
         sendResponse({ asn });
       } catch (err) {
         console.error('ASN enrichment error:', err);
-        if (request.ip) openIpInfoLookup(request.ip);
-        sendResponse({ error: err.message });
+        openIpInfoLookup(ip);
+        sendResponse({ fallback: 'web', opened: true, error: err.message, errorCode: errorCodeFor(err) });
       }
     })();
     return true;
@@ -2645,9 +3092,13 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   return false;
 });
 
-// Inject content.js into a tab on demand (used by snippet overlay + selected-text features)
+// Inject content.js into a tab on demand (used by snippet overlay + selected-text
+// features). Throws when injection is impossible (PDF viewer, store pages,
+// view-source:, file: without access) so callers cannot report false success.
 async function ensureContentScript(tabId) {
-  if (!tabId) return false;
+  if (typeof tabId !== 'number' || tabId < 0) {
+    throw new Error('No injectable tab');
+  }
   try {
     await chrome.scripting.executeScript({
       target: { tabId },
@@ -2655,8 +3106,9 @@ async function ensureContentScript(tabId) {
     });
     return true;
   } catch (err) {
-    console.warn('SOC Toolkit: content script injection failed:', err && err.message ? err.message : err);
-    return false;
+    const msg = err && err.message ? err.message : String(err);
+    console.warn('SOC Toolkit: content script injection failed:', msg);
+    throw new Error(`Cannot access this page: ${msg}`);
   }
 }
 
@@ -2704,15 +3156,72 @@ async function loadFloatingWindowState() {
   }
 }
 
+// Floating window id lives in session storage (fallback local) so a
+// service-worker restart still knows which window is ours; listeners are
+// registered at top level so they survive restarts too (BG-9).
+const FLOATING_WINDOW_ID_KEY = 'floatingWindowId';
+let floatingWindowId = null;
+let floatingWindowIdLoaded = null;
+
+function loadFloatingWindowId() {
+  if (!floatingWindowIdLoaded) {
+    floatingWindowIdLoaded = new Promise((resolve) => {
+      try {
+        sessionStorageArea().get([FLOATING_WINDOW_ID_KEY], (res) => {
+          const id = res && res[FLOATING_WINDOW_ID_KEY];
+          if (floatingWindowId === null && typeof id === 'number') floatingWindowId = id;
+          resolve(floatingWindowId);
+        });
+      } catch (e) {
+        resolve(floatingWindowId);
+      }
+    });
+  }
+  return floatingWindowIdLoaded.then(() => floatingWindowId);
+}
+
+function setFloatingWindowId(id) {
+  floatingWindowId = typeof id === 'number' ? id : null;
+  const area = sessionStorageArea();
+  if (floatingWindowId === null) {
+    return new Promise((resolve) => area.remove([FLOATING_WINDOW_ID_KEY], () => {
+      void (chrome.runtime && chrome.runtime.lastError);
+      resolve();
+    }));
+  }
+  return storageSet(area, { [FLOATING_WINDOW_ID_KEY]: floatingWindowId });
+}
+
+// Does the window still exist? Without windows.get we cannot tell, so trust it.
+async function floatingWindowExists(id) {
+  if (typeof id !== 'number') return false;
+  if (!chrome.windows.get) return true;
+  try {
+    const win = await chrome.windows.get(id);
+    return !!win;
+  } catch (e) {
+    return false;
+  }
+}
+
 // Floating window management
 async function handleFloatingWindow(sendResponse) {
   try {
-    // Close existing floating window if it exists
-    if (floatingWindow) {
-      await chrome.windows.remove(floatingWindow.id);
-      floatingWindow = null;
-      sendResponse({ success: true, action: 'closed' });
-      return;
+    // Close the existing floating window if it is really still open.
+    const existingId = await loadFloatingWindowId();
+    if (existingId !== null) {
+      if (await floatingWindowExists(existingId)) {
+        await setFloatingWindowId(null);
+        try {
+          await chrome.windows.remove(existingId);
+        } catch (e) {
+          // Already gone between the check and the remove: treat as closed.
+        }
+        sendResponse({ success: true, action: 'closed' });
+        return;
+      }
+      // Stale id (window closed while the worker was asleep): forget it.
+      await setFloatingWindowId(null);
     }
 
     // Create new floating window at the last saved geometry (the service
@@ -2728,37 +3237,7 @@ async function handleFloatingWindow(sendResponse) {
       focused: true
     });
 
-    floatingWindow = window;
-
-    // Listen for window position/size changes. Guard on floatingWindow: once the
-    // window closes this listener must not dereference a null floatingWindow.id.
-    const onBoundsChangedListener = (win) => {
-      if (!floatingWindow || win.id !== floatingWindow.id) return;
-      floatingWindowState.width = win.width;
-      floatingWindowState.height = win.height;
-      floatingWindowState.left = win.left;
-      floatingWindowState.top = win.top;
-      saveFloatingWindowState();
-    };
-
-    // Listen for window close events, and tear down BOTH listeners on close so
-    // onBoundsChanged doesn't keep firing (and throwing) for every other window.
-    const onRemovedListener = (windowId) => {
-      if (!floatingWindow || windowId !== floatingWindow.id) return;
-      floatingWindow = null;
-      chrome.windows.onRemoved.removeListener(onRemovedListener);
-      if (chrome.windows.onBoundsChanged) {
-        chrome.windows.onBoundsChanged.removeListener(onBoundsChangedListener);
-      }
-    };
-
-    chrome.windows.onRemoved.addListener(onRemovedListener);
-    // Chrome-only API — Firefox has no windows.onBoundsChanged, so there the
-    // floating window simply reopens at the default geometry.
-    if (chrome.windows.onBoundsChanged) {
-      chrome.windows.onBoundsChanged.addListener(onBoundsChangedListener);
-    }
-
+    await setFloatingWindowId(window.id);
     sendResponse({ success: true, windowId: window.id, action: 'opened' });
   } catch (error) {
     console.error('Error creating floating window:', error);
@@ -2766,12 +3245,28 @@ async function handleFloatingWindow(sendResponse) {
   }
 }
 
-// Window closed handler
+// Window closed handler (top level: survives worker restarts).
 chrome.windows.onRemoved.addListener((windowId) => {
-  if (floatingWindow && floatingWindow.id === windowId) {
-    floatingWindow = null;
-  }
+  loadFloatingWindowId().then((id) => {
+    if (id !== null && id === windowId) setFloatingWindowId(null);
+  });
 });
+
+// Persist geometry of our floating window. Chrome-only API: Firefox has no
+// windows.onBoundsChanged, so there the window reopens at the last geometry
+// saved by Chrome or the default.
+if (chrome.windows.onBoundsChanged && chrome.windows.onBoundsChanged.addListener) {
+  chrome.windows.onBoundsChanged.addListener((win) => {
+    loadFloatingWindowId().then((id) => {
+      if (!win || id === null || win.id !== id) return;
+      floatingWindowState.width = win.width;
+      floatingWindowState.height = win.height;
+      floatingWindowState.left = win.left;
+      floatingWindowState.top = win.top;
+      saveFloatingWindowState();
+    });
+  });
+}
 
 // Badge setup
 chrome.action.setBadgeBackgroundColor({ color: '#3b82f6' });

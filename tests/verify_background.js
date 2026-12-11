@@ -50,6 +50,10 @@ async function test(name, fn) {
     const url = 'https://example.com/';
     bg.setFetchImpl((input) => {
       const u = String(input);
+      // Enrichment searches existing scans; it no longer submits (BG-8).
+      if (u.startsWith('https://urlscan.io/api/v1/search/')) {
+        return jsonResponse({ results: [{ _id: 'uuid', task: { uuid: 'uuid' } }], total: 1 });
+      }
       if (u === 'https://urlscan.io/api/v1/scan/') {
         return jsonResponse({
           api: 'https://urlscan.io/api/v1/',
@@ -139,7 +143,7 @@ async function test(name, fn) {
   await test('fetchURLhaus: query_status ok with threat is success', async () => {
     bg.resetState();
     bg.setFetchImpl(() => jsonResponse({ query_status: 'ok', threat: 'malware_download', url_status: 'online', tags: ['elf'] }));
-    const res = await fns.fetchURLhaus('https://evil.example/payload');
+    const res = await fns.fetchURLhaus('https://evil.example/payload', 'test-key');
     assert.strictEqual(res.status, 'success');
     assert.strictEqual(res.data.threat, 'malware_download');
   });
@@ -147,14 +151,14 @@ async function test(name, fn) {
   await test('fetchURLhaus: no_results stays no_data', async () => {
     bg.resetState();
     bg.setFetchImpl(() => jsonResponse({ query_status: 'no_results' }));
-    const res = await fns.fetchURLhaus('https://clean.example/');
+    const res = await fns.fetchURLhaus('https://clean.example/', 'test-key');
     assert.strictEqual(res.status, 'no_data');
   });
 
   await test('fetchURLhaus: offline query_status is an error, not a false all-clear', async () => {
     bg.resetState();
     bg.setFetchImpl(() => jsonResponse({ query_status: 'offline' }));
-    const res = await fns.fetchURLhaus('https://evil.example/');
+    const res = await fns.fetchURLhaus('https://evil.example/', 'test-key');
     assert.strictEqual(res.status, 'error');
     assert.ok(/offline/.test(res.errorMessage || ''), 'message includes query_status: ' + res.errorMessage);
   });
@@ -281,6 +285,8 @@ async function test(name, fn) {
       storageData[`agent2_ip_10.0.0.${i}`] = { timestamp: i };
     }
     storageData['socSettings'] = { timestamp: 1 };
+    // Pruning is throttled (BG-7); make this write the one that prunes.
+    require('vm').runInContext('cachePruneState.lastRun = 0', bg.sandbox);
     await fns.setCachedAgentResult('ip', 'ip', '8.8.8.8', { status: 'success' });
     assert.ok('agent2_ip_ip_8.8.8.8' in storageData, 'new entry must be written');
     assert.ok(!('agent2_ip_10.0.0.1' in storageData), 'oldest entry must be evicted');
