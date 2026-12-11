@@ -161,6 +161,9 @@ class SOCToolkit {
     // them after N hours (0 = keep until cleared).
     this.rememberInput = true;
     this.rememberInputHours = 24;
+    // Ask AI (UI-7): indicators go into the prompt defanged unless the
+    // analyst opts in to live values.
+    this.askAiSendLive = false;
     this.graphCollapsed = false;
     this.linksExpanded = false;
     this.activeFilter = 'all';
@@ -1584,13 +1587,22 @@ class SOCToolkit {
       this.switchTab('settings');
       return;
     }
-    const prompt = TriagePrompt.buildTriagePrompt(iocs, this.lastIOCInput || '', cfg.promptTemplate);
+    // Defanged by default; the pasted context is fenced as untrusted data and
+    // truncated with a visible marker rather than dropped (UI-7).
+    const live = this.askAiSendLive === true;
+    const raw = this.lastIOCInput || '';
+    const { prompt, truncatedChars } = TriagePrompt.buildTriagePromptInfo(
+      iocs, live ? this.fangText(raw) : raw, cfg.promptTemplate, { defang: !live });
     // Await the clipboard write before opening the tab. Opening a new tab blurs
     // the popup, which then closes and can abort an in-flight clipboard write —
     // leaving the user on the AI site with nothing to paste.
     try {
       await navigator.clipboard.writeText(prompt);
-      this.showNotification('Prompt copied to clipboard', 'success');
+      if (truncatedChars > 0) {
+        this.showNotification(`Prompt copied; alert text truncated (${truncatedChars} chars left out)`, 'info');
+      } else {
+        this.showNotification('Prompt copied to clipboard', 'success');
+      }
     } catch (e) {
       this.showNotification('Could not copy prompt — clipboard blocked', 'error');
     }
@@ -2119,6 +2131,9 @@ class SOCToolkit {
           if (rememberToggle) rememberToggle.checked = this.rememberInput;
           const rememberHours = document.getElementById('rememberInputHours');
           if (rememberHours) rememberHours.value = String(this.rememberInputHours);
+          this.askAiSendLive = s.askAiSendLive === true;
+          const sendLiveToggle = document.getElementById('askAiSendLiveToggle');
+          if (sendLiveToggle) sendLiveToggle.checked = this.askAiSendLive;
 
           // Load bulk link preference
           const bulkPref = (res.socSettings && res.socSettings.bulkLinkPreference) || 'VirusTotal';
@@ -2213,7 +2228,8 @@ class SOCToolkit {
           actionOpensPanel: this.actionOpensPanel,
           toolCards: this.toolCards,
           rememberInput: this.rememberInput,
-          rememberInputHours: this.rememberInputHours
+          rememberInputHours: this.rememberInputHours,
+          askAiSendLive: this.askAiSendLive
         });
         chrome.storage.local.set({ socSettings }, () => {
           if (chrome.runtime.lastError) {
@@ -3867,6 +3883,10 @@ class SOCToolkit {
     document.getElementById('rememberInputHours')?.addEventListener('change', (e) => {
       const hours = Number(e.target.value);
       this.rememberInputHours = Number.isFinite(hours) && hours >= 0 ? hours : 24;
+      this.saveSettings();
+    });
+    document.getElementById('askAiSendLiveToggle')?.addEventListener('change', (e) => {
+      this.askAiSendLive = !!e.target.checked;
       this.saveSettings();
     });
     document.getElementById('clearStoredInputBtn')?.addEventListener('click', async () => {

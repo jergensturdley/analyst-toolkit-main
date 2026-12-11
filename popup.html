@@ -3027,6 +3027,13 @@
         </div>
 
         <div class="settings-row-inline">
+          <label class="settings-label" style="min-width:auto;">
+            <input type="checkbox" id="askAiSendLiveToggle"> Send live (refanged) indicators to the AI chat
+          </label>
+          <span class="settings-hint">Off by default: IOCs are defanged (hxxp, [.]) and the pasted alert text is fenced as untrusted data. Context over 2000 characters is truncated with a marker.</span>
+        </div>
+
+        <div class="settings-row-inline">
           <button id="askAiResetBtn" class="btn btn-secondary btn-small">
             <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> Reset to default
           </button>

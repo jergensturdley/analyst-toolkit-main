@@ -432,7 +432,8 @@ async function main() {
       'raw text here',
       'Triage this:\n{{iocs}}\nContext: {{rawInput}}'
     );
-    assert.ok(out.includes('9.9.9.9'), 'IOC substituted');
+    // IOCs are defanged in the prompt by default (audit UI-7).
+    assert.ok(out.includes('9[.]9[.]9[.]9'), 'IOC substituted (defanged)');
     assert.ok(out.includes('raw text here'), 'raw input substituted');
     assert.ok(!out.includes('{{iocs}}'), 'placeholder removed');
     assert.ok(!out.includes('{{rawInput}}'), 'placeholder removed');
@@ -445,7 +446,7 @@ async function main() {
       'Just analyze this:'
     );
     assert.ok(out.includes('Just analyze this:'), 'user template kept');
-    assert.ok(out.includes('7.7.7.7'), 'IOC appended');
+    assert.ok(out.includes('7[.]7[.]7[.]7'), 'IOC appended (defanged)');
   });
 
   await test('buildTriagePrompt: template missing {{rawInput}} still gets raw input appended', () => {
@@ -454,7 +455,7 @@ async function main() {
       'context ABC',
       '{{iocs}}'
     );
-    assert.ok(out.includes('7.7.7.7'), 'IOC substituted');
+    assert.ok(out.includes('7[.]7[.]7[.]7'), 'IOC substituted (defanged)');
     assert.ok(out.includes('context ABC'), 'raw input appended');
   });
 
