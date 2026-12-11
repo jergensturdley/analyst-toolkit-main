@@ -56,7 +56,7 @@ SOC Analyst Toolkit turns a pasted alert, log line or command line into a clean,
 EXTRACT
 • IPv4/IPv6, CIDR ranges and IP:port, domains, URLs (http, ftp, smb, tcp, ws, ldap, rdp, s3 and more), email addresses
 • MD5, SHA-1, SHA-256, SHA-384, SHA-512, ssdeep, TLSH, JA3/JA3S/JA4
-• Windows, UNC and Unix file paths, risky filenames, registry keys, named pipes, SIDs, GUIDs
+• Windows, UNC and Unix file paths, executable and script filenames, registry keys, named pipes, SIDs, GUIDs
 • CVE and CWE IDs, MITRE ATT&CK techniques, tactics, software and groups
 • Cloud identifiers (AWS ARNs and access key IDs, S3/Azure/GCS URLs), webhook and exfiltration endpoints, onion addresses, ASNs, user agents, JWTs
 • Bitcoin, Ethereum, Monero, Litecoin, Tron and Bitcoin Cash addresses, MAC addresses, browser extension IDs
@@ -66,16 +66,16 @@ EXTRACT
 LOOK UP
 • One-click OSINT links per indicator: VirusTotal, AbuseIPDB, OTX, ipinfo, Shodan, urlscan, URLhaus, MalwareBazaar, crt.sh, MITRE ATT&CK, blockchain explorers and more
 • Add your own sources with placeholders ({{IOC}}, {{IOC_B64}}, {{IOC_DEFANGED}}, {{DOMAIN}} and more) and choose which indicator types each one applies to
-• Optional enrichment with verdict chips: VirusTotal, AbuseIPDB, ipinfo, IPAddress.to, Scamalytics, urlscan, URLhaus, PhishTank, MalwareBazaar, crt.sh, RDAP domain age (flags newly registered domains) and DNS resolution. Bring your own API keys; results are cached and rate-limited
-• Allowlist known-good indicators (your domains, internal ranges, major infrastructure) so they stay visible but are skipped by enrichment, graph and exports
+• Optional enrichment that shows what each source reported, attributed (VT 12/70, AbuseIPDB 85%, URLhaus: listed), with no score or verdict added by the extension: VirusTotal, AbuseIPDB, ipinfo, IPAddress.to, Scamalytics, urlscan, URLhaus, PhishTank, MalwareBazaar, crt.sh, RDAP domain age (flags newly registered domains) and DNS resolution. Bring your own API keys; results are cached and rate-limited
+• Context labels (CDN, Cloud, Vendor, Internal, Reserved, Shared hosting, and your own allowlist) say what an indicator is. Low-priority labels stay visible but are skipped by enrichment, graph and exports; CDN and shared hosting are labelled for context only
 
 UNDERSTAND
-• Command Line Analyzer explains Windows, Linux and macOS command lines in plain English: 70 heuristics mapped to MITRE ATT&CK, decoding of nested Base64, gzip and char-code payloads, and detection of caret, backtick and mixed-case obfuscation
+• Command Line Analyzer explains Windows, Linux and macOS command lines in plain English: 70 heuristics mapped to MITRE ATT&CK techniques and grouped by tactic, decoding of nested Base64, gzip and char-code payloads, and detection of caret, backtick and mixed-case obfuscation
 • Relationship graph between indicators, exportable as PNG or SVG
 • Ask AI builds a triage prompt for the AI chat you choose, with a preview that redacts usernames, internal IPs and hostnames, emails and secrets before anything is copied
 
 SHARE AND KEEP
-• Export CSV, JSON, Markdown, Obsidian, STIX 2.1 bundle or MISP event, with enrichment verdicts and optional defanging
+• Export CSV, JSON, Markdown, Obsidian, STIX 2.1 bundle or MISP event, with what each enrichment source reported, context labels and optional defanging
 • Save named investigations (cases), compare two cases and keep a timeline
 • Snippet library for notes, queries and response templates
 
@@ -291,12 +291,12 @@ The extension has no remote code, no analytics and no server of its own. Source:
 Upload in this order. The Chrome Web Store shows up to 5; AMO accepts more
 and displays the captions.
 
-1. Paste an alert and get every indicator, typed and deduplicated, with lookup links and verdicts
-2. Enrichment verdicts from the services you choose, cached and rate-limited
-3. Command Line Analyzer decodes nested payloads and explains each finding with MITRE ATT&CK
+1. Paste an alert and get every indicator, typed and deduplicated, with lookup links and what each source reported
+2. Enrichment facts from the services you choose, attributed to each source, cached and rate-limited
+3. Command Line Analyzer decodes nested payloads and groups each finding by MITRE ATT&CK tactic
 4. See how indicators relate, then export the graph
 5. Ask AI preview redacts usernames, internal hosts and secrets before anything is copied
-6. Allowlist known-good indicators without hiding them
+6. Context labels (CDN, Vendor, Internal ...) and your allowlist, without hiding anything
 7. Export to STIX 2.1, MISP, CSV, JSON or Markdown
 8. Save investigations as cases and compare them
 9. Triage in the side panel next to the alert
@@ -363,7 +363,7 @@ Firefox build):
 When AMO asks what the optional data is used for:
 
 ```
-Website content: when the user turns on auto-enrich, indicators (IP addresses, domains, URLs, file hashes) extracted from text the user pasted or selected are sent to the enrichment services the user enabled in Settings, to show reputation verdicts. Nothing else from web pages is read or sent.
+Website content: when the user turns on auto-enrich, indicators (IP addresses, domains, URLs, file hashes) extracted from text the user pasted or selected are sent to the enrichment services the user enabled in Settings, to show what each service reports about them. Nothing else from web pages is read or sent.
 ```
 
 **Compatibility:** Firefox 128 or later, desktop. Android not tested.

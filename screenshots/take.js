@@ -38,8 +38,10 @@ const zlib = require('zlib');
 const { execFileSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..');
-const EXT_PATH = path.join(ROOT, 'dist', 'staging');
-const OUT_DIR = __dirname;
+// SHOTS_EXT / SHOTS_OUT override the unpacked extension and output folder
+// (e.g. load the working tree and write review shots elsewhere).
+const EXT_PATH = process.env.SHOTS_EXT ? path.resolve(process.env.SHOTS_EXT) : path.join(ROOT, 'dist', 'staging');
+const OUT_DIR = process.env.SHOTS_OUT ? path.resolve(process.env.SHOTS_OUT) : __dirname;
 const ASSETS = path.join(ROOT, 'tools', 'store-assets');
 const SAMPLE = fs.readFileSync(path.join(ASSETS, 'sample-alert-v0.7.txt'), 'utf8').trim();
 // Domain-only input for the graph shot: few enough nodes for legible labels,
@@ -50,11 +52,13 @@ const GRAPH_INPUT = [
   '  cdn-sync[.]example[.]org',
   '  files-drop[.]example[.]com',
 ].join('\n');
-// Mixed input for the allowlist shot: each known-good row carries a different reason.
+// Mixed input for the context-label shot: each row carries a different label
+// (Allowlist, Internal, Vendor, Reserved, CDN).
 const ALLOWLIST_INPUT = [
   'Beacon from WS-FIN-042 (10.20.30.40) to cdn-sync[.]example[.]org; share fs-01.corp.example.com',
   'Connectivity check before C2: www.msftncsi.com',
   'Resolver 192.0.2.53, loader SHA256 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08',
+  'Stage fetched via a1.akamaized.net',
 ].join('\n');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -285,19 +289,20 @@ async function renderPromos(context) {
     await page.fill('#allowlistEntries', '# internal estate\n*.corp.example.com\n10.20.0.0/16');
     await page.click('#allowlistSaveBtn');
     // The sample uses documentation-range IPs (RFC 5737) for the C2, which the
-    // built-in reserved-IP list would mark known-good. Turn that list off for
-    // shots 01-05 so the C2 reads as a threat; shot 06 turns it back on.
+    // built-in list would label Reserved (low-priority). Turn that list off
+    // for shots 01-05 so the C2 rows behave like real public IPs; shot 06
+    // turns it back on.
     await page.uncheck('#allowlistBuiltinPrivateIps');
     await sleep(400);
     await page.click('.tab-btn[data-tab="ioc"]');
     await clearToasts(page);
 
-    // ── 01 IOC analysis with verdict chips ────────────────────────────────
+    // ── 01 IOC analysis with per-source enrichment facts ──────────────────
     await page.check('#autoEnrichToggle');
     await analyze(page, SAMPLE);
     // Auto-enrich runs per type with a rate-limit delay; wait for the chips.
     await page.waitForFunction(() => document.querySelectorAll('.row-status-chip').length >= 3, null, { timeout: 30000 })
-      .catch(() => problems.push('01: fewer than 3 verdict chips'));
+      .catch(() => problems.push('01: fewer than 3 enriched rows'));
     await sleep(2500);
     await clearToasts(page);
     // A single-IOC batch (the hash) opens the detail panel; that is shot 02.
@@ -480,7 +485,7 @@ async function renderPromos(context) {
     if (Math.abs(drift - graphInfo.box.maxX + graphInfo.box.minX) > 20) problems.push(`04: graph layout drifted after tidy (width ${drift})`);
     await shot(page, '04-ioc-graph.png');
 
-    // ── 06 allowlist: known-good rows + Settings card (stacked) ──────────
+    // ── 06 context labels: labelled rows + Settings card (stacked) ───────
     await page.click('.tab-btn[data-tab="settings"]');
     await page.check('#allowlistBuiltinPrivateIps');
     await sleep(300);
@@ -488,8 +493,8 @@ async function renderPromos(context) {
     await page.uncheck('#autoEnrichToggle');
     await analyze(page, ALLOWLIST_INPUT);
     await clearToasts(page);
-    const good = await page.evaluate(() => [...document.querySelectorAll('#iocResults .ioc-item')].filter((r) => /known-good/i.test(r.innerText)).length);
-    if (good < 3) problems.push(`06: only ${good} known-good rows`);
+    const labelled = await page.evaluate(() => document.querySelectorAll('#iocResults .ioc-item .context-badge').length);
+    if (labelled < 4) problems.push(`06: only ${labelled} labelled rows`);
     await scrollTo(page, '#iocResults .ioc-header', 12);
     await page.mouse.move(400, 28);
     const rowsBox = await page.evaluate(() => {
@@ -524,15 +529,9 @@ async function renderPromos(context) {
     await page.click('#cmdLineAnalyzeBtn');
     await page.waitForFunction(() => document.querySelectorAll('#cmdLineResults > *').length > 0, null, { timeout: 5000 });
     await sleep(400);
-    // Start at the verdict line: score, then the findings and decoded layers.
-    // Start at the first rule that fired inside a decoded layer, so the shot
-    // shows the cradle plus both decoded layers (Base64 -> gzip).
-    await page.evaluate(() => {
-      const f = [...document.querySelectorAll('#cmdLineResults .cmdline-finding')]
-        .find((e) => /PowerShell download cradle/.test(e.innerText));
-      f.setAttribute('data-shot-anchor', 'cmd');
-    });
-    await scrollTo(page, '[data-shot-anchor="cmd"]', 6);
+    // Start at the Analyze row: the summary line ("Observed: N techniques
+    // ...") and the first tactic groups.
+    await scrollTo(page, '#cmdLineAnalyzeBtn', 6);
     await shot(page, '03-cmdline-analyzer.png');
     if (process.env.DUMP) console.log(await page.evaluate(() => [...document.querySelectorAll('#cmdLineResults .cmdline-finding, #cmdLineResults > *')].map((e) => Math.round(e.getBoundingClientRect().top) + ' ' + e.innerText.split('\n')[0]).join('\n')));
 

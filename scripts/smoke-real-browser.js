@@ -189,12 +189,18 @@ async function main() {
       if (el) el.scrollIntoView();
       // eslint-disable-next-line no-undef
       const tk = typeof toolkit !== 'undefined' ? toolkit : null;
-      return { nodes: tk && tk.graphNodes ? tk.graphNodes.length : 0, edges: tk && tk.graphEdges ? tk.graphEdges.length : 0, knownGood: document.querySelectorAll('.ioc-item.known-good').length, canvas: !!(el && el.querySelector('canvas')) };
+      return { nodes: tk && tk.graphNodes ? tk.graphNodes.length : 0, edges: tk && tk.graphEdges ? tk.graphEdges.length : 0, lowPriority: document.querySelectorAll('.ioc-item.low-priority').length, canvas: !!(el && el.querySelector('canvas')) };
     });
     await sleep(1500);
-    // Known-good (allowlisted) rows stay out of the graph by default.
-    check('IOC graph renders every non-allowlisted IOC (incl. new categories)', graph.canvas && graph.nodes === summary.n - graph.knownGood, JSON.stringify(graph));
+    // Low-priority rows (Allowlist, Internal, Reserved, Vendor, Cloud) stay out
+    // of the graph by default; CDN and shared hosting stay in.
+    check('IOC graph renders every IOC that is not low-priority (incl. new categories)', graph.canvas && graph.nodes === summary.n - graph.lowPriority, JSON.stringify(graph));
     await page.screenshot({ path: path.join(SHOTS, 'desktop-ioc-graph.png') });
+    const wording = await page.evaluate(() => {
+      const text = document.body.innerText + ' ' + Array.from(document.querySelectorAll('[title]')).map((e) => e.title).join(' ');
+      return { risk: /risk score|high risk|known-good/i.test(text), labels: document.querySelectorAll('.ioc-item .context-badge').length };
+    });
+    check('no risk-score or known-good wording in the rendered popup; context labels present', !wording.risk && wording.labels > 0, JSON.stringify(wording));
 
     // ---------- exports ----------
     for (const fmt of ['csv', 'json', 'md', 'md-links', 'obsidian']) {
@@ -309,8 +315,12 @@ async function main() {
     await page.click('#cmdLineAnalyzeBtn');
     await sleep(600);
     const cl = await page.evaluate(() => ({ v: document.getElementById('cmdLineVerdict').textContent, r: document.getElementById('cmdLineResults').textContent }));
-    check('cmdline analyzer flags the encoded cradle', /malicious|high|critical|suspicious/i.test(cl.v) && /45\.137\.21\.9|a\.ps1/.test(cl.r),
-      `verdict="${cl.v.replace(/\s+/g, ' ').trim().slice(0, 80)}"`);
+    // No verdict or score: a summary of observed techniques, grouped by tactic.
+    const tactics = await page.evaluate(() => Array.from(document.querySelectorAll('#cmdLineResults .cmdline-tactic')).map((g) => g.dataset.tactic));
+    check('cmdline analyzer lists the encoded cradle by tactic, no verdict or score',
+      /^Observed: \d+ techniques \(/.test(cl.v.trim()) && !/risk|score|malicious|suspicious/i.test(cl.v)
+        && tactics.includes('Execution') && tactics.includes('Defense evasion') && /45\.137\.21\.9|a\.ps1/.test(cl.r),
+      `summary="${cl.v.replace(/\s+/g, ' ').trim().slice(0, 100)}" tactics=${tactics.join(',')}`);
     const pivot = await page.evaluate(() => Array.from(document.querySelectorAll('#cmdLineResults .cmdline-hit-iocs'))
       .map((list) => Array.from(list.querySelectorAll('.cmdline-ioc-value')).map((v) => v.textContent))
       .find((vals) => vals.includes('http://45.137.21.9/a.ps1')) || []);
@@ -374,7 +384,7 @@ async function main() {
       await panel.screenshot({ path: path.join(SHOTS, `panel360-${tab}.png`) });
     }
 
-    // Analyzed state: known-good rows present and the bulk bar visible
+    // Analyzed state: low-priority rows present and the bulk bar visible
     // (rows selected). The tab content is the scroll container, so measure it
     // and every element's right edge as well as the document.
     await panel.click('.tab-btn[data-tab="ioc"]');
@@ -402,13 +412,14 @@ async function main() {
           tab: tab.scrollWidth - tab.clientWidth,
           footer: footer ? footer.scrollWidth - footer.clientWidth : -1,
           edge,
-          knownGood: document.querySelectorAll('.ioc-item.known-good').length,
+          lowPriority: document.querySelectorAll('.ioc-item.low-priority').length,
+          labels: document.querySelectorAll('.ioc-item .context-badge').length,
           selected: document.querySelectorAll('.ioc-select:checked').length,
           bulk: !!bulk && bulk.offsetWidth > 0,
         };
       });
       const ov = Math.max(m.doc, m.tab, m.footer, m.edge);
-      check(`side panel analyzed results fit ${w}px (known-good rows, bulk bar)`, ov <= 1 && m.knownGood > 0 && m.selected > 0 && m.bulk, JSON.stringify(m));
+      check(`side panel analyzed results fit ${w}px (labelled rows, bulk bar)`, ov <= 1 && m.lowPriority > 0 && m.labels >= m.lowPriority && m.selected > 0 && m.bulk, JSON.stringify(m));
       await panel.screenshot({ path: path.join(SHOTS, `panel${w}-results.png`) });
     }
     await panel.close();

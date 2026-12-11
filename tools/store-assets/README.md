@@ -38,12 +38,12 @@ no API keys are needed and nothing leaves the machine.
 
 | # | File | Shows |
 |---|------|-------|
-| 1 | `01-ioc-analysis.png` | Alert parsed into IOC types (paths, registry, CIDR, IP:port, cloud, JA3, ...) with verdict chips and known-good rows |
+| 1 | `01-ioc-analysis.png` | Alert parsed into IOC types (paths, registry, CIDR, IP:port, cloud, JA3, ...) with per-source enrichment facts and context labels |
 | 2 | `02-enrichment-panel.png` | Domain enrichment detail: VirusTotal, RDAP (newly registered), DNS |
 | 3 | `03-cmdline-analyzer.png` | Command Line Analyzer on a `-enc` PowerShell cradle: findings inside decoded Base64 and gzip layers |
 | 4 | `04-ioc-graph.png` | IOC relation graph: domains linked through shared passive-DNS/DNS IPs |
 | 5 | `05-ask-ai-redaction.png` | Ask AI prompt preview with usernames, internal IPs/hosts and secrets redacted |
-| 6 | `06-allowlist-known-good.png` | Known-good badges with the matching reason, above the Allowlist settings card |
+| 6 | `06-allowlist-known-good.png` | Context label badges (Internal, Vendor, Allowlist ...) with the detail, above the Context labels settings card (file name kept for the store bundle scripts) |
 | 7 | `07-export-stix-misp.png` | Export menu with STIX 2.1 and MISP plus per-format defang |
 | 8 | `08-cases-compare.png` | Named cases and a case-to-case comparison |
 | 9 | `09-side-panel.png` | Side panel triaging the alert beside the page |

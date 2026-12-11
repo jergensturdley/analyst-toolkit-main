@@ -38,7 +38,7 @@ const ids = (r) => r.matched.map((m) => m.id);
     const benign = b64('this is just a harmless configuration string value');
     const r = analyze(`powershell -c "$x='${benign}'"; powershell -enc ${u16(cradle)}`);
     assert.ok(ids(r).includes('cradle-combo'), 'cradle-combo must fire from the second blob: ' + ids(r));
-    assert.strictEqual(r.verdict, 'malicious');
+    assert.strictEqual(r.observed[0].id, 'cradle-combo', 'the cradle leads the list');
     assert.ok(r.layers.length >= 2, 'both blobs must be decoded');
   });
 
@@ -71,8 +71,10 @@ const ids = (r) => r.matched.map((m) => m.id);
     for (let i = 0; i < 14; i++) blobs.push(b64(`harmless value number ${i} padded out to length`));
     const r = analyze(blobs.join(' '));
     assert.strictEqual(r.layers.length, 10);
-    // Extra layers are info-only: decoding alone does not inflate the score.
-    assert.strictEqual(r.score, 10, 'only the first decoded layer is scored');
+    // Extra layers are info-only reading aids: decoding alone adds no
+    // technique, and only the first layer carries any ordering weight.
+    assert.strictEqual(r.observed.length, 0, 'decoded layers are not techniques: ' + r.summary);
+    assert.strictEqual(r.findings.filter((f) => /Decoded/.test(f.title) && f.sev !== 'info').length, 1, 'only the first decoded layer is weighted');
   });
 
   await test('CL-1: GzipStream payload is inflated and analyzed', () => {
@@ -206,10 +208,11 @@ const ids = (r) => r.matched.map((m) => m.id);
     });
   }
 
-  await test('CL-2: net localgroup administrators /add is high, not just low recon', () => {
+  await test('CL-2: net localgroup administrators /add is listed as Persistence, ahead of recon', () => {
     const r = analyze('net localgroup administrators hacker /add');
     assert.ok(r.matched.some((m) => m.id === 'localgroup-admin-add' && m.sev === 'high'));
-    assert.strictEqual(r.verdict, 'suspicious');
+    assert.strictEqual(r.observed[0].id, 'localgroup-admin-add');
+    assert.strictEqual(r.groups[0].tactic, 'Persistence');
   });
 
   await test('CL-2: nltest /domain_trusts reaches medium discovery', () => {
@@ -234,7 +237,7 @@ const ids = (r) => r.matched.map((m) => m.id);
   await test('CL-3: invoke-expression inside a git commit message does not fire ps-iex', () => {
     const r = analyze('git commit -m "update powershell docs for invoke-expression section"');
     assert.ok(!ids(r).includes('ps-iex'), ids(r).join(','));
-    assert.strictEqual(r.verdict, 'clean');
+    assert.strictEqual(r.observed.length, 0, r.summary);
   });
 
   await test('CL-3: echo / Write-Host / grep quoted IEX text is inert', () => {
@@ -255,9 +258,15 @@ const ids = (r) => r.matched.map((m) => m.id);
     assert.ok(ids(analyze('powershell -c "iex $payload"')).includes('ps-iex'), 'quoted iex as powershell argument');
   });
 
-  await test('CL-3: -ExecutionPolicy Bypass -File in Program Files stays review', () => {
+  // Former verdict bands, restated as what is observed: "clean" = nothing,
+  // "review" = no high/critical rule and at most one medium technique.
+  const reviewLevel = (r) => !r.observed.some((h) => h.sev === 'high' || h.sev === 'critical')
+    && r.observed.filter((h) => h.sev === 'medium').length <= 1;
+
+  await test('CL-3: -ExecutionPolicy Bypass -File in Program Files is one medium technique', () => {
     const r = analyze('powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\\Program Files\\Corp\\inventory.ps1');
-    assert.strictEqual(r.verdict, 'review');
+    assert.strictEqual(r.observed.length, 1, r.summary);
+    assert.ok(reviewLevel(r), r.summary);
   });
 
   await test('CL-3: benign corpus stays clean or review', () => {
@@ -283,7 +292,7 @@ const ids = (r) => r.matched.map((m) => m.id);
     ];
     for (const s of corpus) {
       const r = analyze(s);
-      assert.ok(['clean', 'review'].includes(r.verdict), `"${s}" -> ${r.verdict} [${ids(r)}] ${r.findings.map((f) => f.title)}`);
+      assert.ok(reviewLevel(r), `"${s}" -> ${r.summary} [${ids(r)}] ${r.findings.map((f) => f.title)}`);
     }
   });
 

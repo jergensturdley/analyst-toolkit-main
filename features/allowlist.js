@@ -1,20 +1,38 @@
-// Allowlist / known-good suppression (SocAllowlist).
+// Context labels and the allowlist (SocAllowlist).
 //
 // Plain script: popup.html loads it before popup.js and it attaches one
 // namespace to globalThis; tests require() it. Pure logic only, no DOM.
 //
-// A match never deletes an IOC. The popup marks the row known-good and keeps
-// it out of auto-enrichment, the graph and copy-all/exports (each toggleable).
+// Nothing here says an indicator is good. A match is a context label that
+// says what the indicator is, and whether it is usually not worth chasing:
+//
+//   label            detail (examples)                 low-priority
+//   Allowlist        your entry + line                 yes
+//   Internal         private range, .local name        yes
+//   Reserved         documentation, loopback, multicast yes
+//   Vendor           Microsoft, Apple, Google ...      yes
+//   Cloud            provider infrastructure roots     yes
+//   CDN              Akamai, CloudFront, jsDelivr ...  only with cdnLowPriority
+//   Shared hosting   github.io, pages.dev, ngrok ...   never
+//
+// CDNs and shared hosting carry malicious content all the time; they get a
+// label for context but stay in enrichment, the graph and exports unless the
+// analyst opts in (CDN) or allowlists an exact host (shared hosting).
+// A match never deletes an IOC. Low-priority rows are kept out of
+// auto-enrichment, the graph and copy-all/exports (each toggleable).
 //
 // Built-in lists (each toggleable):
 //   privateIps  - private/reserved IPv4 + IPv6 ranges (same table as
 //                 background.js isPrivateIP; copied, not imported).
 //   localNames  - localhost and .local/.internal/.corp/.lan/.localhost names.
-//   majorInfra  - a short curated list of major vendor infrastructure. Applied
-//                 to bare domain/hostname IOCs only, never to URLs or emails:
-//                 a URL on google.com/github.com is a classic payload or
-//                 phishing vector. Shared/free hosting suffixes (github.io,
+//   majorInfra  - a short curated list of vendor and cloud-provider domains.
+//                 Applied to bare domain/hostname IOCs only, never to URLs or
+//                 emails: a URL on google.com/github.com is a classic payload
+//                 or phishing vector. Shared/free hosting suffixes (github.io,
 //                 pages.dev, s3 buckets ...) are never in it.
+// Stored config keys (hideKnownGood, includeKnownGood, graphKnownGood) keep
+// their original names so existing settings load unchanged; the UI calls the
+// set "low-priority".
 (function (root) {
   'use strict';
 
@@ -26,6 +44,13 @@
     hideKnownGood: false,
     includeKnownGood: false,
     graphKnownGood: false,
+    // CDN hosts are labelled either way; this makes them low-priority.
+    cdnLowPriority: false,
+  });
+
+  const LABELS = Object.freeze({
+    allowlist: 'Allowlist', internal: 'Internal', reserved: 'Reserved', vendor: 'Vendor',
+    cloud: 'Cloud', cdn: 'CDN', sharedHosting: 'Shared hosting',
   });
 
   // ---- IP parsing -------------------------------------------------------
@@ -130,32 +155,42 @@
 
   // ---- built-in: private / reserved IPs (copy of background.js table) ----
 
+  // Third column: 'internal' = addresses inside an organisation's own
+  // network; 'reserved' = special-purpose ranges (documentation, loopback,
+  // multicast ...) that never identify a real remote host.
   const NON_PUBLIC_IPV4 = [
-    ['0.0.0.0', 8, 'this-network'], ['10.0.0.0', 8, 'private'], ['100.64.0.0', 10, 'CGNAT'],
-    ['127.0.0.0', 8, 'loopback'], ['169.254.0.0', 16, 'link-local'], ['172.16.0.0', 12, 'private'],
-    ['192.0.0.0', 24, 'IETF protocol'], ['192.0.2.0', 24, 'documentation'], ['192.168.0.0', 16, 'private'],
-    ['198.18.0.0', 15, 'benchmark'], ['198.51.100.0', 24, 'documentation'], ['203.0.113.0', 24, 'documentation'],
-    ['224.0.0.0', 4, 'multicast'], ['240.0.0.0', 4, 'reserved/broadcast'],
-  ].map(([net, len, label]) => ({ cidr: parseCidr(net + '/' + len), text: net + '/' + len, label }));
+    ['0.0.0.0', 8, 'this-network', 'reserved'], ['10.0.0.0', 8, 'private', 'internal'], ['100.64.0.0', 10, 'CGNAT', 'internal'],
+    ['127.0.0.0', 8, 'loopback', 'reserved'], ['169.254.0.0', 16, 'link-local', 'internal'], ['172.16.0.0', 12, 'private', 'internal'],
+    ['192.0.0.0', 24, 'IETF protocol', 'reserved'], ['192.0.2.0', 24, 'documentation', 'reserved'], ['192.168.0.0', 16, 'private', 'internal'],
+    ['198.18.0.0', 15, 'benchmark', 'reserved'], ['198.51.100.0', 24, 'documentation', 'reserved'], ['203.0.113.0', 24, 'documentation', 'reserved'],
+    ['224.0.0.0', 4, 'multicast', 'reserved'], ['240.0.0.0', 4, 'reserved/broadcast', 'reserved'],
+  ].map(([net, len, label, kind]) => ({ cidr: parseCidr(net + '/' + len), text: net + '/' + len, label, kind }));
+
+  // Returns { reason, kind: 'internal'|'reserved' } or null for public addresses.
+  function privateIpInfo(ipString) {
+    const ip = parseIp(ipString);
+    if (!ip) return null;
+    if (ip.v === 4) {
+      const hit = NON_PUBLIC_IPV4.find((r) => ipInCidr(ip, r.cidr));
+      return hit ? { reason: `${hit.label} range ${hit.text}`, kind: hit.kind } : null;
+    }
+    const g = ip.groups;
+    const r = (reason, kind) => ({ reason, kind });
+    if (ip.zone) return r('scoped (link-local) IPv6', 'internal');
+    if (g.every((x) => x === 0)) return r('unspecified ::', 'reserved');
+    if (g.slice(0, 7).every((x) => x === 0) && g[7] === 1) return r('loopback ::1', 'reserved');
+    if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) return r('IPv4-mapped ::ffff:0:0/96', 'reserved');
+    if ((g[0] & 0xfe00) === 0xfc00) return r('unique-local fc00::/7', 'internal');
+    if ((g[0] & 0xffc0) === 0xfe80) return r('link-local fe80::/10', 'internal');
+    if ((g[0] & 0xff00) === 0xff00) return r('multicast ff00::/8', 'reserved');
+    if (g[0] === 0x2001 && g[1] === 0x0db8) return r('documentation 2001:db8::/32', 'reserved');
+    return null;
+  }
 
   // Returns a short reason string, or '' for public addresses.
   function privateIpReason(ipString) {
-    const ip = parseIp(ipString);
-    if (!ip) return '';
-    if (ip.v === 4) {
-      const hit = NON_PUBLIC_IPV4.find((r) => ipInCidr(ip, r.cidr));
-      return hit ? `${hit.label} range ${hit.text}` : '';
-    }
-    const g = ip.groups;
-    if (ip.zone) return 'scoped (link-local) IPv6';
-    if (g.every((x) => x === 0)) return 'unspecified ::';
-    if (g.slice(0, 7).every((x) => x === 0) && g[7] === 1) return 'loopback ::1';
-    if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) return 'IPv4-mapped ::ffff:0:0/96';
-    if ((g[0] & 0xfe00) === 0xfc00) return 'unique-local fc00::/7';
-    if ((g[0] & 0xffc0) === 0xfe80) return 'link-local fe80::/10';
-    if ((g[0] & 0xff00) === 0xff00) return 'multicast ff00::/8';
-    if (g[0] === 0x2001 && g[1] === 0x0db8) return 'documentation 2001:db8::/32';
-    return '';
+    const info = privateIpInfo(ipString);
+    return info ? info.reason : '';
   }
 
   // ---- built-in: local names and major infrastructure --------------------
@@ -163,17 +198,41 @@
   const LOCAL_SUFFIXES = ['localhost', 'local', 'internal', 'corp', 'lan'];
 
   // mode 'suffix' = the registrable domain and every subdomain; 'exact' = only
-  // that name. Keep this list short and boring; every entry is a registrable
-  // domain run by the vendor for its own infrastructure.
+  // that name. Keep this list short and boring; every entry is a domain run
+  // by the vendor or cloud provider for its own infrastructure. `vendor`
+  // names who runs it; `kind` is the label ('vendor' or 'cloud').
   const MAJOR_INFRA = [
-    ['microsoft.com', 'suffix'], ['windowsupdate.com', 'suffix'], ['msftncsi.com', 'suffix'],
-    ['msftconnecttest.com', 'suffix'], ['google.com', 'suffix'], ['gstatic.com', 'suffix'],
-    ['apple.com', 'suffix'], ['akamai.net', 'suffix'], ['akamaiedge.net', 'suffix'],
-    ['akamaitechnologies.com', 'suffix'], ['akamai.com', 'suffix'], ['cloudflare.com', 'suffix'],
-    // Root only: *.amazonaws.com includes customer S3 buckets and endpoints.
-    ['amazonaws.com', 'exact'], ['aws.amazon.com', 'exact'],
-    ['github.com', 'suffix'], ['mozilla.org', 'suffix'], ['digicert.com', 'suffix'],
-  ].map(([domain, mode]) => ({ domain, mode }));
+    ['microsoft.com', 'suffix', 'Microsoft'], ['windowsupdate.com', 'suffix', 'Microsoft'],
+    ['msftncsi.com', 'suffix', 'Microsoft'], ['msftconnecttest.com', 'suffix', 'Microsoft'],
+    ['google.com', 'suffix', 'Google'], ['gstatic.com', 'suffix', 'Google'],
+    ['apple.com', 'suffix', 'Apple'], ['akamai.com', 'suffix', 'Akamai'],
+    ['cloudflare.com', 'suffix', 'Cloudflare'], ['github.com', 'suffix', 'GitHub'],
+    ['mozilla.org', 'suffix', 'Mozilla'], ['digicert.com', 'suffix', 'DigiCert'],
+    // Cloud provider roots only: *.amazonaws.com includes customer S3
+    // buckets and endpoints, *.cloudapp.azure.com customer VMs.
+    ['amazonaws.com', 'exact', 'AWS', 'cloud'], ['aws.amazon.com', 'exact', 'AWS', 'cloud'],
+    ['azure.com', 'exact', 'Microsoft Azure', 'cloud'], ['portal.azure.com', 'exact', 'Microsoft Azure', 'cloud'],
+    ['management.azure.com', 'exact', 'Microsoft Azure', 'cloud'],
+    ['cloud.google.com', 'exact', 'Google Cloud', 'cloud'], ['googleapis.com', 'exact', 'Google Cloud', 'cloud'],
+  ].map(([domain, mode, vendor, kind]) => ({ domain, mode, vendor, kind: kind || 'vendor' }));
+
+  // Content delivery networks. Labelled for context only: anyone can serve
+  // content through most of them, so they stay in enrichment, the graph and
+  // exports unless `cdnLowPriority` is on (and then only as bare names).
+  const CDN_HOSTS = [
+    ['akamai.net', 'suffix', 'Akamai'], ['akamaiedge.net', 'suffix', 'Akamai'], ['akamaihd.net', 'suffix', 'Akamai'],
+    ['akamaized.net', 'suffix', 'Akamai'], ['akamaitechnologies.com', 'suffix', 'Akamai'],
+    ['edgekey.net', 'suffix', 'Akamai'], ['edgesuite.net', 'suffix', 'Akamai'],
+    ['cloudfront.net', 'suffix', 'Amazon CloudFront'],
+    ['fastly.net', 'suffix', 'Fastly'], ['fastlylb.net', 'suffix', 'Fastly'],
+    ['cdnjs.cloudflare.com', 'exact', 'cdnjs'], ['cdn.cloudflare.net', 'suffix', 'Cloudflare'],
+    ['edgecastcdn.net', 'suffix', 'Edgecast / Edgio'], ['edgio.net', 'suffix', 'Edgio'],
+    ['llnwd.net', 'suffix', 'Limelight / Edgio'],
+    ['jsdelivr.net', 'suffix', 'jsDelivr'], ['unpkg.com', 'suffix', 'unpkg'], ['cdnjs.com', 'suffix', 'cdnjs'],
+    ['azureedge.net', 'suffix', 'Azure CDN'], ['azurefd.net', 'suffix', 'Azure Front Door'],
+    ['b-cdn.net', 'suffix', 'Bunny CDN'], ['cdn77.org', 'suffix', 'CDN77'], ['kxcdn.com', 'suffix', 'KeyCDN'],
+    ['stackpathdns.com', 'suffix', 'StackPath'], ['gcdn.co', 'suffix', 'Gcore'],
+  ].map(([domain, mode, vendor]) => ({ domain, mode, vendor }));
 
   // Shared / free hosting and tunnelling suffixes anyone can publish under.
   // Built-ins never cover them, and a user `*.` wildcard on them is refused
@@ -204,11 +263,34 @@
     return ABUSABLE_SUFFIXES.some((s) => domainHasSuffix(d, s) || domainHasSuffix(s, d));
   }
 
-  function majorInfraReason(domain) {
+  function listHit(list, d) {
+    return list.find((e) => (e.mode === 'exact' ? d === e.domain : domainHasSuffix(d, e.domain))) || null;
+  }
+
+  // Returns the MAJOR_INFRA entry for a vendor/cloud domain, or null.
+  function majorInfraInfo(domain) {
     const d = normalizeDomain(domain);
-    if (!d || isAbusableHost(d)) return '';
-    const hit = MAJOR_INFRA.find((e) => (e.mode === 'exact' ? d === e.domain : domainHasSuffix(d, e.domain)));
-    return hit ? `major infrastructure (${hit.domain})` : '';
+    if (!d || isAbusableHost(d)) return null;
+    return listHit(MAJOR_INFRA, d);
+  }
+
+  function majorInfraReason(domain) {
+    const hit = majorInfraInfo(domain);
+    return hit ? `${hit.vendor} (${hit.domain})` : '';
+  }
+
+  function cdnInfo(domain) {
+    const d = normalizeDomain(domain);
+    return d ? listHit(CDN_HOSTS, d) : null;
+  }
+
+  // The shared-hosting suffix a host sits under, or ''. A suffix that is
+  // itself a service host (storage.googleapis.com, s3.amazonaws.com: path-style
+  // buckets) counts too; a bare registrable root (github.io) does not.
+  function sharedHostingSuffix(domain) {
+    const d = normalizeDomain(domain);
+    if (!d) return '';
+    return ABUSABLE_SUFFIXES.find((s) => (d === s ? s.split('.').length > 2 : domainHasSuffix(d, s))) || '';
   }
 
   function localNameReason(domain) {
@@ -337,6 +419,7 @@
       hideKnownGood: bool(c.hideKnownGood, DEFAULTS.hideKnownGood),
       includeKnownGood: bool(c.includeKnownGood, DEFAULTS.includeKnownGood),
       graphKnownGood: bool(c.graphKnownGood, DEFAULTS.graphKnownGood),
+      cdnLowPriority: bool(c.cdnLowPriority, DEFAULTS.cdnLowPriority),
     };
   }
 
@@ -377,31 +460,59 @@
     }
   }
 
-  // compile(cfg) -> { config, rules, errors, match(ioc) -> null | {source, reason, rule?} }
+  // compile(cfg) -> { config, rules, errors, match(ioc) }
+  // match(ioc) -> null | { source, label, detail, reason, lowPriority, rule? }
+  //   label        short badge text (LABELS)
+  //   detail       what matched ("private range 10.0.0.0/8", "Akamai (akamai.net)")
+  //   lowPriority  true when the row is kept out of auto-enrich, graph and
+  //                exports by default; false for context-only labels
+  //   reason       "<label>: <detail>" (allowlist: "your allowlist: <entry> (line N)")
   function compile(cfg) {
     const config = normalizeConfig(cfg);
     const { rules, errors } = parseEntries(config.entries);
+    const hit = (source, label, detail, lowPriority, extra) => Object.assign({
+      source, label, detail, lowPriority, reason: `${label}: ${detail}`,
+    }, extra || {});
     const match = (ioc) => {
       if (!config.enabled || !ioc) return null;
       const f = iocFacts(ioc);
       if (!f.value) return null;
       const user = rules.find((r) => ruleMatches(r, f));
-      if (user) return { source: 'user', reason: `your allowlist: ${user.text} (line ${user.line})`, rule: user };
+      if (user) {
+        return hit('user', LABELS.allowlist, `${user.text} (line ${user.line})`, true,
+          { reason: `your allowlist: ${user.text} (line ${user.line})`, rule: user });
+      }
       if (config.builtins.privateIps && f.ip) {
-        const why = privateIpReason(f.category === 'ip' ? f.value : f.host);
-        if (why) return { source: 'privateIps', reason: `private/reserved IP: ${why}` };
+        const info = privateIpInfo(f.category === 'ip' ? f.value : f.host);
+        if (info) {
+          return hit('privateIps', info.kind === 'reserved' ? LABELS.reserved : LABELS.internal, info.reason, true);
+        }
       }
       if (config.builtins.localNames && f.host && !f.ip) {
         const why = localNameReason(f.host);
-        if (why) return { source: 'localNames', reason: why };
+        if (why) return hit('localNames', LABELS.internal, why, true);
+      }
+      // CDN and shared hosting: context for bare names and URL hosts.
+      if (f.host && !f.ip && (f.hostSource === 'name' || f.hostSource === 'url')) {
+        const cdn = cdnInfo(f.host);
+        if (cdn) {
+          return hit('cdn', LABELS.cdn, `${cdn.vendor} (${cdn.domain})`,
+            config.cdnLowPriority && f.hostSource === 'name');
+        }
+        const shared = sharedHostingSuffix(f.host);
+        if (shared) return hit('sharedHosting', LABELS.sharedHosting, shared, false);
       }
       if (config.builtins.majorInfra && f.host && !f.ip && f.hostSource === 'name') {
-        const why = majorInfraReason(f.host);
-        if (why) return { source: 'majorInfra', reason: why };
+        const infra = majorInfraInfo(f.host);
+        if (infra) {
+          return hit('majorInfra', infra.kind === 'cloud' ? LABELS.cloud : LABELS.vendor, `${infra.vendor} (${infra.domain})`, true);
+        }
       }
       return null;
     };
-    return { config, rules, errors, match };
+    // True when the IOC is low-priority (suppressed by default).
+    const isLowPriority = (ioc) => { const m = match(ioc); return !!(m && m.lowPriority); };
+    return { config, rules, errors, match, isLowPriority };
   }
 
   // Map value -> match for a list of IOCs.
@@ -451,16 +562,22 @@
   const api = {
     STORAGE_KEY: 'allowlist',
     DEFAULTS,
+    LABELS,
     NON_PUBLIC_IPV4,
     LOCAL_SUFFIXES,
     MAJOR_INFRA,
+    CDN_HOSTS,
     ABUSABLE_SUFFIXES,
     parseIp,
     parseCidr,
     ipInCidr,
     privateIpReason,
+    privateIpInfo,
     localNameReason,
     majorInfraReason,
+    majorInfraInfo,
+    cdnInfo,
+    sharedHostingSuffix,
     isAbusableHost,
     isAbusableSuffix,
     parseEntries,
