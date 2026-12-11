@@ -1688,17 +1688,17 @@ class SOCToolkit {
       htmlParts.push(`
         <div class="ioc-item${knownGood ? ' known-good' : ''}" data-value="${escapedValue}" data-type="${this.escapeHtml(categoryKey)}">
           <input type="checkbox" class="ioc-select" aria-label="Select ${escapedValue}" />
-          <div style="flex: 1;">
-            <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 4px;">
+          <div class="ioc-main">
+            <div class="ioc-line">
               <div class="ioc-value" data-copy="${escapedValue}" title="Click to copy">
                 ${escapedValue}
               </div>
               <span class="ioc-type type-${this.escapeHtml(categoryKey)}">${this.escapeHtml(ioc.type || '')}</span>
               ${this._allowlistBadgeHtml(knownGood)}
               <span class="row-status-cell">${statusCell}</span>
-              <div class="ioc-actions" style="margin-left: auto; display: flex; gap: 4px;">
+              <div class="ioc-actions">
                 ${knownGood ? '' : '<button class="allowlist-add-btn" title="Add to allowlist (mark known-good)" aria-label="Add to allowlist"><i class="fa-solid fa-circle-check" aria-hidden="true"></i></button>'}
-                ${osintLinks.length ? '<button class="row-links-btn" title="Show OSINT links"><i class="fa-solid fa-link"></i> Links</button>' : ''}
+                ${osintLinks.length ? '<button class="row-links-btn" title="Show OSINT links"><i class="fa-solid fa-link" aria-hidden="true"></i> Links</button>' : ''}
                 <button class="defang-item-btn" title="Defang this IOC" aria-label="Defang this IOC"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i></button>
                 <button class="refang-item-btn" title="Refang this IOC" aria-label="Refang this IOC"><i class="fa-solid fa-link" aria-hidden="true"></i></button>
               </div>
@@ -1709,7 +1709,7 @@ class SOCToolkit {
                 <div class="osint-link-container">
                   <a href="${this.escapeHtml(link.url)}" target="_blank" rel="noopener noreferrer" class="osint-link" title="${this.escapeHtml(link.name)}">${this.escapeHtml(link.name)}</a>
                   <button class="copy-link-btn" data-copy="${this.escapeHtml(link.url)}" title="Copy Link" aria-label="Copy ${this.escapeHtml(link.name)} link"><i class="fa-regular fa-copy" aria-hidden="true"></i></button>
-                  <button class="copy-md-btn" title="Copy Markdown"><i class="fa-brands fa-markdown"></i>&nbsp;MD</button>
+                  <button class="copy-md-btn" title="Copy Markdown"><i class="fa-brands fa-markdown" aria-hidden="true"></i> MD</button>
                 </div>
               `).join('')}
             </div>
@@ -1785,7 +1785,7 @@ class SOCToolkit {
     for (const cat of categoryOrder) {
       if (stats[cat]) {
         statItems.push(`
-          <div class="stat-item">
+          <div class="stat-item type-${this.escapeHtml(cat)}">
             <span class="stat-value">${stats[cat]}</span>
             <span class="stat-label">${categoryLabels[cat] || cat}</span>
           </div>
@@ -1797,7 +1797,7 @@ class SOCToolkit {
     for (const cat in stats) {
       if (!categoryOrder.includes(cat)) {
         statItems.push(`
-          <div class="stat-item">
+          <div class="stat-item type-${this.escapeHtml(cat)}">
             <span class="stat-value">${stats[cat]}</span>
             <span class="stat-label">${this.escapeHtml(categoryLabels[cat] || cat)}</span>
           </div>
@@ -1807,7 +1807,7 @@ class SOCToolkit {
 
     // Add total
     statItems.push(`
-      <div class="stat-item">
+      <div class="stat-item stat-total">
         <span class="stat-value">${iocs.length}</span>
         <span class="stat-label">Total</span>
       </div>

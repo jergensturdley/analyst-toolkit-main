@@ -931,192 +931,586 @@
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
     }
+
+    /* ================================================================
+       IOC Analysis: options row, summary strip, results list
+       ================================================================ */
+
+    /* Options under the input: Auto-analyze / Auto-enrich / refang note */
+    .settings-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px 18px;
+      margin: 2px 0 10px;
+    }
+    .setting-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      cursor: pointer;
+      font-size: var(--fs-sm);
+      color: var(--fg-muted);
+      user-select: none;
+    }
+    .setting-item:hover { color: var(--fg); }
+    .settings-row .help-text { margin-left: auto; }
+
+    /* Summary strip: plain counters, one muted dot of the type hue each. */
+    .ioc-stats {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 14px;
+      margin: 0 2px 8px;
+      font-size: var(--fs-xs);
+    }
+    .stat-item {
+      --tc: var(--fg-subtle);
+      display: inline-flex;
+      align-items: baseline;
+      gap: 4px;
+      white-space: nowrap;
+    }
+    .stat-item::before {
+      content: "";
+      align-self: center;
+      width: 6px;
+      height: 6px;
+      border-radius: 2px;
+      background: color-mix(in srgb, var(--tc) 75%, var(--fg-muted));
+    }
+    .stat-value {
+      font-weight: 600;
+      color: var(--fg);
+      font-variant-numeric: tabular-nums;
+    }
+    .stat-label { color: var(--fg-muted); }
+    .stat-item.stat-total { order: -1; padding-right: 14px; border-right: 1px solid var(--line-strong); }
+    .stat-item.stat-total::before { display: none; }
+    .stat-item.stat-total .stat-value { font-size: var(--fs-sm); }
+
+    /* Results container. The tab content is the scroll container, so the
+       list is not squeezed into a fixed inner box. */
     .ioc-results {
-      background: var(--bg-secondary);
-      border: 1px solid var(--border-primary);
-      border-radius: 6px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--r-lg);
     }
 
-    .ioc-item {
-      padding: 6px 10px;
-      border-bottom: 1px solid var(--border-primary);
+    .ioc-header {
       display: flex;
       align-items: center;
       justify-content: space-between;
+      padding: 6px 8px 6px 12px;
+      min-height: 38px;
       gap: 8px;
-      background: var(--bg-secondary);
-      transition: background 0.15s;
+      flex-wrap: wrap;
     }
+    .ioc-count {
+      font-size: var(--fs-sm);
+      font-weight: 600;
+      color: var(--fg);
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    .ioc-controls { display: flex; gap: 6px; flex-wrap: wrap; }
 
-    .ioc-item:hover {
-      background: var(--button-hover);
+    /* Sticky filter row: keeps search + expand-all in view while the
+       tab-content scroller moves through long IOC lists. */
+    .ioc-list-header {
+      position: sticky;
+      top: 0;
+      z-index: 5;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: var(--surface);
+      border-top: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+      padding: 6px 8px 6px 12px;
     }
-    
-    .ioc-item:last-child {
+    .ioc-list-header .snippet-search {
+      flex: 1;
+      min-width: 0;
+      height: var(--ctl-h-sm);
+      margin-bottom: 0;
+      font-size: var(--fs-xs);
+    }
+    .ioc-graph-header button,
+    .ioc-list-header button {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border: none;
+      background: transparent;
+      color: var(--fg-muted);
+      font-size: var(--fs-xs);
+      font-family: inherit;
+      cursor: pointer;
+      padding: 4px 2px;
+      white-space: nowrap;
+      border-radius: var(--r-sm);
+    }
+    .ioc-graph-header button:hover,
+    .ioc-list-header button:hover { color: var(--fg); }
+    #graphCollapseChevron,
+    #expandAllLinksChevron { font-size: 9px; transition: transform var(--dur) var(--ease); }
+    .ioc-graph-header button.collapsed #graphCollapseChevron,
+    .ioc-list-header button.collapsed #expandAllLinksChevron { transform: rotate(-90deg); }
+
+    /* Rows: [select] TYPE value … known-good · verdict · actions.
+       The type tag is moved to the front with order so values line up. */
+    .ioc-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 5px 8px 5px 12px;
+      min-height: var(--row-h);
+      border-bottom: 1px solid var(--line);
+      background: transparent;
+      transition: background var(--dur) var(--ease);
+    }
+    .ioc-item:last-child { border-bottom: none; }
+    .ioc-item:hover { background: color-mix(in srgb, var(--surface-3) 55%, transparent); }
+    .ioc-item:has(.ioc-select:checked) { background: var(--accent-soft); }
+    .ioc-item .ioc-select { margin-top: 6px; }
+    .ioc-item.empty-state {
+      display: block;
+      padding: 36px 20px;
       border-bottom: none;
     }
-    
+    .ioc-item.empty-state:hover { background: transparent; }
+
+    .ioc-main { flex: 1; }
+    .ioc-line { display: flex; align-items: center; gap: 8px; min-height: 24px; }
+
     .ioc-value {
-      font-family: 'Courier New', monospace;
-      font-size: 11px;
-      background: var(--bg-accent);
-      color: var(--text-primary);
-      padding: 4px 8px;
-      border-radius: 3px;
-      cursor: pointer;
-      flex: 1;
-      word-break: break-all;
-      border: 1px solid var(--border-primary);
-      transition: background 0.15s;
+      flex: 1 1 150px;
+      font-family: var(--font-mono);
+      font-size: var(--fs-sm);
+      line-height: 1.45;
+      color: var(--fg);
+      padding: 1px 4px;
+      margin-left: -4px;
+      border-radius: var(--r-sm);
+      cursor: copy;
+      overflow-wrap: anywhere;
+      transition: background var(--dur) var(--ease);
+    }
+    .ioc-value:hover { background: var(--surface-3); }
+
+    .ioc-type {
+      --tc: var(--fg-subtle);
+      order: -1;
+      flex: none;
+      min-width: 58px;
+      height: 18px;
+      padding: 0 5px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: var(--r-sm);
+      font-size: var(--fs-2xs);
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      white-space: nowrap;
+      color: color-mix(in srgb, var(--tc) 72%, var(--fg-muted));
+      background: color-mix(in srgb, var(--tc) 9%, transparent);
+      border: 1px solid color-mix(in srgb, var(--tc) 24%, transparent);
+    }
+    /* Type hue roles (also used by the summary strip). */
+    .type-ip, .type-network, .type-asn { --tc: var(--t-ip); }
+    .type-domain, .type-host { --tc: var(--t-domain); }
+    .type-url, .type-onion, .type-extension { --tc: var(--t-url); }
+    .type-email, .type-identity { --tc: var(--t-email); }
+    .type-hash, .type-fingerprint { --tc: var(--t-hash); }
+    .type-cve, .type-cwe { --tc: var(--t-cve); }
+    .type-mitre { --tc: var(--t-mitre); }
+    .type-crypto, .type-file, .type-registry { --tc: var(--t-crypto); }
+    .type-mac, .type-cloud { --tc: var(--t-mac); }
+
+    .ioc-actions {
+      margin-left: auto;
+      display: flex;
+      align-items: center;
+      gap: 2px;
     }
 
-    .ioc-value:hover {
-      background: var(--button-hover-dark);
+    /* Row icon buttons: ghost until hovered. */
+    .allowlist-add-btn,
+    .row-links-btn,
+    .defang-item-btn,
+    .refang-item-btn {
+      height: 24px;
+      min-width: 24px;
+      padding: 0 6px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: var(--r-sm);
+      color: var(--fg-subtle);
+      font-size: var(--fs-xs);
+      font-family: inherit;
+      cursor: pointer;
+      transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
     }
-    
-    .ioc-type {
-      padding: 2px 6px;
-      border-radius: 3px;
-      font-size: 10px;
+    .allowlist-add-btn i,
+    .row-links-btn i,
+    .defang-item-btn i,
+    .refang-item-btn i { font-size: 11px; pointer-events: none; }
+    .row-links-btn i { font-size: 10px; }
+    .allowlist-add-btn:hover,
+    .row-links-btn:hover,
+    .defang-item-btn:hover,
+    .refang-item-btn:hover { background: var(--surface-3); color: var(--fg); }
+    .allowlist-add-btn:hover { color: var(--ok); }
+    .ioc-item:hover .row-links-btn,
+    .ioc-item:focus-within .row-links-btn { color: var(--fg-muted); }
+
+    /* Enrichment status in the row: Enrich button or verdict + risk. */
+    .row-status-cell { display: inline-flex; align-items: center; gap: 6px; }
+    .row-enrich-btn {
+      height: 20px;
+      padding: 0 7px;
+      border: 1px solid var(--line-strong);
+      background: transparent;
+      color: var(--fg-muted);
+      border-radius: var(--r-sm);
+      font-size: var(--fs-2xs);
+      font-weight: 500;
+      font-family: inherit;
+      cursor: pointer;
+      transition: color var(--dur) var(--ease), border-color var(--dur) var(--ease);
+    }
+    .row-enrich-btn:hover { color: var(--fg); border-color: var(--fg-subtle); }
+
+    /* Verdict chips: soft tinted fills, never solid. Malicious gets the
+       strongest border so it still reads first in a long list. */
+    .row-status-chip,
+    .enrichment-verdict-badge {
+      --vc: var(--fg-muted);
+      display: inline-flex;
+      align-items: center;
+      height: 20px;
+      padding: 0 7px;
+      border-radius: var(--r-sm);
+      border: 1px solid color-mix(in srgb, var(--vc) 30%, transparent);
+      background: color-mix(in srgb, var(--vc) 12%, transparent);
+      color: var(--vc);
+      font-size: var(--fs-2xs);
       font-weight: 600;
+      font-family: inherit;
       text-transform: uppercase;
-      border: 1px solid;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
     }
-    
-    .type-ip { background: var(--type-ip-bg); color: var(--type-ip-text); border-color: var(--type-ip-border); }
-    .type-domain { background: var(--type-domain-bg); color: var(--type-domain-text); border-color: var(--type-domain-border); }
-    .type-url { background: var(--type-url-bg); color: var(--type-url-text); border-color: var(--type-url-border); }
-    .type-email { background: var(--type-email-bg); color: var(--type-email-text); border-color: var(--type-email-border); }
-    .type-hash { background: var(--type-hash-bg); color: var(--type-hash-text); border-color: var(--type-hash-border); }
-    .type-cve { background: #2d1a4a; color: #c4b5fd; border-color: #7c3aed; }
-    
+    .row-status-chip { cursor: pointer; }
+    .row-status-chip:hover { background: color-mix(in srgb, var(--vc) 20%, transparent); }
+    .row-status-chip.malicious, .enrichment-verdict-badge.malicious { --vc: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, transparent); font-weight: 700; }
+    .row-status-chip.suspicious, .enrichment-verdict-badge.suspicious { --vc: var(--warn); }
+    .row-status-chip.clean, .enrichment-verdict-badge.clean { --vc: var(--ok); }
+    .row-status-chip.unknown, .enrichment-verdict-badge.unknown { --vc: var(--fg-muted); background: var(--surface-3); border-color: transparent; }
+    .row-risk {
+      font-family: var(--font-mono);
+      font-size: var(--fs-xs);
+      color: var(--fg-muted);
+      font-variant-numeric: tabular-nums;
+      min-width: 2ch;
+    }
+
+    /* Per-row enrichment summary (click the verdict chip). */
+    .row-enrichment-summary {
+      margin: 6px 0 4px;
+      padding: 8px 10px;
+      border: 1px solid var(--line);
+      border-radius: var(--r-md);
+      background: var(--bg);
+      font-size: var(--fs-xs);
+    }
+    .summary-source { margin-bottom: 6px; }
+    .summary-source-name { display: block; font-weight: 600; color: var(--fg); margin-bottom: 2px; }
+    .summary-source-status { font-weight: 400; font-size: var(--fs-2xs); color: var(--fg-muted); margin-left: 4px; }
+    .summary-source-status.success { color: var(--ok); }
+    .summary-source-status.error { color: var(--danger); }
+    .summary-line {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      margin-right: 12px;
+      color: var(--fg-muted);
+    }
+    .summary-line b { color: var(--fg); font-weight: 500; }
+    .summary-copy-btn {
+      border: none;
+      background: transparent;
+      color: var(--fg-subtle);
+      cursor: pointer;
+      padding: 0 2px;
+      font-size: 10px;
+    }
+    .summary-copy-btn:hover { color: var(--fg); }
+    .row-details-btn {
+      height: 22px;
+      border: 1px solid var(--line-strong);
+      background: var(--surface-2);
+      color: var(--fg);
+      border-radius: var(--r-sm);
+      padding: 0 8px;
+      font-size: var(--fs-2xs);
+      font-family: inherit;
+      cursor: pointer;
+      margin-top: 2px;
+    }
+    .row-details-btn:hover { background: var(--surface-3); }
+
+    /* OSINT links: compact link + copy + markdown groups. */
     .osint-links {
       display: flex;
       flex-wrap: wrap;
       gap: 4px;
-      margin-top: 4px;
+      margin: 6px 0 4px;
     }
     .osint-links[hidden] { display: none; }
-    
-    .osint-link {
-      padding: 2px 6px;
-      background: var(--bg-accent);
-      color: var(--osint-link-color);
-      text-decoration: none;
-      border-radius: 3px;
-      font-size: 10px;
-      transition: all 0.2s;
-      border: 1px solid var(--border-primary);
-    }
-    
-    .osint-link:hover {
-      background: var(--bg-accent-dark);
-      color: var(--text-white);
-      box-shadow: 0 0 8px var(--accent-glow);
-    }
-
     .osint-link-container {
-      display: flex;
-      align-items: center;
-      background: var(--bg-accent);
-      border-radius: 3px;
+      display: inline-flex;
+      align-items: stretch;
+      height: 22px;
+      background: var(--surface-2);
+      border: 1px solid var(--line);
+      border-radius: var(--r-sm);
       overflow: hidden;
-      border: 1px solid var(--border-primary);
     }
-
-    .copy-link-btn {
-      background: var(--bg-accent-dark);
-      border: none;
-      color: var(--osint-link-color);
-      padding: 2px 6px;
-      cursor: pointer;
-      transition: all 0.2s;
-      font-size: 10px;
-      display: flex;
+    .osint-link {
+      display: inline-flex;
       align-items: center;
-      justify-content: center;
+      padding: 0 7px;
+      color: var(--link);
+      text-decoration: none;
+      font-size: var(--fs-xs);
+      background: var(--surface-2);
+      border: 1px solid var(--line);
+      border-radius: var(--r-sm);
+      height: 22px;
+      transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
     }
-    
-    .copy-link-btn:hover {
-      background: var(--button-hover-dark);
-      color: var(--text-white);
-    }
-
-    .copy-link-btn i {
-      font-size: 8px;
-      pointer-events: none;
-    }
-
+    .osint-link-container .osint-link { border: none; border-radius: 0; height: auto; }
+    .osint-link:hover { background: var(--surface-3); color: var(--fg); text-decoration: underline; }
+    .copy-link-btn,
     .copy-md-btn {
-      background: var(--bg-accent-dark);
-      border: none;
-      color: var(--osint-link-color);
-      padding: 2px 6px;
-      cursor: pointer;
-      transition: all 0.2s;
-      font-size: 10px;
-      display: flex;
+      display: inline-flex;
       align-items: center;
       justify-content: center;
-      margin-left: 4px;
+      gap: 3px;
+      padding: 0 6px;
+      background: transparent;
+      border: none;
+      border-left: 1px solid var(--line);
+      color: var(--fg-subtle);
+      font-size: var(--fs-2xs);
+      font-family: inherit;
+      cursor: pointer;
+      transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
     }
-    .copy-md-btn:hover {
-      background: var(--button-hover-dark);
-      color: var(--text-white);
-    }
+    .copy-link-btn:hover,
+    .copy-md-btn:hover { background: var(--surface-3); color: var(--fg); }
+    .copy-link-btn i,
     .copy-md-btn i { font-size: 10px; pointer-events: none; }
 
-    .defang-item-btn, .refang-item-btn {
-      background: var(--bg-accent-dark);
-      border: none;
-      color: var(--text-secondary);
-      padding: 2px 6px;
-      cursor: pointer;
-      transition: all 0.2s;
-      font-size: 10px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      border-radius: 3px;
+    /* Graph */
+    .ioc-graph-header {
+      padding: 4px 8px 4px 10px;
+      border-top: 1px solid var(--line);
     }
-    .defang-item-btn:hover, .refang-item-btn:hover {
-      background: var(--button-hover-dark);
-      color: var(--button-active);
+    #iocGraph {
+      width: auto;
+      height: 220px;
+      margin: 0 10px 10px;
+      border: 1px solid var(--line);
+      border-radius: var(--r-md);
+      background: var(--bg);
+      display: none;
     }
-    .defang-item-btn i, .refang-item-btn i { pointer-events: none; }
-    /* Settings row with help text */
-    .settings-row {
+    #iocGraph.active { display: block; }
+
+    /* Enrichment detail panel */
+    .enrichment-panel {
+      margin: 0 10px 10px;
+      border: 1px solid var(--line-strong);
+      border-radius: var(--r-md);
+      background: var(--surface-2);
+      overflow: hidden;
+    }
+    .enrichment-panel-header {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      flex-wrap: wrap;
       gap: 8px;
-      margin-top: 8px;
-    }
-
-    .settings-row .setting-item {
-      display: flex;
-      align-items: center;
-      gap: 6px;
+      padding: 6px 8px 6px 10px;
       cursor: pointer;
+      user-select: none;
+      border-bottom: 1px solid var(--line);
     }
-
-    .help-text {
-      font-size: 11px;
-      color: var(--text-secondary);
+    .enrichment-panel-header:hover { background: var(--surface-3); }
+    .enrichment-panel-title {
+      font-size: var(--fs-sm);
+      font-weight: 600;
+      color: var(--fg);
       display: flex;
       align-items: center;
+      gap: 8px;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .enrichment-panel-title > i { color: var(--fg-subtle); font-size: 11px; }
+    .enrichment-panel-tools { display: flex; align-items: center; gap: 4px; flex: none; }
+    .enrichment-timestamp { font-size: var(--fs-2xs); color: var(--fg-subtle); margin-right: 4px; }
+    #enrichmentPanelChevron { color: var(--fg-subtle); font-size: 10px; width: 16px; text-align: center; transition: transform var(--dur) var(--ease); }
+    .enrichment-panel-body { padding: 10px; display: none; }
+    .enrichment-panel-body.open { display: block; }
+    .enrichment-source-card {
+      padding: 8px 10px;
+      border: 1px solid var(--line);
+      border-radius: var(--r-md);
+      margin-bottom: 6px;
+      background: var(--bg);
+      font-size: var(--fs-xs);
+    }
+    .enrichment-source-card .source-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 4px;
+    }
+    .enrichment-source-card .source-name { font-weight: 600; color: var(--fg); font-size: var(--fs-sm); }
+    .enrichment-source-card .source-status {
+      font-size: var(--fs-2xs);
+      padding: 1px 6px;
+      border-radius: var(--r-sm);
+      background: var(--surface-3);
+      color: var(--fg-muted);
+    }
+    .enrichment-source-card .source-status.success { background: var(--ok-soft); color: var(--ok); }
+    .enrichment-source-card .source-status.error { background: var(--danger-soft); color: var(--danger); }
+    .enrichment-source-card .source-status.no_data { background: var(--surface-3); color: var(--fg-muted); }
+    .enrichment-source-card .source-data { color: var(--fg-muted); line-height: 1.55; }
+    .enrichment-source-card .source-data span { display: inline-block; margin-right: 10px; }
+    .enrichment-source-card .source-meta { margin-top: 4px; display: flex; align-items: center; gap: 8px; }
+    .enrichment-source-card .source-link { color: var(--link); text-decoration: none; font-size: var(--fs-2xs); }
+    .enrichment-source-card .source-link:hover { text-decoration: underline; }
+    .enrichment-source-card .source-cached-badge {
+      font-size: var(--fs-2xs);
+      color: var(--fg-muted);
+      background: var(--surface-3);
+      padding: 0 5px;
+      border-radius: var(--r-sm);
+    }
+    .enrichment-source-card .source-data-line { display: inline-flex; align-items: center; gap: 4px; }
+    .enrichment-source-card .source-copy-btn {
+      background: none; border: none; cursor: pointer; padding: 0 2px;
+      color: var(--fg-subtle); font-size: 10px; line-height: 1;
+    }
+    .enrichment-source-card .source-copy-btn:hover { color: var(--fg); }
+    .enrichment-raw-toggle {
+      font-size: var(--fs-2xs);
+      color: var(--link);
+      cursor: pointer;
+      border: none;
+      background: none;
+      padding: 0;
+      font-family: inherit;
+    }
+    .enrichment-raw-toggle:hover { text-decoration: underline; }
+    .enrichment-raw-json {
+      display: none;
+      margin-top: 6px;
+      padding: 6px 8px;
+      background: var(--surface-2);
+      border-radius: var(--r-sm);
+      font-family: var(--font-mono);
+      font-size: var(--fs-2xs);
+      color: var(--fg-muted);
+      white-space: pre-wrap;
+      word-break: break-all;
+      max-height: 120px;
+      overflow-y: auto;
+    }
+    .enrichment-raw-json.open { display: block; }
+    .urlscan-submit { margin-top: 6px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+    .enrichment-risk-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+    .enrichment-risk-bar .risk-label { font-size: var(--fs-xs); color: var(--fg-muted); min-width: 64px; }
+    .enrichment-risk-track {
+      flex: 1;
+      height: 4px;
+      background: var(--surface-3);
+      border-radius: 2px;
+      overflow: hidden;
+    }
+    .enrichment-risk-fill { height: 100%; border-radius: 2px; transition: width 300ms var(--ease); }
+    .enrichment-risk-fill.high { background: var(--danger); }
+    .enrichment-risk-fill.medium { background: var(--warn); }
+    .enrichment-risk-fill.low { background: var(--ok); }
+    .enrichment-risk-score {
+      font-family: var(--font-mono);
+      font-size: var(--fs-xs);
+      font-weight: 600;
+      color: var(--fg);
+      min-width: 30px;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Bulk actions footer: sticks to the bottom of the scroller while the
+       results are in view so selection actions stay reachable. */
+    .ioc-footer {
+      position: sticky;
+      bottom: 0;
+      z-index: 4;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 8px 6px 12px;
+      border-top: 1px solid var(--line);
+      background: var(--surface);
+      border-radius: 0 0 var(--r-lg) var(--r-lg);
+    }
+    .ioc-select-all {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: var(--fs-xs);
+      color: var(--fg-muted);
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .ioc-footer .ioc-bulk-actions {
+      display: flex;
       gap: 4px;
-      cursor: help;
-      opacity: 0.8;
-      transition: opacity 0.2s;
     }
+    /* Narrow widths (side panel, small float): the footer and the bulk bar
+       wrap instead of pushing the tab sideways. No effect when they fit. */
+    .ioc-footer { flex-wrap: wrap; row-gap: 6px; min-width: 0; }
+    body.panel .ioc-footer { position: static; }
+    @media (max-width: 600px) { .ioc-footer { position: static; } }
+    .ioc-footer .ioc-bulk-actions { flex-wrap: wrap; row-gap: 6px; min-width: 0; }
 
-    .help-text:hover {
-      opacity: 1;
-      color: var(--text-primary);
+    /* IOC rows: the content column may shrink below its content and the
+       value/badges/actions line wraps. Wrapping only happens once the line
+       no longer fits, so the 800px popup keeps its single-line rows. */
+    .ioc-item > div { min-width: 0; }
+    .ioc-item > div > div:first-child { flex-wrap: wrap; row-gap: 4px; }
+    .ioc-item .ioc-value { min-width: 0; }
+    body.panel .ioc-item .ioc-value { flex-basis: 100%; }
+    body.panel .ioc-item .ioc-type { order: 0; }
+    @media (max-width: 600px) {
+      .ioc-item .ioc-value { flex-basis: 100%; }
+      .ioc-item .ioc-type { order: 0; }
     }
-
     /* Snippet Styles */
 
     .snippet-search {
@@ -1277,145 +1671,6 @@
       }
     }
 
-    /* Settings Styles */
-    .settings-row {
-      margin: 12px 0;
-      padding: 8px 0;
-      border-top: 1px solid var(--border-primary);
-    }
-
-    .setting-item {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      cursor: pointer;
-      font-size: 12px;
-      color: var(--text-primary);
-      user-select: none;
-    }
-
-    .setting-item input[type="checkbox"] {
-      appearance: none;
-      width: 16px;
-      height: 16px;
-      border: 2px solid var(--border-primary);
-      border-radius: 3px;
-      background: var(--bg-accent);
-      cursor: pointer;
-      position: relative;
-      transition: all 0.2s;
-    }
-
-    .setting-item input[type="checkbox"]:checked {
-      background: var(--button-active);
-      border-color: var(--button-active);
-    }
-
-    .setting-item input[type="checkbox"]:checked::after {
-      content: '✓';
-      position: absolute;
-      top: -2px;
-      left: 2px;
-      color: white;
-      font-size: 12px;
-      font-weight: bold;
-    }
-
-    .setting-item:hover input[type="checkbox"] {
-      border-color: var(--button-active);
-    }
-
-/* Snippet Tab Buttons */
-.snippet-actions .btn {
-  margin-left: 6px;
-}
-
-/* IOC Footer Buttons */
-.ioc-footer .btn,
-.ioc-footer .dropdown > .btn {
-  margin-left: 6px;
-}
-
-/* IOC Results Header */
-.ioc-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--border-primary);
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.ioc-count {
-  font-size: 11px;
-  color: var(--text-secondary);
-  white-space: nowrap;
-}
-
-/* IOC Statistics: compact pill row instead of a tall card grid */
-.ioc-stats {
-  background: var(--bg-accent);
-  border: 1px solid var(--border-secondary);
-  border-radius: 6px;
-  padding: 6px 8px;
-  margin: 8px 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-}
-
-.stat-item {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 5px;
-  padding: 2px 8px;
-  background: var(--bg-secondary);
-  border-radius: 999px;
-  border: 1px solid var(--border-secondary);
-}
-
-.stat-value {
-  font-size: 12px;
-  font-weight: bold;
-  color: var(--text-primary);
-}
-
-.stat-label {
-  font-size: 10px;
-  color: var(--text-secondary);
-  text-transform: uppercase;
-}
-
-/* IOC footer bulk actions */
-.ioc-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 12px;
-  border-top: 1px solid var(--border-primary);
-}
-.ioc-footer .ioc-bulk-actions {
-      display: flex;
-      gap: 6px;
-    }
-    /* Narrow widths (side panel, small float): the footer and the bulk bar
-       wrap instead of pushing the tab sideways. No effect when they fit. */
-    .ioc-footer { flex-wrap: wrap; row-gap: 6px; min-width: 0; }
-    .ioc-footer .ioc-bulk-actions { flex-wrap: wrap; row-gap: 6px; min-width: 0; }
-
-    /* IOC rows: the content column may shrink below its content and the
-       value/badges/actions line wraps. Wrapping only happens once the line
-       no longer fits, so the 800px popup keeps its single-line rows. */
-    .ioc-item > div { min-width: 0; }
-    .ioc-item > div > div:first-child { flex-wrap: wrap; row-gap: 4px; }
-    .ioc-item .ioc-value { min-width: 0; }
-    body.panel .ioc-item .ioc-value { flex-basis: 100%; }
-    @media (max-width: 600px) {
-      .ioc-item .ioc-value { flex-basis: 100%; }
-    }
-
     /* OSINT Sources Styles */
     .osint-source-item {
       background: var(--bg-accent);
@@ -1469,54 +1724,6 @@
       outline: 2px dashed var(--text-secondary);
       transform: scale(0.995);
     }
-
-    /* Graph visualization container */
-    #iocGraph {
-      width: 100%;
-      height: 200px;
-      border: 1px solid var(--border-primary);
-      border-radius: 6px;
-      background: var(--bg-accent);
-      margin-top: 12px;
-      display: none;
-    }
-
-    #iocGraph.active {
-      display: block;
-    }
-
-    .ioc-graph-header {
-      margin-top: 12px;
-    }
-    /* Sticky filter row: keeps search + expand-all in view while the
-       tab-content scroller moves through long IOC lists. */
-    .ioc-list-header {
-      position: sticky;
-      top: 0;
-      z-index: 5;
-      background: var(--bg-secondary);
-      border-bottom: 1px solid var(--border-primary);
-      padding: 6px 10px;
-      margin-top: 10px;
-    }
-    .ioc-graph-header button,
-    .ioc-list-header button {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      border: none;
-      background: transparent;
-      color: var(--text-secondary);
-      font-size: 11px;
-      cursor: pointer;
-      padding: 4px 2px;
-    }
-    .ioc-graph-header button:hover,
-    .ioc-list-header button:hover { color: var(--text-primary); }
-    #graphCollapseChevron,
-    #expandAllLinksChevron { transition: transform 0.2s; }
-    .ioc-graph-header button.collapsed #graphCollapseChevron,
-    .ioc-list-header button.collapsed #expandAllLinksChevron { transform: rotate(-90deg); }
 
     /* Tool cards (Tools tab): resizable bodies with a bottom drag grip.
        overflow-y keeps fixed-height bodies from spilling or clipping
@@ -1693,254 +1900,6 @@
       margin-top: 6px;
     }
 
-    /* Enrichment Detail Panel */
-    .enrichment-panel {
-      margin: 8px 0 0 0;
-      border: 1px solid var(--border-primary);
-      border-radius: 8px;
-      background: var(--bg-accent);
-      overflow: hidden;
-      transition: all 0.2s ease;
-    }
-    .enrichment-panel-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 8px 12px;
-      cursor: pointer;
-      user-select: none;
-      background: var(--bg-accent);
-      border-bottom: 1px solid var(--border-primary);
-    }
-    .enrichment-panel-header:hover {
-      background: var(--bg-accent-dark);
-    }
-    .enrichment-panel-title {
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--text-primary);
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-    .enrichment-verdict-badge {
-      display: inline-flex;
-      align-items: center;
-      padding: 2px 8px;
-      border-radius: 10px;
-      font-size: 10px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
-    }
-    .enrichment-verdict-badge.malicious { background: var(--danger-color); color: #fff; }
-    .enrichment-verdict-badge.suspicious { background: var(--warning-color); color: #000; }
-    .enrichment-verdict-badge.clean { background: var(--success-color); color: #fff; }
-    .enrichment-verdict-badge.unknown { background: var(--text-secondary); color: var(--bg-primary); }
-    .menu-group-label {
-      display: block;
-      padding: 6px 10px 2px;
-      font-size: 10px;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-      color: var(--text-secondary);
-    }
-    .row-status-cell { display: inline-flex; align-items: center; gap: 4px; }
-    .row-status-chip {
-      border: none;
-      border-radius: 999px;
-      padding: 2px 8px;
-      font-size: 10px;
-      cursor: pointer;
-      color: #fff;
-    }
-    .row-status-chip.malicious { background: var(--danger-color); }
-    .row-status-chip.suspicious { background: var(--warning-color); color: #000; }
-    .row-status-chip.clean { background: var(--success-color); }
-    .row-status-chip.unknown { background: var(--text-secondary); color: var(--bg-primary); }
-    .row-risk { font-size: 10px; color: var(--text-secondary); }
-    .row-enrich-btn {
-      border: 1px solid var(--border-primary);
-      background: transparent;
-      color: var(--text-secondary);
-      border-radius: 999px;
-      padding: 2px 8px;
-      font-size: 10px;
-      cursor: pointer;
-    }
-    .row-enrich-btn:hover { color: var(--text-primary); border-color: var(--text-secondary); }
-    .row-links-btn {
-      border: none;
-      background: transparent;
-      color: var(--text-secondary);
-      cursor: pointer;
-      font-size: 11px;
-      padding: 2px 4px;
-    }
-    .row-links-btn:hover { color: var(--text-primary); }
-    .row-enrichment-summary {
-      padding: 6px 8px;
-      margin: 4px 0;
-      border: 1px solid var(--border-primary);
-      border-radius: 6px;
-      font-size: 11px;
-    }
-    .summary-source { margin-bottom: 6px; }
-    .summary-source-name { display: block; font-weight: 600; color: var(--text-primary); margin-bottom: 2px; }
-    .summary-source-status { font-weight: 400; font-size: 10px; color: var(--text-secondary); }
-    .summary-source-status.success { color: var(--success-color); }
-    .summary-source-status.error { color: var(--danger-color); }
-    .summary-line {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      margin-right: 10px;
-      color: var(--text-secondary);
-    }
-    .summary-copy-btn {
-      border: none;
-      background: transparent;
-      color: var(--text-secondary);
-      cursor: pointer;
-      padding: 0 2px;
-    }
-    .summary-copy-btn:hover { color: var(--text-primary); }
-    .row-details-btn {
-      border: 1px solid var(--border-primary);
-      background: transparent;
-      color: var(--text-secondary);
-      border-radius: 4px;
-      padding: 2px 8px;
-      font-size: 10px;
-      cursor: pointer;
-      margin-top: 2px;
-    }
-    .row-details-btn:hover { color: var(--text-primary); }
-    .enrichment-panel-body {
-      padding: 10px 12px;
-      display: none;
-    }
-    .enrichment-panel-body.open {
-      display: block;
-    }
-    .enrichment-source-card {
-      padding: 8px 10px;
-      border: 1px solid var(--border-primary);
-      border-radius: 6px;
-      margin-bottom: 6px;
-      background: var(--bg-primary);
-      font-size: 11px;
-    }
-    .enrichment-source-card .source-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      margin-bottom: 4px;
-    }
-    .enrichment-source-card .source-name {
-      font-weight: 600;
-      color: var(--text-primary);
-      font-size: 12px;
-    }
-    .enrichment-source-card .source-status {
-      font-size: 10px;
-      padding: 1px 6px;
-      border-radius: 8px;
-    }
-    .enrichment-source-card .source-status.success { background: var(--success-color); color: #fff; }
-    .enrichment-source-card .source-status.error { background: var(--danger-color); color: #fff; }
-    .enrichment-source-card .source-status.no_data { background: var(--text-secondary); color: var(--bg-primary); }
-    .enrichment-source-card .source-data {
-      color: var(--text-secondary);
-      line-height: 1.5;
-    }
-    .enrichment-source-card .source-data span {
-      display: inline-block;
-      margin-right: 8px;
-    }
-    .enrichment-source-card .source-meta {
-      margin-top: 4px;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-    .enrichment-source-card .source-link {
-      color: var(--accent-primary);
-      text-decoration: none;
-      font-size: 10px;
-    }
-    .enrichment-source-card .source-link:hover { text-decoration: underline; }
-    .enrichment-source-card .source-cached-badge {
-      font-size: 9px;
-      color: var(--text-secondary);
-      background: var(--bg-accent);
-      padding: 1px 5px;
-      border-radius: 8px;
-      border: 1px solid var(--border-primary);
-    }
-    .enrichment-raw-toggle {
-      font-size: 10px;
-      color: var(--accent-primary);
-      cursor: pointer;
-      border: none;
-      background: none;
-      padding: 0;
-    }
-    .enrichment-raw-toggle:hover { text-decoration: underline; }
-    .enrichment-source-card .source-data-line { display: inline-flex; align-items: center; gap: 4px; }
-    .enrichment-source-card .source-copy-btn {
-      background: none; border: none; cursor: pointer; padding: 0 2px;
-      color: var(--text-secondary); font-size: 10px; line-height: 1;
-    }
-    .enrichment-source-card .source-copy-btn:hover { color: var(--text-primary); }
-    .enrichment-raw-json {
-      display: none;
-      margin-top: 6px;
-      padding: 6px;
-      background: var(--bg-accent-dark);
-      border-radius: 4px;
-      font-family: 'Courier New', monospace;
-      font-size: 10px;
-      color: var(--text-secondary);
-      white-space: pre-wrap;
-      word-break: break-all;
-      max-height: 120px;
-      overflow-y: auto;
-    }
-    .enrichment-raw-json.open { display: block; }
-    .enrichment-risk-bar {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      margin-bottom: 8px;
-    }
-    .enrichment-risk-bar .risk-label {
-      font-size: 11px;
-      color: var(--text-secondary);
-      min-width: 60px;
-    }
-    .enrichment-risk-track {
-      flex: 1;
-      height: 6px;
-      background: var(--border-primary);
-      border-radius: 3px;
-      overflow: hidden;
-    }
-    .enrichment-risk-fill {
-      height: 100%;
-      border-radius: 3px;
-      transition: width 0.4s ease;
-    }
-    .enrichment-risk-fill.high { background: var(--danger-color); }
-    .enrichment-risk-fill.medium { background: var(--warning-color); }
-    .enrichment-risk-fill.low { background: var(--success-color); }
-    .enrichment-risk-score {
-      font-size: 11px;
-      font-weight: 700;
-      color: var(--text-primary);
-      min-width: 30px;
-      text-align: right;
-    }
     /* Rate limit status styles */
     .rate-limit-row {
       display: flex;
@@ -2430,8 +2389,8 @@
   </div>
 
   <!-- Bulk OSINT link toggle -->
-  <div class="ioc-list-header" style="display: flex; align-items: center; gap: 8px;">
-    <input type="search" id="iocSearchInput" class="snippet-search" placeholder="Filter results…" aria-label="Filter IOC results" style="flex: 1; margin-bottom: 0;" />
+  <div class="ioc-list-header">
+    <input type="search" id="iocSearchInput" class="snippet-search" placeholder="Filter results…" aria-label="Filter IOC results" />
     <button type="button" id="expandAllLinksBtn" aria-expanded="false">
       <i class="fa-solid fa-chevron-down" id="expandAllLinksChevron" aria-hidden="true"></i>
       <span id="expandAllLinksLabel">Expand all links</span>
@@ -2457,19 +2416,19 @@
   <div class="enrichment-panel" id="enrichmentDetailPanel" style="display:none;">
     <div class="enrichment-panel-header" id="enrichmentPanelHeader">
       <div class="enrichment-panel-title">
-        <i class="fa-solid fa-magnifying-glass-chart"></i>
+        <i class="fa-solid fa-magnifying-glass-chart" aria-hidden="true"></i>
         <span id="enrichmentPanelIoc">Enrichment Results</span>
         <span class="enrichment-verdict-badge unknown" id="enrichmentVerdictBadge">—</span>
       </div>
-      <div style="display:flex;align-items:center;gap:8px;">
-        <span id="enrichmentTimestamp" style="font-size:10px;color:var(--text-secondary);"></span>
-        <button type="button" id="refreshEnrichmentBtn" class="btn btn-small" style="padding:3px 7px;font-size:10px;" title="Refresh enrichment" aria-label="Refresh enrichment">
-          <i class="fa-solid fa-rotate-right"></i>
+      <div class="enrichment-panel-tools">
+        <span id="enrichmentTimestamp" class="enrichment-timestamp"></span>
+        <button type="button" id="refreshEnrichmentBtn" class="btn btn-small btn-icon" title="Refresh enrichment" aria-label="Refresh enrichment">
+          <i class="fa-solid fa-rotate-right" aria-hidden="true"></i>
         </button>
-        <button type="button" id="enrichmentPanelCloseBtn" class="btn btn-small" style="padding:3px 7px;font-size:10px;" title="Close panel" aria-label="Close enrichment panel">
-          <i class="fa-solid fa-xmark"></i>
+        <button type="button" id="enrichmentPanelCloseBtn" class="btn btn-small btn-icon" title="Close panel" aria-label="Close enrichment panel">
+          <i class="fa-solid fa-xmark" aria-hidden="true"></i>
         </button>
-        <span id="enrichmentPanelChevron" style="color:var(--text-secondary);transition:transform 0.2s;">▸</span>
+        <span id="enrichmentPanelChevron" aria-hidden="true"><i class="fa-solid fa-chevron-right"></i></span>
       </div>
     </div>
     <div class="enrichment-panel-body" id="enrichmentPanelBody">
@@ -2486,7 +2445,7 @@
 
   <!-- Footer -->
   <div class="ioc-footer">
-    <label><input type="checkbox" id="selectAllIOCs"> Select All</label>
+    <label class="ioc-select-all"><input type="checkbox" id="selectAllIOCs"> Select all</label>
     <div class="ioc-bulk-actions">
       <button class="btn btn-secondary btn-small" id="copySelectedBtn"><i class="fa-regular fa-copy"></i> Copy Selected</button>
       <button class="btn btn-secondary btn-small" id="copySelectedMdBtn"><i class="fa-brands fa-markdown"></i> Copy Selected MD</button>
@@ -2914,15 +2873,20 @@
 
     <!-- allowlist -->
     <style>
-      .ioc-item.known-good { opacity: 0.6; }
-      .ioc-item.known-good:hover, .ioc-item.known-good:focus-within { opacity: 0.9; }
+      /* Known-good rows: the value and type step back, a quiet ok-tinted
+         badge carries the reason. No row-wide opacity, so text keeps AA. */
+      .ioc-item.known-good .ioc-value { color: var(--fg-muted); }
+      .ioc-item.known-good .ioc-type { --tc: var(--fg-subtle); }
       .known-good-badge {
-        padding: 2px 6px; border-radius: 3px; font-size: 10px; font-weight: 600;
-        text-transform: uppercase; border: 1px solid var(--success-color);
+        display: inline-flex; align-items: center; height: 18px;
+        padding: 0 5px; border-radius: 3px; font-size: 10px; font-weight: 600;
+        letter-spacing: 0.04em; text-transform: uppercase;
+        border: 1px solid color-mix(in srgb, var(--success-color) 35%, transparent);
+        background: color-mix(in srgb, var(--success-color) 10%, transparent);
         color: var(--success-color); white-space: nowrap;
       }
       .known-good-reason {
-        font-size: 10px; color: var(--text-secondary); max-width: 220px;
+        font-size: 11px; color: var(--text-secondary); max-width: 180px;
         overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
         min-width: 0; flex: 0 1 auto;
       }
@@ -2930,12 +2894,7 @@
          widening the known-good row past the panel. */
       body.panel .known-good-reason { max-width: 100%; }
       @media (max-width: 600px) { .known-good-reason { max-width: 100%; } }
-      .allowlist-add-btn {
-        background: none; border: 1px solid var(--border-primary); border-radius: 4px;
-        color: var(--text-secondary); cursor: pointer; padding: 2px 6px; font-size: 11px;
-      }
-      .allowlist-add-btn:hover { color: var(--success-color); border-color: var(--success-color); }
-      #allowlistHideToggle.active { background: var(--button-active); color: var(--text-white); }
+      #allowlistHideToggle.active { background: var(--accent-soft); border-color: var(--accent); color: var(--fg); }
       #allowlistErrors { color: var(--warning-color); }
     </style>
     <div class="settings-section" id="allowlistSection">

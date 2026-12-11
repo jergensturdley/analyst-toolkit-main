@@ -146,7 +146,7 @@ async function main() {
   await test('row markup still matches the selectors the CSS targets', () => {
     const src = fs.readFileSync(path.join(ROOT, 'popup.js'), 'utf8');
     // .ioc-item > div > div:first-child is the value/badges/actions line.
-    assert.ok(/<div class="ioc-item\$\{knownGood \? ' known-good' : ''\}"[^>]*>\s*<input type="checkbox" class="ioc-select"[^>]*\/>\s*<div style="flex: 1;">\s*<div style="display: flex;[^"]*">\s*<div class="ioc-value"/.test(src), 'row structure unchanged');
+    assert.ok(/<div class="ioc-item\$\{knownGood \? ' known-good' : ''\}"[^>]*>\s*<input type="checkbox" class="ioc-select"[^>]*\/>\s*<div class="ioc-main">\s*<div class="ioc-line">\s*<div class="ioc-value"/.test(src), 'row structure unchanged');
     assert.ok(/<div class="ioc-footer">[\s\S]*?<div class="ioc-bulk-actions">[\s\S]*?id="openVTSelectedBtn"/.test(html), 'footer structure unchanged');
   });
 
