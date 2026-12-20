@@ -38,6 +38,13 @@ brag-output/
 Thumbs.db
 desktop.ini
 
+# Test, coverage and scratch output
+coverage/
+.nyc_output/
+test-results/
+playwright-report/
+scratch/
+
 # Logs and temporary files
 *.log
 *.tmp
