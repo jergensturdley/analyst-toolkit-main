@@ -883,11 +883,11 @@ async function main() {
     assert.ok(/<kbd>Cmd<\/kbd>\+<kbd>Enter<\/kbd>/.test(list), 'Cmd+Enter documented');
   });
 
-  await test('UI-15 docs drift fixed (FEATURES.md, CLAUDE.md, popup.js header)', () => {
-    const features = fs.readFileSync(path.join(ROOT, 'FEATURES.md'), 'utf8');
+  await test('UI-15 docs drift fixed (docs/FEATURES.md, CLAUDE.md, popup.js header)', () => {
+    const features = fs.readFileSync(path.join(ROOT, 'docs', 'FEATURES.md'), 'utf8');
     for (const stale of ['Investigation notes', 'investigation notes', 'Tag-based organization', 'Template variables',
       'No automatic external connections', 'Context menu adapts', '(when in input field)']) {
-      assert.ok(!features.includes(stale), 'FEATURES.md still says: ' + stale);
+      assert.ok(!features.includes(stale), 'docs/FEATURES.md still says: ' + stale);
     }
     const claude = fs.readFileSync(path.join(ROOT, 'CLAUDE.md'), 'utf8');
     assert.ok(!/\(v0\.5\)/.test(claude), 'CLAUDE.md still says v0.5');

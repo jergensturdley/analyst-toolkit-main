@@ -5,12 +5,12 @@ extension package.
 
 ## Files
 
-- `marquee.svg` / `marquee.png` — 1400×560 marquee tile.
-- `small-promo.svg` / `small-promo.png` — 440×280 small promo tile.
-- `sample-alert-v0.7.txt` — the EDR alert pasted into the popup for the store
+- `marquee.svg` / `marquee.png`: 1400×560 marquee tile.
+- `small-promo.svg` / `small-promo.png`: 440×280 small promo tile.
+- `sample-alert-v0.7.txt`: the EDR alert pasted into the popup for the store
   screenshots. Documentation-only values: RFC 5737 IPs, `example.*` domains,
   AWS's published example access key, made-up hosts and users.
-- `sample-alert.html` — the same alert as an email, shown beside the side
+- `sample-alert.html`: the same alert as an email, shown beside the side
   panel in screenshot 9.
 
 The SVGs are the source; the PNGs are rendered from them by

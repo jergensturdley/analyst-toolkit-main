@@ -282,7 +282,7 @@ every other code has `status: 'error'`.
    stubbed by the harness); summary-chain tests in `tests/verify_features.js`
    against the real `buildIpSummary`. Mock shapes belong in the test, not in
    a parallel copy of production code
-7. **Docs**, provider table above, FEATURES.md, CHANGELOG
+7. **Docs**, provider table above, docs/FEATURES.md, CHANGELOG
 
 ## Not implemented (roadmap candidates)
 
